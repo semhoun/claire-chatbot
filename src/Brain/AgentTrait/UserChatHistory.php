@@ -10,7 +10,10 @@ use App\Brain\Middleware\SemanticRecall;
 use App\Services\Auth;
 use App\Services\SemanticMemoryService;
 use NeuronAI\Agent\AgentResources;
+use NeuronAI\Agent\Nodes\AgentStartNode;
 use NeuronAI\Chat\History\MessageStoreInterface;
+use NeuronAI\RAG\Nodes\PreProcessNode;
+use NeuronAI\Workflow\Node;
 
 trait UserChatHistory
 {
@@ -39,6 +42,26 @@ trait UserChatHistory
             contextWindow: $this->contextWindow ?? $this->contextWindow(),
             threadId: $this->requireWorkflowId(),
         );
+    }
+
+    /** @return list<Node> */
+    #[\Override]
+    protected function entryNodes(): array
+    {
+        $nodes = parent::entryNodes();
+        foreach ($nodes as $index => $node) {
+            if ($node instanceof AgentStartNode) {
+                $nodes[$index] = new class() extends AgentStartNode {
+                    use StoppedTurnInput;
+                };
+            } elseif ($node instanceof PreProcessNode) {
+                $nodes[$index] = new class($this->preProcessors ?? $this->preProcessors()) extends PreProcessNode {
+                    use StoppedTurnInput;
+                };
+            }
+        }
+
+        return $nodes;
     }
 
     #[\Override]
@@ -80,6 +103,7 @@ trait UserChatHistory
                 $this->userChatHistory,
                 $this->requireWorkflowId(),
                 $this->contextWindow ?? $this->contextWindow(),
+                $this->historyTrimRatio ?? $this->historyTrimRatio(),
             );
         }
 
@@ -88,6 +112,7 @@ trait UserChatHistory
             $history,
             $resources->instructions,
             $resources->tools,
+            $resources->context,
         );
     }
 }

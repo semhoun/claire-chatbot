@@ -260,7 +260,7 @@ final readonly class ConfigController
             return $this->telegramResponse(
                 $response,
                 $user->getTelegramId(),
-                error: 'L\'identifiant Telegram doit être composé uniquement de chiffres.',
+                error: "L'identifiant Telegram doit être composé uniquement de chiffres.",
                 status: 422
             );
         }

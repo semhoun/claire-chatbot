@@ -230,7 +230,7 @@ final class HistoryControllerTest extends TestCase
         );
 
         $request = $this->createMock(ServerRequestInterface::class);
-        $request->method('getAttribute')
+        $request->expects(self::atLeastOnce())->method('getAttribute')
             ->with(JwtSessionMiddleware::SESSION_ATTRIBUTE)
             ->willReturn($session);
         $request->method('getParsedBody')->willReturn(null);

@@ -22,6 +22,7 @@ use NeuronAI\Workflow\Observability\WorkflowNodeEnd;
 use NeuronAI\Workflow\Observability\WorkflowNodeStart;
 use NeuronAI\Workflow\Observability\WorkflowStart;
 use NeuronAI\Providers\ProviderResponse;
+use NeuronAI\Testing\FakeAIProvider;
 use NeuronAI\Tools\ToolCall;
 use NeuronAI\Workflow\Workflow;
 use NeuronAI\Workflow\WorkflowState;
@@ -450,7 +451,7 @@ final class ObserverTest extends TestCase
         $this->observer->inferenceStop(
             new \stdClass(),
             'inference-stop',
-            new InferenceStop($message, new ProviderResponse($response)),
+            new InferenceStop($message, new ProviderResponse($response), new FakeAIProvider()),
         );
     }
 
@@ -462,7 +463,7 @@ final class ObserverTest extends TestCase
         $this->observer->inferenceStop(
             new \stdClass(),
             'inference-stop',
-            new InferenceStop(new UserMessage('q'), new ProviderResponse(new AssistantMessage('a'))),
+            new InferenceStop(new UserMessage('q'), new ProviderResponse(new AssistantMessage('a')), new FakeAIProvider()),
         );
     }
 

@@ -17,7 +17,7 @@ RUN CGO_ENABLED=1 \
         --with github.com/dunglas/caddy-cbrotli \
         --with github.com/caddyserver/transform-encoder
 
-FROM node:24-bookworm-slim AS frontend-build
+FROM node:24-trixie-slim AS frontend-build
 
 WORKDIR /src
 

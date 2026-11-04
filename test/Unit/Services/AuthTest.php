@@ -40,15 +40,15 @@ final class AuthTest extends TestCase
 
     public function testIsAuthenticatedReturnsTrueWhenSessionLoggedIsTrue(): void
     {
-        $this->session->method('has')->with(Auth::AUTHENTICATED)->willReturn(true);
-        $this->session->method('get')->with(Auth::AUTHENTICATED)->willReturn(true);
+        $this->session->expects(self::once())->method('has')->with(Auth::AUTHENTICATED)->willReturn(true);
+        $this->session->expects(self::once())->method('get')->with(Auth::AUTHENTICATED)->willReturn(true);
 
         $this->assertTrue($this->auth->isAuthenticated($this->session));
     }
 
     public function testIsAuthenticatedReturnsFalseWhenSessionLoggedIsMissing(): void
     {
-        $this->session->method('has')->with(Auth::AUTHENTICATED)->willReturn(false);
+        $this->session->expects(self::once())->method('has')->with(Auth::AUTHENTICATED)->willReturn(false);
 
         $this->assertFalse($this->auth->isAuthenticated($this->session));
     }

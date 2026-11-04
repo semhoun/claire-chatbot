@@ -24,15 +24,20 @@ use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManagerInterface;
 use League\Flysystem\Filesystem;
 use NeuronAI\Agent\AgentState;
+use NeuronAI\Agent\Events\AIInferenceEvent;
+use NeuronAI\Agent\Nodes\ChatNode;
 use NeuronAI\Agent\Nodes\InferenceNode;
 use NeuronAI\Chat\History\InMemoryMessageStore;
+use NeuronAI\Chat\History\TokenCounter;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\ContentBlocks\SystemContent;
+use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use NeuronAI\Chat\Messages\Stream\Chunks\TextChunk;
 use NeuronAI\Chat\Messages\SystemMessage;
 use NeuronAI\Chat\Messages\ToolCallMessage;
 use NeuronAI\Chat\Messages\ToolResultMessage;
 use NeuronAI\Chat\Messages\UserMessage;
+use NeuronAI\Chat\Messages\Usage;
 use NeuronAI\Testing\FakeAIProvider;
 use NeuronAI\Tools\ToolCall;
 use NeuronAI\Tools\Toolkits\Calculator\EvaluateTool;
@@ -283,6 +288,114 @@ final class AgentV4Test extends TestCase
         self::assertSame('First thread', $first->getUserChatHistory()->getLastMessage()->getContent());
         self::assertSame('Second thread', $second->getUserChatHistory()->getLastMessage()->getContent());
         self::assertCount(1, $provider->getRecorded()[1]->messages);
+    }
+
+    public function testParentContextSurvivesResourcesAndToolCyclesWithoutBeingStored(): void
+    {
+        foreach ([false, true] as $externalStore) {
+            $provider = new FakeAIProvider(
+                new ToolCallMessage(null, [ToolCall::make('evaluate', 'context-call', ['expression' => '2+2'])]),
+                new AssistantMessage('4'),
+            );
+            $agent = new Agent(
+                $this->container($this->historyConnection()),
+                new InMemorySession([Auth::USERID => 'alice']),
+                'context-thread',
+            );
+            if ($externalStore) {
+                $agent->setMessageStore(new InMemoryMessageStore());
+            }
+            $context = new TextContent('Current page: calculator');
+            $agent->setAiProvider($provider)->setTools([new EvaluateTool()])->setContext(page: $context);
+            $resources = (new \ReflectionMethod($agent, 'resources'))->invoke($agent);
+            self::assertSame(['page'], array_keys($resources->context));
+            self::assertNotSame($context, $resources->context['page']);
+            $question = new UserMessage('Calculate');
+
+            $agent->chat($question);
+
+            self::assertSame(2, $provider->getCallCount());
+            foreach ($provider->getRecorded() as $request) {
+                self::assertStringContainsString('Current page: calculator', $request->messages[0]->getContent());
+            }
+            self::assertSame('Calculate', $question->getContent());
+            self::assertSame('Calculate', $agent->getChatHistory()->getMessages()[0]->getContent());
+            self::assertSame('Current page: calculator', $context->content);
+        }
+    }
+
+    public function testWorkingHistoryHonorsExplicitAndHookTrimRatios(): void
+    {
+        foreach ([[0.0, 7], [0.5, 3], [0.75, 1], [null, 1]] as [$ratio, $expectedCount]) {
+            $agent = new class(
+                $this->container($this->historyConnection()),
+                new InMemorySession([Auth::USERID => 'alice']),
+                'ratio-thread',
+            ) extends Agent {
+                protected function historyTrimRatio(): float
+                {
+                    return 0.75;
+                }
+            };
+            $agent->setAiProvider(new FakeAIProvider())->setTools([]);
+            $counter = new TokenCounter();
+            $budget = 0;
+            for ($turn = 0; $turn < 4; ++$turn) {
+                foreach ([new UserMessage(str_repeat('u', 160)), new AssistantMessage(str_repeat('a', 160))] as $message) {
+                    $agent->getUserChatHistory()->addMessage($message);
+                    $budget += $counter->count($message);
+                }
+            }
+            $agent->setContextWindow($budget);
+            if ($ratio !== null) {
+                $agent->setHistoryTrimRatio($ratio);
+            }
+            $history = (new \ReflectionMethod($agent, 'resources'))->invoke($agent)->history;
+            self::assertInstanceOf(WorkingChatHistory::class, $history);
+
+            $history->addMessage(new UserMessage(str_repeat('u', 160)));
+
+            self::assertCount($expectedCount, $history->getMessages());
+            self::assertCount(9, $agent->getUserChatHistory()->getDisplayMessages());
+            self::assertCount(9, $agent->getUserChatHistory()->messageStore()->loadAll('ratio-thread'));
+        }
+    }
+
+    public function testShortMemoryUsesProviderUsageAndDiscountsOnlyActiveCopies(): void
+    {
+        $agent = new Agent(
+            $this->container($this->historyConnection()),
+            new InMemorySession([Auth::USERID => 'alice']),
+            'usage-thread',
+        );
+        $agent->setAiProvider(new FakeAIProvider())->setTools([]);
+        $history = $agent->getUserChatHistory();
+        $history->addMessage(new UserMessage('Old question'));
+        $history->addMessage(new AssistantMessage('Old answer'));
+        $history->addMessage(new UserMessage('Recent question'));
+        $answer = new AssistantMessage('Recent answer')->setUsage(new Usage(2000, 20, 1500, 5));
+        $history->addMessage($answer);
+        $resources = (new \ReflectionMethod($agent, 'resources'))->invoke($agent);
+        $original = $resources->history->getMessages()[3];
+        $provider = new FakeAIProvider(new AssistantMessage('Earlier context'));
+        $middleware = new ShortMemory(new NullLogger(), $provider, 1000, 1);
+        $before = new \ReflectionMethod($middleware, 'beforeAgentNode');
+
+        $before->invoke($middleware, new ChatNode(), new AIInferenceEvent(), new AgentState(), $resources);
+        $before->invoke($middleware, new ChatNode(), new AIInferenceEvent(), new AgentState(), $resources);
+
+        self::assertSame(1, $provider->getCallCount());
+        self::assertCount(2, $resources->history->getMessages());
+        $kept = $resources->history->getMessages()[1];
+        self::assertNotSame($original, $kept);
+        self::assertSame(0, $kept->getUsage()->inputTokens);
+        self::assertSame(20, $kept->getUsage()->outputTokens);
+        self::assertSame(1500, $kept->getUsage()->cachedInputTokens);
+        self::assertSame(5, $kept->getUsage()->reasoningTokens);
+        self::assertSame(2000, $original->getUsage()->inputTokens);
+        self::assertSame(2000, $answer->getUsage()->inputTokens);
+        self::assertSame(2000, $history->getDisplayMessages()[3]->getUsage()->inputTokens);
+        self::assertLessThan(1000, $resources->history->calculateTotalUsage());
     }
 
     private function historyConnection(): Connection

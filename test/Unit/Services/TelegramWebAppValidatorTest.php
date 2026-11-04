@@ -93,12 +93,12 @@ final class TelegramWebAppValidatorTest extends TestCase
 
         // User not found in database
         $userRepository = $this->createMock(UserRepository::class);
-        $userRepository->method('findByTelegramId')
+        $userRepository->expects(self::once())->method('findByTelegramId')
             ->with('123')
             ->willReturn(null);
 
         $entityManager = $this->createMock(EntityManagerInterface::class);
-        $entityManager->method('getRepository')
+        $entityManager->expects(self::once())->method('getRepository')
             ->with(User::class)
             ->willReturn($userRepository);
 
@@ -138,12 +138,12 @@ final class TelegramWebAppValidatorTest extends TestCase
         // User found in database
         $user = $this->createStub(User::class);
         $userRepository = $this->createMock(UserRepository::class);
-        $userRepository->method('findByTelegramId')
+        $userRepository->expects(self::once())->method('findByTelegramId')
             ->with('123')
             ->willReturn($user);
 
         $entityManager = $this->createMock(EntityManagerInterface::class);
-        $entityManager->method('getRepository')
+        $entityManager->expects(self::once())->method('getRepository')
             ->with(User::class)
             ->willReturn($userRepository);
 
@@ -236,12 +236,12 @@ final class TelegramWebAppValidatorTest extends TestCase
         // User found in database
         $user = $this->createStub(User::class);
         $userRepository = $this->createMock(UserRepository::class);
-        $userRepository->method('findByTelegramId')
+        $userRepository->expects(self::once())->method('findByTelegramId')
             ->with('987654321')
             ->willReturn($user);
 
         $entityManager = $this->createMock(EntityManagerInterface::class);
-        $entityManager->method('getRepository')
+        $entityManager->expects(self::once())->method('getRepository')
             ->with(User::class)
             ->willReturn($userRepository);
 

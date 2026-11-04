@@ -114,12 +114,17 @@ final class TelegramAudioServiceTest extends TestCase
             ->method('postWithFiles')
             ->with(
                 self::stringEndsWith('/sendVoice'),
-                self::callback(static fn (array $data): bool => $data['chat_id'] === 42),
+                self::identicalTo(['chat_id' => '42']),
                 self::callback(static function (array $files): bool {
-                    $voice = $files['voice'] ?? null;
+                    self::assertSame(['voice'], array_keys($files));
+                    $voice = $files['voice'];
+                    self::assertInstanceOf(InputFile::class, $voice);
+                    self::assertSame('claire.ogg', $voice->filename());
+                    self::assertIsResource($voice->pathOrResource);
+                    self::assertSame(0, ftell($voice->pathOrResource));
+                    self::assertSame('opus bytes', stream_get_contents($voice->pathOrResource));
 
-                    return $voice instanceof InputFile
-                        && $voice->filename() === 'claire.ogg';
+                    return true;
                 }),
             )
             ->willReturn(new ApiResponse(200, json_encode([

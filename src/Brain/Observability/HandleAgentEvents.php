@@ -75,7 +75,7 @@ trait HandleAgentEvents
             $tool->getName() => [
                 'description' => $tool->getDescription(),
                 'properties' => \array_map(
-                    static fn (ToolPropertyInterface $toolProperty) => $toolProperty->jsonSerialize(),
+                    static fn (ToolPropertyInterface $toolProperty): mixed => $toolProperty->jsonSerialize(),
                     $tool->getProperties()
                 ),
             ],
@@ -85,7 +85,7 @@ trait HandleAgentEvents
             'Agent' => [
                 'provider' => $agent->getProvider()::class,
             ],
-            'Tools' => \array_map(static fn (ToolInterface|ToolkitInterface|ProviderToolInterface $tool) => match (true) {
+            'Tools' => \array_map(static fn (ToolInterface|ToolkitInterface|ProviderToolInterface $tool): mixed => match (true) {
                 $tool instanceof ToolInterface => $mapTool($tool),
                 $tool instanceof ToolkitInterface => [$tool::class => \array_map($mapTool, $tool->tools())],
                 default => $tool->jsonSerialize(),

@@ -154,7 +154,8 @@ final class PdfGeneratorServiceTest extends TestCase
         $file->method('fileType')->willReturn(File::FILE_TYPE_IMAGE);
         $file->method('getFilename')->willReturn('image.png');
         $fileRepository->method('findOneBy')->willReturn($file);
-        $entityManager->method('getRepository')->with(File::class)->willReturn($fileRepository);
+        $entityManager->expects(self::atLeastOnce())->method('getRepository')
+            ->with(File::class)->willReturn($fileRepository);
 
         $service = new PdfGeneratorService(
             $settings,
@@ -504,7 +505,8 @@ final class PdfGeneratorServiceTest extends TestCase
         $markdown = $this->createStub(\App\Services\Markdown::class);
 
         $fileRepository->method('findOneBy')->willReturn(null);
-        $entityManager->method('getRepository')->with(File::class)->willReturn($fileRepository);
+        $entityManager->expects(self::atLeastOnce())->method('getRepository')
+            ->with(File::class)->willReturn($fileRepository);
 
         $service = new PdfGeneratorService(
             $settings,
@@ -548,7 +550,8 @@ final class PdfGeneratorServiceTest extends TestCase
         $file = $this->createStub(File::class);
         $file->method('fileType')->willReturn(File::FILE_TYPE_PDF);
         $fileRepository->method('findOneBy')->willReturn($file);
-        $entityManager->method('getRepository')->with(File::class)->willReturn($fileRepository);
+        $entityManager->expects(self::atLeastOnce())->method('getRepository')
+            ->with(File::class)->willReturn($fileRepository);
 
         $service = new PdfGeneratorService(
             $settings,
@@ -590,7 +593,8 @@ final class PdfGeneratorServiceTest extends TestCase
         $markdown = $this->createStub(\App\Services\Markdown::class);
 
         $fileRepository->method('findOneBy')->willReturn(null);
-        $entityManager->method('getRepository')->with(File::class)->willReturn($fileRepository);
+        $entityManager->expects(self::atLeastOnce())->method('getRepository')
+            ->with(File::class)->willReturn($fileRepository);
 
         $service = new PdfGeneratorService(
             $settings,
@@ -647,7 +651,8 @@ final class PdfGeneratorServiceTest extends TestCase
 
             return null;
         });
-        $entityManager->method('getRepository')->with(File::class)->willReturn($fileRepository);
+        $entityManager->expects(self::atLeastOnce())->method('getRepository')
+            ->with(File::class)->willReturn($fileRepository);
 
         $service = new PdfGeneratorService(
             $settings,

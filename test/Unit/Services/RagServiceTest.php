@@ -255,12 +255,25 @@ final class RagServiceTest extends TestCase
             ->setMessageStore(new \NeuronAI\Chat\History\InMemoryMessageStore())
             ->setAiProvider($provider)->setEmbeddingsProvider($embeddings)
             ->setVectorStore($service->getActiveVectorStoreForUser($document->getUser()));
-        $state = $agent->chat(new \NeuronAI\Chat\Messages\UserMessage('What does the report say?'));
+        $question = new \NeuronAI\Chat\Messages\UserMessage('What does the report say?');
+        $state = $agent->chat($question);
         self::assertSame('Deterministic answer', $state->getMessage()->getContent());
         $provider->assertCallCount(1);
         $instructions = $provider->getRecorded()[0]->systemPrompt->getContent();
-        self::assertStringContainsString('Synthetic report source.', $instructions);
+        self::assertStringNotContainsString('Synthetic report source.', $instructions);
         self::assertStringContainsString('Date et heure actuelles', $instructions);
+        $request = $provider->getRecorded()[0];
+        self::assertCount(1, $request->messages);
+        $content = $request->messages[0]->getContent();
+        self::assertStringStartsWith('What does the report say?', $content);
+        self::assertStringContainsString('<EXTRA-CONTEXT>', $content);
+        self::assertStringContainsString('Synthetic report source.', $content);
+        self::assertStringContainsString('Source Name: fixture.txt', $content);
+        self::assertSame('What does the report say?', $question->getContent());
+        self::assertSame(
+            ['What does the report say?', 'Deterministic answer'],
+            array_map(static fn ($message) => $message->getContent(), $agent->getChatHistory()->getMessages()),
+        );
     }
 
     private function user(string $id): User

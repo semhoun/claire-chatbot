@@ -78,7 +78,7 @@ final class ConfigControllerTest extends TestCase
 
     public function testTelegramFormReturns401WhenNotAuthenticated(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn(null);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn(null);
 
         $request = $this->createRequestWithSession();
         $response = $this->responseFactory->createResponse();
@@ -101,8 +101,9 @@ final class ConfigControllerTest extends TestCase
     public function testSemanticConsentUsesSqlAndErasurePreservesIndependentPreferences(): void
     {
         [$controller, $sql] = $this->semanticController();
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
-        $this->entityManager->method('find')->with(User::class, 'user-123')->willReturn($this->user);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->entityManager->expects(self::atLeastOnce())->method('find')
+            ->with(User::class, 'user-123')->willReturn($this->user);
         $this->entityManager->expects(self::never())->method('flush');
         $this->user->expects(self::never())->method('setParams');
         $this->session->expects(self::exactly(2))->method('set')->with('semantic_memory_enabled', self::isBool());
@@ -126,7 +127,7 @@ final class ConfigControllerTest extends TestCase
     public function testSemanticConsentRequiresBooleanAndAuthenticatedExistingOwner(): void
     {
         [$controller, $sql] = $this->semanticController();
-        $this->session->method('get')->with(Auth::USERID)->willReturn('missing-user');
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('missing-user');
         $this->entityManager->method('find')->willReturn(null);
         foreach (['true', 1, null, []] as $invalid) {
             self::assertSame(400, $controller->semanticMemory($this->createRequestWithSession(['enabled' => $invalid]),
@@ -142,8 +143,9 @@ final class ConfigControllerTest extends TestCase
     public function testSemanticEndpointsRejectCaseAliasedAccountLookup(): void
     {
         [$controller, $sql] = $this->semanticController();
-        $this->session->method('get')->with(Auth::USERID)->willReturn('USER-123');
-        $this->entityManager->method('find')->with(User::class, 'USER-123')->willReturn($this->user);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('USER-123');
+        $this->entityManager->expects(self::atLeastOnce())->method('find')
+            ->with(User::class, 'USER-123')->willReturn($this->user);
         self::assertSame(404, $controller->semanticMemory($this->createRequestWithSession(['enabled' => true]),
             $this->responseFactory->createResponse())->getStatusCode());
         self::assertSame(404, $controller->clearSemanticMemory($this->createRequestWithSession(),
@@ -171,8 +173,8 @@ final class ConfigControllerTest extends TestCase
 
     public function testAudioPreferencesArePersisted(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
-        $this->userRepository->method('find')->with('user-123')->willReturn($this->user);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->userRepository->expects(self::once())->method('find')->with('user-123')->willReturn($this->user);
         $this->user->method('getParams')->willReturn([]);
 
         $this->session->expects(self::exactly(4))->method('set');
@@ -213,9 +215,9 @@ final class ConfigControllerTest extends TestCase
 
     public function testTelegramFormReturnsJsonState(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
         $this->user->method('getTelegramId')->willReturn('987654321');
-        $this->userRepository->method('find')->with('user-123')->willReturn($this->user);
+        $this->userRepository->expects(self::once())->method('find')->with('user-123')->willReturn($this->user);
 
         $request = $this->createRequestWithSession();
         $response = $this->responseFactory->createResponse();
@@ -230,8 +232,8 @@ final class ConfigControllerTest extends TestCase
 
     public function testTelegramRejectsNonNumericId(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
-        $this->userRepository->method('find')->with('user-123')->willReturn($this->user);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->userRepository->expects(self::once())->method('find')->with('user-123')->willReturn($this->user);
 
         $request = $this->createRequestWithSession(parsedBody: ['telegram_id' => 'abc123xyz']);
         $response = $this->responseFactory->createResponse();
@@ -247,8 +249,8 @@ final class ConfigControllerTest extends TestCase
 
     public function testTelegramRejectsDuplicateIdFromAnotherUser(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
-        $this->userRepository->method('find')->with('user-123')->willReturn($this->user);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->userRepository->expects(self::once())->method('find')->with('user-123')->willReturn($this->user);
 
         $otherUser = $this->createMock(User::class);
         $otherUser->method('getId')->willReturn('other-user-456');
@@ -275,8 +277,8 @@ final class ConfigControllerTest extends TestCase
 
     public function testTelegramSavesValidIdSuccessfully(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
-        $this->userRepository->method('find')->with('user-123')->willReturn($this->user);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->userRepository->expects(self::once())->method('find')->with('user-123')->willReturn($this->user);
         $this->user->method('getTelegramId')->willReturn('123456789');
 
         $this->user->expects(self::once())->method('setTelegramId')->with('123456789');
@@ -298,8 +300,8 @@ final class ConfigControllerTest extends TestCase
 
     public function testTelegramUnlinksAccountWhenEmpty(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
-        $this->userRepository->method('find')->with('user-123')->willReturn($this->user);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->userRepository->expects(self::once())->method('find')->with('user-123')->willReturn($this->user);
         $this->user->method('getTelegramId')->willReturn(null);
 
         $this->user->expects(self::once())->method('setTelegramId')->with(null);

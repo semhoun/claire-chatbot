@@ -32,16 +32,16 @@ final class AudioGeneratorServiceTest extends TestCase
         $audioService = $this->createMock(AudioServiceInterface::class);
         $audioService->method('isAvailable')->willReturn(true);
         $audioService->method('defaultVoice')->willReturn('voice-1');
-        $audioService->method('isAllowedVoice')->with('voice-1')->willReturn(true);
+        $audioService->expects(self::once())->method('isAllowedVoice')->with('voice-1')->willReturn(true);
         $audioService->method('speechModel')->willReturn('tts-model');
         $audioService->expects(self::once())->method('speech')
             ->with('Bonjour', 'voice-1', 'mp3')
             ->willReturn(new SpeechResult('mp3-content', 'audio/mpeg', 'mp3'));
 
         $userRepository = $this->createMock(UserRepository::class);
-        $userRepository->method('getCurrentUser')->with($session)->willReturn($user);
+        $userRepository->expects(self::once())->method('getCurrentUser')->with($session)->willReturn($user);
         $historyRepository = $this->createMock(ChatHistoryRepository::class);
-        $historyRepository->method('getCurrentUserChatHistory')
+        $historyRepository->expects(self::once())->method('getCurrentUserChatHistory')
             ->with($session, 'thread-1')
             ->willReturn($chatHistory);
         $entityManager = $this->createMock(EntityManagerInterface::class);

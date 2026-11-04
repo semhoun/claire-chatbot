@@ -202,11 +202,18 @@ final class ChatTurnStopTest extends TestCase
 
     public static function endings(): array
     {
-        return ['user-only' => ['user'], 'partial-answer' => ['assistant'], 'settled-tools' => ['tools']];
+        return [
+            'user-only' => ['user', false],
+            'partial-answer' => ['assistant', false],
+            'settled-tools' => ['tools', false],
+            'rag-user-only' => ['user', true],
+            'rag-partial-answer' => ['assistant', true],
+            'rag-settled-tools' => ['tools', true],
+        ];
     }
 
     #[DataProvider('endings')]
-    public function testStoppedTranscriptSurvivesReloadAndNextRealTurnWithoutFakeAssistant(string $ending): void
+    public function testStoppedTranscriptSurvivesReloadAndNextRealTurnWithoutFakeAssistant(string $ending, bool $rag): void
     {
         $this->begin();
         $user = (new UserMessage('accepted'))->addMetadata('claire_submission_id', 'submission-turn')
@@ -251,12 +258,84 @@ final class ChatTurnStopTest extends TestCase
         $this->begin('next');
         $history = $this->history();
         $provider = new FakeAIProvider(new AssistantMessage('next answer'));
-        $agent = Agent::make()->setThreadId('thread')->setAiProvider($provider)
+        $agent = $this->agent($rag)->setThreadId('thread')->setAiProvider($provider)
+            ->setMessageStore($history->messageStore())->setResources(fn () => new AgentResources(
+                $provider, new WorkingChatHistory($history, 'thread'), new SystemMessage('test'), new ToolRegistry()));
+        $state = $agent->chat([$messages[0], new UserMessage('next question')]);
+        self::assertSame('next answer', $state->getMessage()->getContent());
+        $provider->assertCallCount(1);
+        self::assertSame(
+            [...array_map(fn (Message $message) => $message->getContent(), $messages), 'next question'],
+            array_map(fn (Message $message) => $message->getContent(), $provider->getRecorded()[0]->messages),
+        );
+        self::assertCount(count($messages) + 2, $this->history()->getStoredMessages());
+    }
+
+    private function agent(bool $rag): Agent
+    {
+        if ($rag) {
+            $agent = new class extends \App\Brain\RAG {
+                public function __construct()
+                {
+                    \NeuronAI\RAG\RAG::__construct();
+                }
+
+                protected function middleware(): array
+                {
+                    return [];
+                }
+            };
+            $embeddings = $this->createStub(\NeuronAI\RAG\Embeddings\EmbeddingsProviderInterface::class);
+            $embeddings->method('embedText')->willReturn([1, 0, 0]);
+            $store = $this->createStub(\NeuronAI\RAG\VectorStore\VectorStoreInterface::class);
+            $store->method('search')->willReturn([]);
+
+            return $agent->setEmbeddingsProvider($embeddings)->setVectorStore($store);
+        }
+
+        return new class extends \App\Brain\Agent {
+            public function __construct()
+            {
+                Agent::__construct();
+            }
+
+            protected function middleware(): array
+            {
+                return [];
+            }
+        };
+    }
+
+    #[DataProvider('endings')]
+    public function testUnmarkedIncompleteTurnsRetainNeuronRecovery(string $ending, bool $rag): void
+    {
+        $this->begin();
+        $history = $this->history();
+        $history->addMessage(new UserMessage('earlier question'));
+        if ($ending === 'assistant') {
+            $history->addMessage(new AssistantMessage('earlier answer'));
+        } elseif ($ending === 'tools') {
+            $call = new ToolCall('completed', 'call1')->setResult('result');
+            $history->addMessage(new ToolCallMessage(null, [$call]));
+            $history->addMessage(new ToolResultMessage([$call]));
+        }
+        $before = count($history->getStoredMessages());
+        $provider = new FakeAIProvider(new AssistantMessage('next answer'));
+        $agent = $this->agent($rag)->setThreadId('thread')->setAiProvider($provider)
             ->setMessageStore($history->messageStore())->setResources(fn () => new AgentResources(
                 $provider, new WorkingChatHistory($history, 'thread'), new SystemMessage('test'), new ToolRegistry()));
         self::assertSame('next answer', $agent->chat(new UserMessage('next question'))->getMessage()->getContent());
         $provider->assertCallCount(1);
-        self::assertCount(count($messages) + 2, $this->history()->getStoredMessages());
+        $expectedClosing = $ending === 'assistant'
+            ? [] : ['My previous response was interrupted before it was completed.'];
+        self::assertSame(
+            [...$expectedClosing, 'next question'],
+            array_map(
+                fn (Message $message) => $message->getContent(),
+                array_slice($provider->getRecorded()[0]->messages, $before),
+            ),
+        );
+        self::assertCount($before + count($expectedClosing) + 2, $this->history()->getStoredMessages());
     }
 
     public function testStopBoundaryDoesNotPermitDanglingCallsOrUnmarkedDoubleUsers(): void

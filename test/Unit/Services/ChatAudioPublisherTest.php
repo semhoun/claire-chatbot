@@ -21,7 +21,7 @@ final class ChatAudioPublisherTest extends TestCase
     {
         $audioService = $this->createMock(AudioServiceInterface::class);
         $audioService->method('isAvailable')->willReturn(true);
-        $audioService->method('isAllowedVoice')->with('fr_marie_neutral')->willReturn(true);
+        $audioService->expects(self::once())->method('isAllowedVoice')->with('fr_marie_neutral')->willReturn(true);
         $audioService->expects(self::once())
             ->method('speech')
             ->with('Bonjour Claire', 'fr_marie_neutral', 'mp3')

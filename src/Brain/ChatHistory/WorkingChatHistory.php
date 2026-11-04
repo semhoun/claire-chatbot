@@ -15,8 +15,15 @@ final class WorkingChatHistory extends ChatHistory
         private readonly UserChatHistory $userChatHistory,
         string $threadId,
         int $contextWindow = self::DEFAULT_CONTEXT_WINDOW,
+        float $historyTrimRatio = self::DEFAULT_HISTORY_TRIM_RATIO,
     ) {
-        parent::__construct($userChatHistory->messageStore(), $threadId, $contextWindow, new GenerationStopHistoryTrimmer());
+        parent::__construct(
+            $userChatHistory->messageStore(),
+            $threadId,
+            $contextWindow,
+            new GenerationStopHistoryTrimmer(),
+            $historyTrimRatio,
+        );
     }
 
     /** @param list<Message> $messages */

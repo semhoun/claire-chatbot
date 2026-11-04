@@ -32,7 +32,7 @@ final class RagControllerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->entityManager = $this->createMock(EntityManagerInterface::class);
+        $this->entityManager = $this->createStub(EntityManagerInterface::class);
         $this->service = $this->createMock(RagServiceInterface::class);
         $this->repository = $this->createMock(RagDocumentRepository::class);
         $this->user = new User();
@@ -41,8 +41,8 @@ final class RagControllerTest extends TestCase
         $this->document->setName('<document>');
         $this->document->setChunkCount(2);
         $this->document->onPrePersist();
-        $this->entityManager->method('getReference')->with(User::class, 'user-1')->willReturn($this->user);
-        $this->entityManager->method('getRepository')->with(RagDocument::class)->willReturn($this->repository);
+        $this->entityManager->method('getReference')->willReturnMap([[User::class, 'user-1', $this->user]]);
+        $this->entityManager->method('getRepository')->willReturnMap([[RagDocument::class, $this->repository]]);
         $this->controller = new RagController($this->entityManager, $this->service,
             new Settings(['files' => ['upload' => ['acceptedExt' => '.txt']]]));
     }

@@ -66,8 +66,7 @@ final class FileControllerTest extends TestCase
         });
 
         $this->entityManager->method('getReference')
-            ->with(User::class, $this->anything())
-            ->willReturn($this->user);
+            ->willReturnMap([[User::class, 'user-123', $this->user]]);
 
         $this->controller = new FileController(
             $this->entityManager,
@@ -88,7 +87,7 @@ final class FileControllerTest extends TestCase
 
     public function testListReturns403WhenNotLogged(): void
     {
-        $this->session->method('get')
+        $this->session->expects(self::once())->method('get')
             ->with(Auth::USERID)
             ->willReturn(null);
 
@@ -105,7 +104,7 @@ final class FileControllerTest extends TestCase
         $userId = 'user-123';
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
 
-        $this->session->method('get')
+        $this->session->expects(self::atLeastOnce())->method('get')
             ->with(Auth::USERID)
             ->willReturn($userId);
 
@@ -132,7 +131,7 @@ final class FileControllerTest extends TestCase
         $file->setSizeBytes(1234);
         $file->setFilePath('/private/path');
         $file->onPrePersist();
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
         $this->fileRepository->expects(self::once())->method('listByUser')->with('user-123')->willReturn([$file]);
         $result = $this->controller->list($this->createRequestWithSession(), $this->responseFactory->createResponse());
@@ -147,7 +146,7 @@ final class FileControllerTest extends TestCase
         $userId = 'user-123';
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
 
-        $this->session->method('get')
+        $this->session->expects(self::atLeastOnce())->method('get')
             ->with(Auth::USERID)
             ->willReturn($userId);
 
@@ -171,7 +170,7 @@ final class FileControllerTest extends TestCase
         $stream = $this->createMock(StreamInterface::class);
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
 
-        $this->session->method('get')
+        $this->session->expects(self::atLeastOnce())->method('get')
             ->with(Auth::USERID)
             ->willReturn($userId);
 
@@ -193,7 +192,7 @@ final class FileControllerTest extends TestCase
         $this->entityManager->expects($this->once())->method('persist');
         $this->entityManager->expects($this->once())->method('flush');
 
-        $this->fileRepository->method('listByUser')->with($userId)->willReturn([]);
+        $this->fileRepository->expects(self::once())->method('listByUser')->with($userId)->willReturn([]);
         $this->controller->upload($request, $this->responseFactory->createResponse());
     }
 
@@ -204,7 +203,7 @@ final class FileControllerTest extends TestCase
         $file = $this->createMock(File::class);
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
 
-        $this->session->method('get')
+        $this->session->expects(self::atLeastOnce())->method('get')
             ->with(Auth::USERID)
             ->willReturn($userId);
 
@@ -214,7 +213,7 @@ final class FileControllerTest extends TestCase
         $file->method('getFilePath')->willReturn('internal-id');
 
         $this->fileRepository->method('findOneBy')->willReturn($file);
-        $this->fileRepository->method('listByUser')->with($userId)->willReturn([]);
+        $this->fileRepository->expects(self::once())->method('listByUser')->with($userId)->willReturn([]);
 
         $request = $this->createRequestWithSession(attributeId: $fileId);
 
@@ -238,13 +237,14 @@ final class FileControllerTest extends TestCase
         $file = $this->createMock(File::class);
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
 
-        $this->session->method('get')->with(Auth::USERID)->willReturn($userId);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn($userId);
 
         $file->method('getFilePath')->willReturn($path);
-        $this->fileRepository->method('findOneBy')->with(['fileId' => $id, 'user' => $this->user])->willReturn($file);
-        $this->filesystem->method('fileExists')->with($path)->willReturn(true);
-        $this->filesystem->method('mimeType')->with($path)->willReturn('image/png');
-        $this->filesystem->method('read')->with($path)->willReturn('binary data');
+        $this->fileRepository->expects(self::once())->method('findOneBy')
+            ->with(['fileId' => $id, 'user' => $this->user])->willReturn($file);
+        $this->filesystem->expects(self::once())->method('fileExists')->with($path)->willReturn(true);
+        $this->filesystem->expects(self::once())->method('mimeType')->with($path)->willReturn('image/png');
+        $this->filesystem->expects(self::once())->method('read')->with($path)->willReturn('binary data');
 
         $request = $this->createRequestWithSession(attributeId: $id);
         $response = $this->controller->serve($request, $this->responseFactory->createResponse());
@@ -262,16 +262,17 @@ final class FileControllerTest extends TestCase
         $file = $this->createMock(File::class);
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
 
-        $this->session->method('get')->with(Auth::USERID)->willReturn($userId);
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn($userId);
 
         $file->method('getFilePath')->willReturn($path);
         $file->method('getFilename')->willReturn('mon-rapport.pdf');
         $file->method('fileType')->willReturn(File::FILE_TYPE_PDF);
 
-        $this->fileRepository->method('findOneBy')->with(['fileId' => $id, 'user' => $this->user])->willReturn($file);
-        $this->filesystem->method('fileExists')->with($path)->willReturn(true);
-        $this->filesystem->method('mimeType')->with($path)->willReturn('application/pdf');
-        $this->filesystem->method('read')->with($path)->willReturn('pdf data');
+        $this->fileRepository->expects(self::once())->method('findOneBy')
+            ->with(['fileId' => $id, 'user' => $this->user])->willReturn($file);
+        $this->filesystem->expects(self::once())->method('fileExists')->with($path)->willReturn(true);
+        $this->filesystem->expects(self::once())->method('mimeType')->with($path)->willReturn('application/pdf');
+        $this->filesystem->expects(self::once())->method('read')->with($path)->willReturn('pdf data');
 
         $request = $this->createRequestWithSession(attributeId: $id);
         $response = $this->controller->serve($request, $this->responseFactory->createResponse());
@@ -284,7 +285,7 @@ final class FileControllerTest extends TestCase
 
     public function testServeForeignAndMissingFilesReturnIdenticalResponses(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
         $this->fileRepository->expects(self::exactly(2))->method('findOneBy')
             ->willReturnCallback(function (array $criteria): ?File {
@@ -312,7 +313,7 @@ final class FileControllerTest extends TestCase
 
     public function testServeWithoutIdentityDoesNotQueryFiles(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn(null);
+        $this->session->expects(self::once())->method('get')->with(Auth::USERID)->willReturn(null);
         $this->entityManager->expects(self::never())->method('getRepository');
         $this->filesystem->expects(self::never())->method('read');
 
@@ -326,15 +327,16 @@ final class FileControllerTest extends TestCase
 
     public function testServeHeadReturnsProtectedHeadersWithoutReadingContent(): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
         $file = new File();
         $file->setFilename('legacy.html');
         $file->setFilePath('uploads/legacy.html');
         $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
         $this->fileRepository->expects(self::once())->method('findOneBy')
             ->with(['fileId' => 'private-file', 'user' => $this->user])->willReturn($file);
-        $this->filesystem->method('fileExists')->with('uploads/legacy.html')->willReturn(true);
-        $this->filesystem->method('mimeType')->with('uploads/legacy.html')->willReturn('text/html');
+        $this->filesystem->expects(self::once())->method('fileExists')->with('uploads/legacy.html')->willReturn(true);
+        $this->filesystem->expects(self::once())->method('mimeType')
+            ->with('uploads/legacy.html')->willReturn('text/html');
         $this->filesystem->expects(self::once())->method('fileSize')->with('uploads/legacy.html')->willReturn(123);
         $this->filesystem->expects(self::never())->method('read');
         $request = $this->createRequestWithSession(attributeId: 'private-file');
@@ -358,7 +360,7 @@ final class FileControllerTest extends TestCase
         $uploadedFile = $this->createMock(UploadedFileInterface::class);
         $stream = $this->createMock(StreamInterface::class);
 
-        $this->session->method('get')
+        $this->session->expects(self::atLeastOnce())->method('get')
             ->with(Auth::USERID)
             ->willReturn($userId);
 
@@ -398,7 +400,7 @@ final class FileControllerTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('svgUploads')]
     public function testRejectsSvgInBothUploads(string $name, string $mime, string $content): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
         $upload = new \Slim\Psr7\UploadedFile(
             \GuzzleHttp\Psr7\Utils::streamFor($content), $name, $mime, strlen($content), UPLOAD_ERR_OK
         );
@@ -426,7 +428,7 @@ final class FileControllerTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('activeFiles')]
     public function testActiveFilesAreSandboxedDownloads(string $name, string $mime): void
     {
-        $this->session->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
         $file = new File();
         $file->setFilename($name);
         $file->setFilePath('uploads/' . $name);

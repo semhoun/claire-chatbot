@@ -6,26 +6,18 @@ namespace App\Brain\Middleware;
 
 use App\Brain\ChatHistory\WorkingChatHistory;
 use function array_slice;
-use NeuronAI\Agent\AgentResources;
-use NeuronAI\Agent\AgentState;
-use NeuronAI\Agent\Events\AIInferenceEvent;
 use NeuronAI\Agent\Middleware\Summarization;
-use NeuronAI\Agent\Nodes\AgentNodeInterface;
 use NeuronAI\Chat\Enums\MessageRole;
 use NeuronAI\Chat\History\ChatHistory;
-use NeuronAI\Chat\History\TokenCounter;
 use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Chat\Messages\ToolCallMessage;
 use NeuronAI\Chat\Messages\ToolResultMessage;
 use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Providers\AIProviderInterface;
-use NeuronAI\Workflow\Events\Event;
 use Psr\Log\LoggerInterface as Logger;
 
 class ShortMemory extends Summarization
 {
-    protected TokenCounter $tokenCounter;
-
     public function __construct(
         protected Logger $logger,
         ?AIProviderInterface $provider,
@@ -33,55 +25,7 @@ class ShortMemory extends Summarization
         int $messagesToKeep = 5,
         ?string $summaryPrompt = null,
     ) {
-        $this->tokenCounter = new TokenCounter();
-
         parent::__construct($provider, $maxTokens, $messagesToKeep, $summaryPrompt);
-    }
-
-    #[\Override]
-    protected function beforeAgentNode(
-        AgentNodeInterface $node,
-        Event $event,
-        AgentState $state,
-        AgentResources $resources,
-    ): void {
-        // Only apply to ChatNode, StreamingNode, and StructuredOutputNode
-
-        if (! $event instanceof AIInferenceEvent || ! $state instanceof AgentState) {
-            return;
-        }
-
-        // Summarization disabled
-
-        if ($this->maxTokens <= 0) {
-            return;
-        }
-
-        $chatHistory = $resources->history;
-
-        $messages = $chatHistory->getMessages();
-
-        $usage = $this->estimateTokens($messages);
-
-        // Threshold isn't exceeded
-
-        if ($usage <= $this->maxTokens) {
-            return;
-        }
-
-        // Perform summarization
-
-        $this->summarizeHistory($chatHistory, $messages, $this->provider ?? $resources->provider);
-    }
-
-    /** @param array<Message> $messages */
-    protected function estimateTokens(array $messages): int
-    {
-        return array_reduce(
-            $messages,
-            fn (int $carry, Message $message): int => $carry + $this->tokenCounter->count($message),
-            0
-        );
     }
 
     /**
@@ -131,7 +75,7 @@ class ShortMemory extends Summarization
 
             $userMessage,
 
-            ...$recentMessages,
+            ...$this->discountSummarizedTokens($recentMessages),
 
         ];
 
