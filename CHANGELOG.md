@@ -7,6 +7,39 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-11-05
+
+### Changed
+- **Moteur IA** : mise à jour vers Neuron AI 4.1, avec adaptation de la gestion du contexte et de la mémoire courte pour préserver l'historique visible lors de la synthèse des anciens échanges
+- **Calculs** : les agents utilisent désormais l'outil `evaluate`, capable de calculer une expression complète, à la place des outils arithmétiques séparés
+- **Dépendances** : mise à jour des bibliothèques PHP et frontend, notamment Guzzle 8 et le client Telegram, et reconstruction du widget embarqué
+
+### Fixed
+- **Arrêt des générations** : un échange explicitement arrêté reste une limite valide dans l'historique ; l'envoi suivant ne déclenche pas la réparation automatique de cet échange par Neuron AI, pour les agents classiques comme pour le RAG
+- **Agents personnalisés** : conservation des blocs d'instructions système et de leurs indicateurs de cache lors du remplacement du nom utilisateur, sans modifier les instructions configurées
+
+### Migration
+- PHP **8.5.12 minimum** est désormais requis ; mettre à jour le runtime avant d'installer les dépendances
+- Aucune nouvelle migration SQL depuis 2.2.1 ; déployer les dépendances et les bundles frontend/embed à jour, vider le cache compilé et redémarrer les processus web, SSE et workers
+
+## [2.2.1] - 2026-10-01
+
+### Added
+- **Observabilité** : suivi des exécutions SQL applicatives dans OpenTelemetry, avec durée et texte des requêtes, et limite configurable via `SQL_OBSERVABILITY_MAX_QUERY_TEXT_BYTES` (16 384 octets par défaut)
+- **Observabilité** : corrélation des requêtes HTTP, des traitements en queue et des accès SQL, y compris lors des nouvelles tentatives et de la maintenance des workers
+
+### Changed
+- **Observabilité** : activation du suivi SQL avec la configuration OpenTelemetry globale, sans instrumentation Doctrine supplémentaire ; les paramètres liés et les résultats SQL ne sont pas inclus dans les traces
+- **Maintenance** : coordination entre workers pour éviter les balayages simultanés et conserver la progression de la récupération des conversations et des jobs en échec
+
+### Fixed
+- **Conversations et Telegram** : correction de l'injection du dispatcher de queue dans les traitements des nouveaux messages
+- **Thèmes et streaming** : fiabilisation du chargement des thèmes et de la validation des autorisations SSE
+
+### Migration
+- Aucune nouvelle migration SQL depuis 2.2.0 ; renouveler les processus web et les workers après déploiement
+- Le suivi SQL est actif lorsque `OTEL_PHP_AUTOLOAD_ENABLED=true`, sauf si `OTEL_SDK_DISABLED=true`, et reste soumis au sampling et aux exporteurs configurés ; vérifier les accès et la rétention des traces, car les littéraux et commentaires SQL peuvent contenir des données sensibles. Voir les [consignes de suivi SQL](README.md#traces-sql)
+
 ## [2.2.0] - 2026-09-30
 
 ### Added
@@ -710,7 +743,11 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ---
 
-[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.1.1...HEAD
+[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.2.2...HEAD
+[2.2.2]: https://github.com/semhoun/claire-chatbot/compare/2.2.1...2.2.2
+[2.2.1]: https://github.com/semhoun/claire-chatbot/compare/2.2.0...2.2.1
+[2.2.0]: https://github.com/semhoun/claire-chatbot/compare/2.1.2...2.2.0
+[2.1.2]: https://github.com/semhoun/claire-chatbot/compare/2.1.1...2.1.2
 [2.1.1]: https://github.com/semhoun/claire-chatbot/compare/2.1.0...2.1.1
 [2.1.0]: https://github.com/semhoun/claire-chatbot/compare/2.0.0...2.1.0
 [2.0.0]: https://github.com/semhoun/claire-chatbot/compare/1.6.0...2.0.0
