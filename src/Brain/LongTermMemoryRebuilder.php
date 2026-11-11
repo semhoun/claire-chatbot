@@ -31,6 +31,12 @@ final class LongTermMemoryRebuilder extends \NeuronAI\Agent\Agent
             throw new RuntimeException('Cannot rebuild memory without a user');
         }
 
+        $longTermMemory = new LongTermMemory(
+            connection: $this->connection,
+            session: $this->session,
+            maxCharacters: $this->settings->get('llm.longTermMemory.maxCharacters'),
+        );
+        $before = $longTermMemory->snapshot();
         $summaries = $this->connection->fetchFirstColumn(
             'SELECT summary FROM chat_history WHERE user_id = :user_id '
             . "AND summary IS NOT NULL AND summary <> '' ORDER BY id ASC",
@@ -44,12 +50,7 @@ final class LongTermMemoryRebuilder extends \NeuronAI\Agent\Agent
             $memory = $agent->consolidate($memory, $batch);
         }
 
-        $longTermMemory = new LongTermMemory(
-            connection: $this->connection,
-            session: $this->session,
-            maxCharacters: $this->settings->get('llm.longTermMemory.maxCharacters'),
-        );
-        $longTermMemory->replace($memory);
+        $longTermMemory->replace($memory, $before);
 
         return $memory;
     }

@@ -1773,6 +1773,41 @@ describe('embed public API', () => {
     } finally { wrapper.unmount() }
   })
 
+  it.each(['manual', 'automatic'] as const)('settles %s audio failures and explains the speech limit', async (mode) => {
+    let requestId = 'auto-a'
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init: RequestInit) => {
+      const path = new URL(input).pathname
+      if (path === '/auth/resource-token') return new Response(capability())
+      if (path === '/brain/audio') {
+        requestId = (init.body as URLSearchParams).get('audioRequestId')!
+        return new Response(JSON.stringify({ error: { code: 'input_too_long' } }), { status: 422 })
+      }
+      return new Response('0')
+    }))
+    const wrapper = mount(ClaireApp, { props: { config: {
+      ...bootstrap(), baseUrl: 'https://claire.test', audioEnabled: true, audioAvailable: true,
+    } } })
+    try {
+      await flushPromises()
+      const source = FakeEventSource.instances[0]
+      source.emit('chat.snapshot', { messages: [entry()] })
+      await flushPromises()
+      if (mode === 'manual') await wrapper.get('[data-audio-listen]').trigger('click')
+      else {
+        source.emit('chat.assistant.start', { messageId: 'a' })
+        source.emit('chat.assistant.done', { messageId: 'a', audioRequestId: requestId })
+        await flushPromises()
+        expect(wrapper.get('[data-audio-listen]').attributes('disabled')).toBeDefined()
+        source.emit('chat.audio.error', { messageId: 'a', audioRequestId: requestId, code: 'input_too_long' })
+      }
+      await flushPromises()
+      expect(wrapper.get('[data-audio-listen]').attributes('disabled')).toBeUndefined()
+      expect(wrapper.text()).toContain('4096 caractères')
+      expect(wrapper.text()).toContain('Demandez une réponse plus courte')
+      expect(wrapper.text()).not.toContain('La génération audio n’a pas pu démarrer.')
+    } finally { wrapper.unmount() }
+  })
+
   it.each([['retry', true], ['disable', true], ['retry', false]] as const)(
     'correlates two audio generations across %s and stable snapshots (randomUUID: %s)', async (action, randomUuid) => {
     if (!randomUuid) vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })

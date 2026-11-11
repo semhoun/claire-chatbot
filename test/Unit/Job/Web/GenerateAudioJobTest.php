@@ -18,6 +18,36 @@ use Psr\Log\LoggerInterface;
 
 final class GenerateAudioJobTest extends TestCase
 {
+    public function testUnavailableWorkerPublishesTerminalErrorForAcceptedRequest(): void
+    {
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(false);
+        $audio->expects(self::never())->method('speech');
+        $settings = new Settings(['redis' => ['prefix' => 'test:']]);
+        $redis = $this->createMock(RedisClient::class);
+        $redis->expects(self::once())->method('publish')
+            ->with('test:sse:chat:' . ChatStreamSubscriber::scope('user-1', 'tab-1'),
+                self::callback(static function (string $message): bool {
+                    $event = json_decode($message, true, flags: JSON_THROW_ON_ERROR);
+                    self::assertSame('chat.audio.error', $event['event']);
+                    self::assertSame([
+                        'code' => 'audio_unavailable', 'audioRequestId' => 'accepted-request',
+                        'threadId' => 'thread-1', 'sessionId' => 'tab-1', 'messageId' => 'message-1',
+                    ], $event['payload']);
+                    return true;
+                }))->willReturn(1);
+        $job = new GenerateAudioJob(new ChatAudioPublisher($audio,
+            new ChatStreamPublisher($redis, new ChatStreamSubscriber($settings), $settings),
+            $this->createStub(LoggerInterface::class)));
+
+        $job->handle([
+            'audioRequestId' => 'accepted-request', 'sessionId' => 'tab-1',
+            'threadId' => 'thread-1', 'messageId' => 'message-1', 'text' => 'Bonjour',
+            'session' => [\App\Services\Auth::USERID => 'user-1',
+                AudioServiceInterface::ENABLED_SESSION_KEY => true],
+        ]);
+    }
+
     #[TestWith([false])]
     #[TestWith([true])]
     public function testPublishesRequestedAudioThroughSse(bool $fails): void

@@ -17,6 +17,54 @@ use Psr\Log\LoggerInterface;
 
 final class ChatAudioPublisherTest extends TestCase
 {
+    public static function rejectedSpeech(): iterable
+    {
+        yield 'unavailable worker' => [false, true, 'Bonjour', 'audio_unavailable'];
+        yield 'disabled snapshot' => [true, false, 'Bonjour', 'audio_unavailable'];
+        yield 'long automatic reply' => [true, true, str_repeat('a', 5000), 'input_too_long'];
+        yield 'empty normalized reply' => [true, true, '```code```', 'input_empty'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('rejectedSpeech')]
+    public function testRejectedSpeechPublishesScopedTerminalError(
+        bool $available,
+        bool $enabled,
+        string $text,
+        string $code,
+    ): void {
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn($available);
+        $audio->expects(self::never())->method('speech');
+        $stream = $this->createMock(ChatStreamPublisher::class);
+        $scope = ChatStreamSubscriber::scope('user-1', 'session-1');
+        $stream->expects(self::once())->method('publish')->with($scope, 'chat.audio.error', [
+            'code' => $code,
+            'audioRequestId' => 'accepted-request',
+            'threadId' => 'thread-1',
+            'sessionId' => $scope,
+            'messageId' => 'message-1',
+        ]);
+        $publisher = new ChatAudioPublisher($audio, $stream, $this->createStub(LoggerInterface::class));
+
+        $publisher->publish($scope, 'thread-1', 'message-1', $text,
+            new InMemorySession([AudioServiceInterface::ENABLED_SESSION_KEY => $enabled]), 'accepted-request');
+    }
+
+    public function testNormalizesBeforeCheckingUnicodeCharacterLimit(): void
+    {
+        $text = str_repeat('é', 2049);
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        $audio->expects(self::once())->method('speech')->with($text, '', 'mp3')
+            ->willReturn(new SpeechResult('mp3', 'audio/mpeg', 'mp3'));
+        $stream = $this->createMock(ChatStreamPublisher::class);
+        $stream->expects(self::once())->method('publish')->with('scope', 'chat.audio.ready', self::anything());
+        $publisher = new ChatAudioPublisher($audio, $stream, $this->createStub(LoggerInterface::class));
+
+        $publisher->publish('scope', 'thread', 'message', '**' . $text . '**```' . str_repeat('x', 5000) . '```',
+            new InMemorySession([AudioServiceInterface::ENABLED_SESSION_KEY => true]), 'request');
+    }
+
     public function testPublishesGeneratedAudioOnTheChatStream(): void
     {
         $audioService = $this->createMock(AudioServiceInterface::class);

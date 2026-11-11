@@ -213,6 +213,11 @@ final class LongHandlerSessionLeaseTest extends TestCase
         $session = $this->session($failure, [Auth::USERID => 'user-1', LongTermMemory::SESSION_KEY => true]);
         $connection = $this->createMock(Connection::class);
         $stop = new \RuntimeException('Stop before provider');
+        $connection->expects($failure === null ? self::once() : self::never())->method('fetchOne')
+            ->willReturnCallback(static function () use ($session): false {
+                self::assertSame(SessionState::Closed, $session->context()->state());
+                return false;
+            });
         $connection->expects($failure === null ? self::once() : self::never())->method('fetchFirstColumn')
             ->with(self::isString(), ['user_id' => 'user-1'])
             ->willReturnCallback(static function () use ($session, $stop): never {
@@ -221,7 +226,8 @@ final class LongHandlerSessionLeaseTest extends TestCase
             });
         $em = $this->createStub(EntityManagerInterface::class);
         $em->method('getConnection')->willReturn($connection);
-        $settings = new Settings(['llm' => ['brains' => []], 'tools' => ['comfyui' => ['enabled' => false]]]);
+        $settings = new Settings(['llm' => ['brains' => [], 'longTermMemory' => ['maxCharacters' => 4000]],
+            'tools' => ['comfyui' => ['enabled' => false]]]);
         $controller = new ConfigController($em,
             new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings)),
             new ComfyUIWorkflowRegistry($settings), $settings, $this->createStub(AudioServiceInterface::class));

@@ -48,7 +48,10 @@ class Summary extends \NeuronAI\Agent\Agent
             session: $this->session,
             maxCharacters: $this->settings->get('llm.longTermMemory.maxCharacters'),
         );
-        $currentMemory = $longTermMemory->recall();
+        $memorySnapshot = $longTermMemory->snapshot();
+        $currentMemory = mb_substr(
+            $memorySnapshot, 0, max(0, $this->settings->get('llm.longTermMemory.maxCharacters'))
+        );
         $userMessage = new UserMessage(
             "Génère 'title', 'summary' et 'memory'.\n\nMémoire actuelle à faire évoluer :\n"
             . ($currentMemory === '' ? '(vide)' : $currentMemory)
@@ -56,18 +59,22 @@ class Summary extends \NeuronAI\Agent\Agent
         $message = $this->chat($userMessage)->getMessage();
         $jsonContent = $this->extractJsonContent($message->getContent());
 
-        $affected = $this->connection->update(UserChatHistory::TABLE, [
-            'title' => $jsonContent['title'] ?? 'Nouvelle conversation',
-            'summary' => $jsonContent['summary'] ?? null,
-            'revision' => (int) $before['revision'] + 1,
-        ], $owner + ['revision' => $before['revision'], 'current_turn_id' => null]);
-        if ($affected !== 1) {
-            throw new \RuntimeException('Chat history changed; refusing stale summary');
-        }
+        $this->connection->transactional(function () use (
+            $jsonContent, $before, $owner, $evolveLongTermMemory, $longTermMemory, $memorySnapshot
+        ): void {
+            $affected = $this->connection->update(UserChatHistory::TABLE, [
+                'title' => $jsonContent['title'],
+                'summary' => $jsonContent['summary'],
+                'revision' => (int) $before['revision'] + 1,
+            ], $owner + ['revision' => $before['revision'], 'current_turn_id' => null]);
+            if ($affected !== 1) {
+                throw new \RuntimeException('Chat history changed; refusing stale summary');
+            }
 
-        if ($evolveLongTermMemory) {
-            $longTermMemory->store((string) ($jsonContent['memory'] ?? ''));
-        }
+            if ($evolveLongTermMemory) {
+                $longTermMemory->store($jsonContent['memory'], $memorySnapshot);
+            }
+        });
     }
 
     #[\Override]
@@ -126,31 +133,37 @@ EOF;
     }
 
     /**
-     * Extracts JSON content from a given string and decodes it into an associative array.
-     *
-     * @param string|null $content The input string potentially containing JSON data.
-     *                              If null, an empty array will be returned.
-     *
-     * @return array<string, mixed> The decoded JSON content as an associative array.
-     *                              Returns an empty array if the string does not contain valid JSON.
+     * @return array{title: string, summary: string, memory: string}
      */
     private function extractJsonContent(?string $content): array
     {
-        if ($content === null) {
-            return [];
-        }
-
         try {
+            $content ??= '';
             $startPos = strpos($content, '{');
             $endPos = strrpos($content, '}');
 
             if ($startPos !== false && $endPos !== false && $endPos >= $startPos) {
-                return json_decode(substr($content, $startPos, $endPos - $startPos + 1), true, 512, JSON_THROW_ON_ERROR);
+                $content = substr($content, $startPos, $endPos - $startPos + 1);
             }
 
-            return json_decode($content, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return [];
+            $decoded = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \RuntimeException('The model returned an invalid summary JSON', 0, $exception);
         }
+
+        if (! is_array($decoded)
+            || ! is_string($decoded['title'] ?? null)
+            || ! is_string($decoded['summary'] ?? null)
+            || ! is_string($decoded['memory'] ?? null)) {
+            throw new \RuntimeException('The model returned an invalid summary structure');
+        }
+
+        $title = trim($decoded['title']);
+        $summary = trim($decoded['summary']);
+        if ($title === '' || mb_strlen($title) > 80 || mb_strlen($summary) > 400) {
+            throw new \RuntimeException('The model returned summary fields outside the allowed limits');
+        }
+
+        return ['title' => $title, 'summary' => $summary, 'memory' => $decoded['memory']];
     }
 }

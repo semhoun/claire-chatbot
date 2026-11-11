@@ -31,6 +31,46 @@ use Slim\Psr7\Response;
 
 final class BrainControllerTest extends TestCase
 {
+    public function testManualAudioRejectsLongInputWithActionableReason(): void
+    {
+        $queue = $this->createMock(QueueDispatcherInterface::class);
+        $queue->expects(self::never())->method('dispatch');
+        $audio = $this->createStub(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        [$controller, , $session] = $this->controller($queue, $audio);
+        $session->set(AudioServiceInterface::ENABLED_SESSION_KEY, true);
+        $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/audio')
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withParsedBody(['audioRequestId' => 'request-1', 'threadId' => 'thread',
+                'sessionId' => 'tab', 'messageId' => 'message-1', 'text' => str_repeat('é', 5000)]);
+
+        $response = $controller->generateAudio($request, new Response());
+
+        self::assertSame(422, $response->getStatusCode());
+        self::assertSame('application/json', $response->getHeaderLine('Content-Type'));
+        self::assertSame(['error' => ['code' => 'input_too_long',
+            'message' => 'Speech input must contain 1 to 4096 characters']],
+            json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    public function testManualAudioAcceptsMultibyteInputWithinCharacterLimit(): void
+    {
+        $text = str_repeat('é', 2049);
+        $queue = $this->createMock(QueueDispatcherInterface::class);
+        $queue->expects(self::once())->method('dispatch')->with(\App\Job\Web\GenerateAudioJob::class,
+            self::callback(static fn (array $payload): bool => $payload['text'] === $text), 'default');
+        $audio = $this->createStub(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        [$controller, , $session] = $this->controller($queue, $audio);
+        $session->set(AudioServiceInterface::ENABLED_SESSION_KEY, true);
+        $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/audio')
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withParsedBody(['audioRequestId' => 'request-1', 'threadId' => 'thread',
+                'sessionId' => 'tab', 'messageId' => 'message-1', 'text' => $text]);
+
+        self::assertSame(202, $controller->generateAudio($request, new Response())->getStatusCode());
+    }
+
     public static function audioRequestIds(): array
     {
         return [

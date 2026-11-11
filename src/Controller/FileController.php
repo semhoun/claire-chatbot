@@ -233,7 +233,9 @@ final readonly class FileController
 
         // Only passive formats may be displayed under the application origin.
         $extension = strtolower(pathinfo($file->getFilename(), PATHINFO_EXTENSION));
-        if (! in_array(strtolower($mimeType), ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain'], true)
+        if (! in_array(strtolower($mimeType), [
+            'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain', 'audio/mpeg',
+        ], true)
             || in_array($extension, ['svg', 'svgz', 'html', 'htm', 'xhtml', 'xml', 'js'], true)) {
             $filename = preg_replace('/[\x00-\x1f\x7f]/', '', $file->getFilename());
             return $response->withHeader('Content-Type', 'application/octet-stream')

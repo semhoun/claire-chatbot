@@ -93,7 +93,7 @@ final readonly class AudioController
             $this->requiredString($data, 'model');
             $voice = $this->requiredString($data, 'voice');
 
-            if (strlen($input) > 4096) {
+            if (mb_strlen($input, 'UTF-8') > 4096) {
                 return $this->error($response, 'Input must contain at most 4096 characters', 'invalid_request_error', 'input', 'input_too_long', 400);
             }
 

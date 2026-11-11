@@ -7,6 +7,8 @@ namespace App\Brain;
 use App\Services\Auth;
 use App\Services\Session\SessionInterface;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 
 final readonly class LongTermMemory
 {
@@ -29,6 +31,12 @@ final readonly class LongTermMemory
 
     public function recall(): string
     {
+        return mb_substr($this->snapshot(), 0, max(0, $this->maxCharacters));
+    }
+
+    /** Untruncated content for exact optimistic-write comparisons. */
+    public function snapshot(): string
+    {
         if ($this->session->get(self::SESSION_KEY, false) !== true) {
             return '';
         }
@@ -43,14 +51,10 @@ final readonly class LongTermMemory
             ['user_id' => $userId]
         );
 
-        return mb_substr(
-            is_string($memory) ? $memory : '',
-            0,
-            max(0, $this->maxCharacters)
-        );
+        return is_string($memory) ? $memory : '';
     }
 
-    public function store(string $content): void
+    public function store(string $content, ?string $expectedContent = null): void
     {
         if ($this->session->get(self::SESSION_KEY, false) !== true) {
             return;
@@ -62,24 +66,74 @@ final readonly class LongTermMemory
             return;
         }
 
-        $updated = $this->connection->update('long_term_memory', [
+        if ($content === $expectedContent) {
+            return;
+        }
+
+        $where = 'user_id = :user_id';
+        $values = [
             'content' => $content,
             'updated_at' => new \DateTimeImmutable(),
-        ], ['user_id' => $userId], ['updated_at' => 'datetime_immutable']);
+            'user_id' => $userId,
+        ];
+        if ($expectedContent !== null) {
+            $where .= $this->connection->getDatabasePlatform() instanceof AbstractMySQLPlatform
+                ? ' AND CAST(content AS BINARY) = CAST(:expected AS BINARY)' : ' AND content = :expected';
+            $values['expected'] = $expectedContent;
+        }
+        $updated = $this->connection->executeStatement(
+            'UPDATE long_term_memory SET content = :content, updated_at = :updated_at WHERE ' . $where,
+            $values,
+            ['updated_at' => 'datetime_immutable'],
+        );
 
         if ($updated === 0) {
-            $this->connection->insert('long_term_memory', [
-                'user_id' => $userId,
-                'content' => $content,
-                'updated_at' => new \DateTimeImmutable(),
-            ], ['updated_at' => 'datetime_immutable']);
+            if ($expectedContent !== null && $expectedContent !== '') {
+                throw new \RuntimeException('Long-term memory changed; refusing stale update');
+            }
+            if ($expectedContent === null && $this->connection->fetchOne(
+                'SELECT content FROM long_term_memory WHERE user_id = ?', [$userId]
+            ) !== false) {
+                return;
+            }
+            try {
+                $this->connection->insert('long_term_memory', [
+                    'user_id' => $userId,
+                    'content' => $content,
+                    'updated_at' => new \DateTimeImmutable(),
+                ], ['updated_at' => 'datetime_immutable']);
+            } catch (UniqueConstraintViolationException $exception) {
+                throw new \RuntimeException('Long-term memory changed; refusing stale update', 0, $exception);
+            }
         }
     }
 
-    public function replace(string $content): void
+    public function replace(string $content, ?string $expectedContent = null): void
     {
         $userId = (string) $this->session->get(Auth::USERID, '');
         if ($userId === '') {
+            return;
+        }
+
+        if ($expectedContent !== null) {
+            if (trim(mb_substr($content, 0, max(0, $this->maxCharacters))) !== '') {
+                $this->store($content, $expectedContent);
+                return;
+            }
+            if ($this->session->get(self::SESSION_KEY, false) !== true) {
+                return;
+            }
+            $condition = $this->connection->getDatabasePlatform() instanceof AbstractMySQLPlatform
+                ? 'CAST(content AS BINARY) = CAST(:expected AS BINARY)' : 'content = :expected';
+            $deleted = $this->connection->executeStatement(
+                'DELETE FROM long_term_memory WHERE user_id = :user_id AND ' . $condition,
+                ['user_id' => $userId, 'expected' => $expectedContent],
+            );
+            if ($deleted === 0 && ($expectedContent !== '' || $this->connection->fetchOne(
+                'SELECT content FROM long_term_memory WHERE user_id = ?', [$userId]
+            ) !== false)) {
+                throw new \RuntimeException('Long-term memory changed; refusing stale replacement');
+            }
             return;
         }
 

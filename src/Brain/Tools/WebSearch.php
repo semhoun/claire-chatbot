@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Brain\Tools;
 
 use GuzzleHttp\Client;
-use NeuronAI\Exceptions\ToolException;
+use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\GuzzleException;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
 
 class WebSearch extends Tool
@@ -20,15 +22,17 @@ Use this for broad information gathering, recent events, or when you need divers
 Results are returned in json format.
 EOT;
 
-    public function __construct(private readonly string $searxngUrl)
-    {
+    public function __construct(
+        private readonly string $searxngUrl,
+        private readonly ?ClientInterface $client = null,
+    ) {
     }
 
     public function __invoke(
         string $query,
         ?int $pageno = null,
         ?string $time_range = null
-    ): string {
+    ): string|ToolOutput {
         $queryParams = [
             'q' => $query,
             'format' => 'json',
@@ -43,14 +47,15 @@ EOT;
         }
 
         try {
-            $client = new Client(['timeout' => 15]);
+            $client = $this->client ?? new Client(['timeout' => 15]);
             $response = $client->request('GET', $this->searxngUrl, [
                 'query' => $queryParams,
             ]);
-            return $response->getBody()->getContents();
-        } catch (\Exception $exception) {
-            throw new ToolException('Failed to read URL: ' . $exception->getMessage(), $exception->getCode(), $exception);
+        } catch (GuzzleException $exception) {
+            return ToolOutput::error('Failed to search the web: ' . $exception->getMessage());
         }
+
+        return $response->getBody()->getContents();
     }
 
     #[\Override]

@@ -576,6 +576,82 @@ final class NewMessageJobTest extends TestCase
         self::assertTrue($audioSeen);
     }
 
+    public function testUnavailableOrDisabledAutomaticAudioIsNotAnnounced(): void
+    {
+        foreach ([[false, true], [true, false]] as [$available, $enabled]) {
+            $handler = $this->createStub(StreamFixture::class);
+            $handler->method('events')->willReturnCallback(static function (): \Generator { yield from []; });
+            $handler->method('getMessage')->willReturn(new AssistantMessage('Answer'));
+            $audio = $this->createMock(AudioServiceInterface::class);
+            $audio->method('isAvailable')->willReturn($available);
+            $audio->expects(self::never())->method('speech');
+            $events = [];
+            [$job] = $this->job($handler, static function (array $event) use (&$events): void {
+                $events[$event['event']] = $event['payload'];
+            }, audio: $audio);
+            $payload = $this->payload('unavailable-auto');
+            $payload['session'][AudioServiceInterface::AUTO_GENERATE_SESSION_KEY] = true;
+            $payload['session'][AudioServiceInterface::ENABLED_SESSION_KEY] = $enabled;
+
+            $job->handle($payload);
+
+            self::assertNull($events['chat.assistant.done']['audioRequestId']);
+            self::assertArrayNotHasKey('chat.audio.ready', $events);
+            self::assertArrayNotHasKey('chat.audio.error', $events);
+        }
+    }
+
+    public function testAnnouncedAutomaticAudioEmitsErrorIfAvailabilityChanges(): void
+    {
+        $handler = $this->createStub(StreamFixture::class);
+        $handler->method('events')->willReturnCallback(static function (): \Generator { yield from []; });
+        $handler->method('getMessage')->willReturn(new AssistantMessage('Answer'));
+        $available = true;
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturnCallback(static function () use (&$available): bool {
+            return $available;
+        });
+        $audio->expects(self::never())->method('speech');
+        $events = [];
+        [$job] = $this->job($handler, static function (array $event) use (&$events, &$available): void {
+            $events[$event['event']] = $event['payload'];
+            if ($event['event'] === 'chat.assistant.done') {
+                $available = false;
+            }
+        }, audio: $audio);
+        $payload = $this->payload('lost-audio');
+        $payload['session'][AudioServiceInterface::AUTO_GENERATE_SESSION_KEY] = true;
+        $payload['session'][AudioServiceInterface::ENABLED_SESSION_KEY] = true;
+
+        $job->handle($payload);
+
+        self::assertSame('auto-message-lost-audio', $events['chat.assistant.done']['audioRequestId']);
+        self::assertSame('auto-message-lost-audio', $events['chat.audio.error']['audioRequestId']);
+        self::assertSame('audio_unavailable', $events['chat.audio.error']['code']);
+        self::assertArrayNotHasKey('chat.audio.ready', $events);
+    }
+
+    public function testSummaryReadsPersistedHistoryWithoutCallingRemovedAgentApi(): void
+    {
+        $handler = $this->createStub(StreamFixture::class);
+        [$job, , $pdo] = $this->job($handler, llmSettings: [
+            'summary' => ['minMessages' => 2, 'maxMessages' => 10],
+            'longTermMemory' => ['maxCharacters' => 4000, 'updateEveryUserMessages' => 5],
+        ]);
+        $history = new UserChatHistory(new \App\Services\Session\InMemorySession([
+            Auth::USERID => 'user-1',
+        ]), $pdo, threadId: 'summary-test');
+        $history->addMessage(new \NeuronAI\Chat\Messages\UserMessage('Question'));
+        $history->addMessage(new AssistantMessage('Answer'));
+        $pdo->exec("UPDATE chat_history SET summary = 'Existing summary'");
+
+        new \ReflectionMethod($job, 'initContext')->invoke($job, $this->payload('summary-test'));
+        new \ReflectionMethod($job, 'manageSummary')->invoke($job);
+
+        self::assertSame('Existing summary', $pdo->query('SELECT summary FROM chat_history')->fetchColumn());
+        self::assertSame(2, (int) $pdo->query('SELECT display_messages_count FROM chat_history')->fetchColumn());
+    }
+
     public function testFinalPublicationFailureKeepsSuccessAndCannotReplayGeneration(): void
     {
         foreach (['chat.assistant.update', 'chat.assistant.done'] as $failedEvent) {
@@ -934,13 +1010,14 @@ final class NewMessageJobTest extends TestCase
         bool $redisUnavailable = false,
         ?\App\Services\Queue\QueueDispatcherInterface $semanticQueue = null,
         ?callable $onWarning = null,
+        array $llmSettings = [],
     ): array
     {
         $settings = new Settings(['redis' => ['prefix' => 'test:'], 'queue' => ['defaultQueue' => 'served-default'],
             'llm' => ['brains' => ['test' => StreamingJobTestAgent::class],
                 'stop' => ['enabled' => $stopEnabled], 'semanticMemory' => ['enabled' => $semanticEnabled],
                 'openai' => ['contextWindow' => 50000],
-                'yamlBrains' => ['path' => '/tmp/kilo/no-brains']]]);
+                'yamlBrains' => ['path' => '/tmp/kilo/no-brains']] + $llmSettings]);
         $redis = $this->createStub(RedisClient::class);
         $storage = [];
         $redis->method('hgetall')->willReturnCallback(static function (string $key) use (&$storage, $redisUnavailable): array {

@@ -112,6 +112,7 @@ export interface ChatMessage {
 }
 
 export interface SseUpdate {
+  code?: string
   generation?: { messageId: string; status: 'queued' | 'running' | 'done' | 'stopped' | 'error' | '' }
   generationMessageId?: string | null
   submissionId?: string

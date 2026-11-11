@@ -6,11 +6,14 @@ namespace App\Brain\Tools;
 
 use App\Services\Markdown;
 use GuzzleHttp\Client;
+use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
 use NeuronAI\Exceptions\ToolException;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
 
 class WebUrlReader extends Tool
@@ -19,30 +22,35 @@ class WebUrlReader extends Tool
 
     protected ?string $description = 'Get the content of a URL in markdown format.';
 
-    public function __construct(private readonly string $maxContentLength = '20000')
-    {
+    public function __construct(
+        private readonly string $maxContentLength = '20000',
+        private readonly ?ClientInterface $client = null,
+    ) {
     }
 
-    public function __invoke(string $url): string
+    public function __invoke(string $url): string|ToolOutput
     {
         if (! \filter_var($url, \FILTER_VALIDATE_URL)) {
-            throw new ToolException('Invalid URL.');
+            return ToolOutput::error('Invalid URL.');
         }
-
-        $this->validateUrlForSsrf($url);
 
         try {
-            $client = new Client(['timeout' => 15]);
-            $response = $client->request('GET', $url);
-            $html = (string) $response->getBody();
-            $html = $this->absolutizeHtmlUrls($html, $this->baseDocument($url));
-            $markdown = Markdown::fromHtml($html);
-            $markdown = substr($markdown, 0, (int) $this->maxContentLength);
-        } catch (\Exception $exception) {
-            throw new ToolException('Failed to read URL: ' . $exception->getMessage(), $exception->getCode(), $exception);
+            $this->validateUrlForSsrf($url);
+        } catch (ToolException $exception) {
+            return ToolOutput::error($exception->getMessage());
         }
 
-        return $markdown;
+        try {
+            $client = $this->client ?? new Client(['timeout' => 15]);
+            $response = $client->request('GET', $url);
+        } catch (GuzzleException $exception) {
+            return ToolOutput::error('Failed to read URL: ' . $exception->getMessage());
+        }
+
+        $html = (string) $response->getBody();
+        $html = $this->absolutizeHtmlUrls($html, $this->baseDocument($url));
+
+        return substr(Markdown::fromHtml($html), 0, (int) $this->maxContentLength);
     }
 
     #[\Override]

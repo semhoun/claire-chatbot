@@ -17,6 +17,12 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Traitements longs** : libération du bail de session avant les appels audio, la reconstruction mémoire, l'indexation RAG et les traitements de fichiers, sans modifier les snapshots des jobs ni les sessions Telegram
 
 ### Fixed
+- **Résumés** : suppression de l'appel obsolète à `Summary::getUserChatHistory()` après une réponse ; validation du JSON, des types et des longueurs avant toute écriture, sans écraser les titres et résumés existants lorsque le modèle renvoie une réponse invalide
+- **Mémoire longue durée** : détection des mises à jour concurrentes entre conversations et pendant une reconstruction ; une synthèse périmée n'écrase plus la mémoire récente et son résumé est annulé dans la même transaction, sans maintenir de transaction SQL pendant l'appel au modèle
+- **Outils web** : les URL invalides ou bloquées et les erreurs HTTP/réseau deviennent des résultats d'outil récupérables sous Neuron AI 4, afin que l'assistant puisse poursuivre sa réponse ; les contrôles SSRF et la propagation des erreurs inattendues sont conservés
+- **Génération vocale** : erreurs terminales explicites lorsqu'un worker ne peut pas traiter une demande acceptée ; aucune génération automatique annoncée lorsque l'audio est désactivé ou indisponible
+- **Textes audio** : comptage Unicode et limite de 4 096 caractères harmonisés entre les parcours ; refus explicite des textes trop longs, sans troncature silencieuse ni appel au fournisseur, avec un message exploitable dans l'interface
+- **Fichiers audio** : les MP3 générés et identifiés par le serveur sont servis en lecture intégrée avec leur type `audio/mpeg`, en conservant les en-têtes de sécurité et les contrôles d'accès
 - **Déconnexion** : révocation serveur de la session courante, y compris pour le widget sans cookie remember ; un credential déjà rejeté ne bloque plus une nouvelle tentative explicite de nettoyage du cookie
 - **Renouvellement concurrent** : priorité à la déconnexion sur les refreshs en cours, regroupement des demandes simultanées et rejet des réponses tardives pour empêcher le rétablissement d'une session invalidée, sans rejeu automatique des opérations métier
 

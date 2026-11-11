@@ -19,6 +19,12 @@ final readonly class ChatAudioPublisher
     ) {
     }
 
+    public function isAvailable(SessionInterface $session): bool
+    {
+        return $this->audioService->isAvailable()
+            && $session->get(AudioServiceInterface::ENABLED_SESSION_KEY, false) === true;
+    }
+
     public function publish(
         string $sessionId,
         string $threadId,
@@ -27,15 +33,21 @@ final readonly class ChatAudioPublisher
         SessionInterface $session,
         string $audioRequestId,
     ): void {
-        if (! $this->audioService->isAvailable()
-            || $session->get(AudioServiceInterface::ENABLED_SESSION_KEY, false) !== true) {
-            return;
-        }
-
+        $errorCode = 'generation_failed';
         try {
+            $text = $this->normalizeSpeechText($responseText);
+            if ($text === '' || mb_strlen($text, 'UTF-8') > 4096) {
+                $errorCode = $text === '' ? 'input_empty' : 'input_too_long';
+                throw new \InvalidArgumentException('Speech input must contain 1 to 4096 characters');
+            }
+            if (! $this->isAvailable($session)) {
+                $errorCode = 'audio_unavailable';
+                throw new \RuntimeException('Audio is unavailable or disabled');
+            }
+
             $voice = $this->resolveVoice($session);
             $speech = $this->audioService->speech(
-                $this->normalizeSpeechText($responseText),
+                $text,
                 $voice,
                 'mp3',
             );
@@ -55,6 +67,7 @@ final readonly class ChatAudioPublisher
                 'messageId' => $messageId,
             ]);
             $this->chatStreamPublisher->publish($sessionId, 'chat.audio.error', [
+                'code' => $errorCode,
                 'audioRequestId' => $audioRequestId,
                 'threadId' => $threadId,
                 'sessionId' => $sessionId,

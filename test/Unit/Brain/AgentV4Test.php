@@ -13,6 +13,7 @@ use App\Brain\LongTermMemory;
 use App\Brain\Middleware\ShortMemory;
 use App\Brain\Summary;
 use App\Brain\Tools\PdfGeneratorTool;
+use App\Brain\Tools\WebUrlReader;
 use App\Brain\YamlBrain;
 use App\Services\Audio\AudioServiceInterface;
 use App\Services\Auth;
@@ -40,6 +41,7 @@ use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Chat\Messages\Usage;
 use NeuronAI\Testing\FakeAIProvider;
 use NeuronAI\Tools\ToolCall;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\Toolkits\Calculator\EvaluateTool;
 use NeuronAI\Tools\Toolkits\ToolkitInterface;
 use PHPUnit\Framework\TestCase;
@@ -134,6 +136,41 @@ final class AgentV4Test extends TestCase
         $agent->chat(new UserMessage('Continue'));
         self::assertSame(2, $counter['calls']);
         self::assertSame(4, $provider->getCallCount());
+    }
+
+    public function testStreamingAgentRecoversFromUrlToolFailure(): void
+    {
+        foreach (['not-a-url', 'http://127.0.0.1/private'] as $url) {
+            $provider = new FakeAIProvider(
+                new ToolCallMessage(null, [ToolCall::make('url_reader', 'url-call', ['url' => $url])]),
+                new AssistantMessage('The page is unavailable. Here is an alternative.'),
+            );
+            $store = new InMemoryMessageStore();
+            $agent = new Agent($this->container(), new InMemorySession([]), 'url-thread');
+            $agent->setAiProvider($provider)->setMessageStore($store)->setTools([new WebUrlReader()]);
+
+            $stream = $agent->stream(new UserMessage('Read this page'));
+            $text = '';
+            foreach ($stream as $chunk) {
+                if ($chunk instanceof TextChunk) {
+                    $text .= $chunk->content;
+                }
+            }
+
+            self::assertSame(2, $provider->getCallCount());
+            self::assertSame('The page is unavailable. Here is an alternative.', $text);
+            self::assertSame($text, $stream->getReturn()->getMessage()->getContent());
+            $message = $provider->getRecorded()[1]->messages[2];
+            self::assertInstanceOf(ToolResultMessage::class, $message);
+            $result = $message->getToolCalls()[0]->getResult();
+            self::assertInstanceOf(ToolOutput::class, $result);
+            self::assertTrue($result->isError());
+            self::assertStringContainsString(
+                $url === 'not-a-url' ? 'Invalid URL' : 'SSRF protection',
+                $result->getText(),
+            );
+            self::assertCount(4, $store->loadAll('url-thread'));
+        }
     }
 
     public function testYamlProfileDateAndUserInstructionsSurviveV4Composition(): void
@@ -268,6 +305,87 @@ final class AgentV4Test extends TestCase
         self::assertCount(3, $provider->getRecorded()[0]->messages);
         self::assertSame('Plan a report', $provider->getRecorded()[0]->messages[0]->getContent());
         self::assertSame('Here is the plan', $provider->getRecorded()[0]->messages[1]->getContent());
+    }
+
+    public function testInvalidSummaryResponsesPreserveExistingConversationMetadata(): void
+    {
+        $invalid = ['not JSON', 'null', '[]', '{"title":"Incomplete"}',
+            '{"title":42,"summary":"Wrong type","memory":""}',
+            '{"title":"Valid","summary":"Text","memory":[]}',
+            json_encode(['title' => str_repeat('T', 81), 'summary' => 'Text', 'memory' => ''], JSON_THROW_ON_ERROR),
+            json_encode(['title' => 'Title', 'summary' => str_repeat('S', 401), 'memory' => ''], JSON_THROW_ON_ERROR),
+        ];
+        foreach ($invalid as $response) {
+            $connection = $this->historyConnection();
+            $session = new InMemorySession([Auth::USERID => 'alice']);
+            $history = new UserChatHistory($session, $connection->getNativeConnection(), threadId: 'invalid-summary');
+            $history->addMessage(new UserMessage('Question'));
+            $history->addMessage(new AssistantMessage('Answer'));
+            $connection->update('chat_history', ['title' => 'Original', 'summary' => 'Keep this'],
+                ['thread_id' => 'invalid-summary']);
+            $before = $connection->fetchAssociative('SELECT * FROM chat_history');
+            $summary = new Summary($connection, $this->settings(), $session, 'invalid-summary');
+            $summary->setAiProvider(new FakeAIProvider(new AssistantMessage($response)));
+
+            try {
+                $summary->generateAndPersist();
+                self::fail('The invalid summary was persisted');
+            } catch (\RuntimeException $exception) {
+                self::assertStringContainsString('The model returned', $exception->getMessage());
+            }
+            self::assertSame($before, $connection->fetchAssociative('SELECT * FROM chat_history'));
+        }
+    }
+
+    public function testConcurrentMemoryUpdateRejectsAndRollsBackStaleSummary(): void
+    {
+        $connection = $this->historyConnection();
+        $connection->executeStatement(
+            'CREATE TABLE long_term_memory (user_id TEXT PRIMARY KEY, content TEXT, updated_at DATETIME)'
+        );
+        $session = new InMemorySession([Auth::USERID => 'alice', LongTermMemory::SESSION_KEY => true]);
+        foreach (['first', 'second'] as $thread) {
+            $history = new UserChatHistory($session, $connection->getNativeConnection(), threadId: $thread);
+            $history->addMessage(new UserMessage('Question'));
+            $history->addMessage(new AssistantMessage('Answer'));
+            $connection->update('chat_history', ['title' => 'Original', 'summary' => 'Keep this'],
+                ['thread_id' => $thread]);
+        }
+        $before = $connection->fetchAssociative("SELECT * FROM chat_history WHERE thread_id = 'first'");
+        $memory = new LongTermMemory($connection, $session);
+        $memory->store('Base');
+        $second = new Summary($connection, $this->settings(), $session, 'second');
+        $second->setAiProvider(new FakeAIProvider(new AssistantMessage(
+            '{"title":"Second","summary":"Second summary","memory":"Base + second"}'
+        )));
+        $first = new Summary($connection, $this->settings(), $session, 'first');
+        $first->setAiProvider(new class($second) extends FakeAIProvider {
+            public function __construct(private Summary $second)
+            {
+                parent::__construct(new AssistantMessage(
+                    '{"title":"First","summary":"First summary","memory":"Base + first"}'
+                ));
+            }
+
+            public function chat(\NeuronAI\Chat\Messages\Message ...$messages): \NeuronAI\Providers\ProviderResponse
+            {
+                $this->second->generateAndPersist(true);
+                return parent::chat(...$messages);
+            }
+        });
+
+        try {
+            $first->generateAndPersist(true);
+            self::fail('A stale summary overwrote newer memory');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Long-term memory changed; refusing stale update', $exception->getMessage());
+        }
+
+        self::assertSame('Base + second', $memory->recall());
+        self::assertSame($before, $connection->fetchAssociative(
+            "SELECT * FROM chat_history WHERE thread_id = 'first'"
+        ));
+        self::assertSame('Second', $connection->fetchOne("SELECT title FROM chat_history WHERE thread_id = 'second'"));
     }
 
     public function testCopyBoundToAnotherThreadDoesNotReuseOwnerBoundFacade(): void

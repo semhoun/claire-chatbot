@@ -19,6 +19,34 @@ use Slim\Psr7\UploadedFile;
 
 final class AudioControllerTest extends TestCase
 {
+    public function testSpeechAcceptsUnicodeCharactersRatherThanCountingBytes(): void
+    {
+        $input = str_repeat('é', 2049);
+        $service = $this->availableService();
+        $service->expects(self::once())->method('speech')->with($input, 'voice-1', 'mp3')
+            ->willReturn(new SpeechResult('mp3', 'audio/mpeg', 'mp3'));
+        $controller = new AudioController($service, $this->createStub(LoggerInterface::class));
+        $request = (new ServerRequestFactory())->createServerRequest('POST', '/v1/audio/speech')
+            ->withParsedBody(['input' => $input, 'model' => 'client-model', 'voice' => 'voice-1']);
+
+        self::assertSame(200, $controller->speech($request, (new ResponseFactory())->createResponse())->getStatusCode());
+    }
+
+    public function testSpeechRejectsLongInputWithoutCallingProvider(): void
+    {
+        $service = $this->availableService();
+        $service->expects(self::never())->method('speech');
+        $controller = new AudioController($service, $this->createStub(LoggerInterface::class));
+        $request = (new ServerRequestFactory())->createServerRequest('POST', '/v1/audio/speech')
+            ->withParsedBody(['input' => str_repeat('a', 5000), 'model' => 'client-model', 'voice' => 'voice-1']);
+
+        $response = $controller->speech($request, (new ResponseFactory())->createResponse());
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame('input_too_long', json_decode((string) $response->getBody(), true,
+            flags: JSON_THROW_ON_ERROR)['error']['code']);
+    }
+
     public function testSpeechReturnsOpenAiCompatibleBinaryResponse(): void
     {
         $service = $this->availableService();

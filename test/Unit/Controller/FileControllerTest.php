@@ -354,6 +354,38 @@ final class FileControllerTest extends TestCase
         self::assertSame("sandbox; default-src 'none'", $response->getHeaderLine('Content-Security-Policy'));
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testGeneratedMp3IsServedInlineWithDetectedAudioMime(bool $head): void
+    {
+        $this->session->expects(self::atLeastOnce())->method('get')->with(Auth::USERID)->willReturn('user-123');
+        $history = new \App\Entity\ChatHistory();
+        $history->setUser($this->user);
+        $file = new File();
+        $file->setGeneratedFileData($history, 'speech', 'mp3', 9);
+        $path = $file->getFilePath();
+        $this->fileRepository = $this->createMock(\App\Repository\FileRepository::class);
+        $this->fileRepository->expects(self::once())->method('findOneBy')
+            ->with(['fileId' => $file->getFileId(), 'user' => $this->user])->willReturn($file);
+        $this->filesystem->expects(self::once())->method('fileExists')->with($path)->willReturn(true);
+        $this->filesystem->expects(self::once())->method('mimeType')->with($path)->willReturn('audio/mpeg');
+        $this->filesystem->expects($head ? self::never() : self::once())->method('read')
+            ->with($path)->willReturn('mp3 bytes');
+        $this->filesystem->expects($head ? self::once() : self::never())->method('fileSize')
+            ->with($path)->willReturn(9);
+        $request = $this->createRequestWithSession(attributeId: $file->getFileId());
+        $request->method('getMethod')->willReturn($head ? 'HEAD' : 'GET');
+
+        $response = $this->controller->serve($request, $this->responseFactory->createResponse());
+
+        self::assertSame($head ? '' : 'mp3 bytes', (string) $response->getBody());
+        self::assertSame('audio/mpeg', $response->getHeaderLine('Content-Type'));
+        self::assertSame('inline; filename="speech.mp3"', $response->getHeaderLine('Content-Disposition'));
+        self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame('private, no-store', $response->getHeaderLine('Cache-Control'));
+        self::assertSame('9', $response->getHeaderLine('Content-Length'));
+    }
+
     public function testUploadRagSavesFileAndAddsToVectorStore(): void
     {
         $userId = 'user-123';

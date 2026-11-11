@@ -187,8 +187,15 @@ final readonly class BrainController
             return $response->withStatus(400);
         }
 
-        if ($text === '' || mb_strlen($text) > 4096) {
-            return $response->withStatus(422);
+        if ($text === '' || mb_strlen($text, 'UTF-8') > 4096) {
+            $response->getBody()->write(json_encode([
+                'error' => [
+                    'code' => $text === '' ? 'input_empty' : 'input_too_long',
+                    'message' => 'Speech input must contain 1 to 4096 characters',
+                ],
+            ], JSON_THROW_ON_ERROR));
+
+            return $response->withStatus(422)->withHeader('Content-Type', 'application/json');
         }
 
         $user = $this->entityManager->getRepository(\App\Entity\User::class)

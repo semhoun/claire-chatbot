@@ -552,7 +552,8 @@ final class NewMessageJob implements QueueDoer
         $this->autoAudioRequestId = $this->inMemorySession->get(
             AudioServiceInterface::AUTO_GENERATE_SESSION_KEY,
             false,
-        ) === true ? 'auto-' . $this->messageId : null;
+        ) === true && $this->chatAudioPublisher->isAvailable($this->inMemorySession)
+            ? 'auto-' . $this->messageId : null;
         $userChatHistory->identifyLastAssistantMessage($this->messageId, $this->autoAudioRequestId);
 
         return $responseText;
@@ -750,13 +751,13 @@ final class NewMessageJob implements QueueDoer
 
     private function manageSummary(): void
     {
-        $summary = new Summary($this->connection, $this->settings, $this->inMemorySession, $this->threadId);
-        $chatHistory = $summary->getUserChatHistory();
-
-        if (! ($chatHistory instanceof \App\Brain\ChatHistory\UserChatHistory)) {
-            $this->logger->error('Summary not available for non-user chat history');
-            return;
-        }
+        $chatHistory = new UserChatHistory(
+            session: $this->inMemorySession,
+            pdo: $this->connection->getNativeConnection(),
+            contextWindow: $this->settings->get('llm.openai.contextWindow'),
+            threadId: $this->threadId,
+            createIfMissing: false,
+        );
 
         $messages = $chatHistory->getDisplayMessages();
         $longTermMemory = new \App\Brain\LongTermMemory(
@@ -780,6 +781,7 @@ final class NewMessageJob implements QueueDoer
             return;
         }
 
-        $summary->generateAndPersist($shouldEvolveLongTermMemory);
+        new Summary($this->connection, $this->settings, $this->inMemorySession, $this->threadId)
+            ->generateAndPersist($shouldEvolveLongTermMemory);
     }
 }

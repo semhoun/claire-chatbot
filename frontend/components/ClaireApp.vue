@@ -598,6 +598,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     && matchesAudioRequest(update)) {
     pendingAudio.delete(update.messageId)
     failedAudio.add(update.messageId)
+    if (update.code === 'input_too_long') notify(audioTooLongMessage, 'error')
   }
   void nextTick(() => enhanceRenderedMessages())
   scrollToBottom()
@@ -999,6 +1000,8 @@ async function playSpeech(messageId: string, audio: Blob): Promise<void> {
   }
 }
 
+const audioTooLongMessage = 'Ce message dépasse la limite de 4096 caractères pour la synthèse vocale. Demandez une réponse plus courte.'
+
 async function requestSpeech(messageId: string, text: string): Promise<void> {
   // Only the initial snapshot confirms that the replacement subscription is ready.
   if (!streamReady || !audioEnabled.value || !findMessage(messageId)) return
@@ -1012,7 +1015,7 @@ async function requestSpeech(messageId: string, text: string): Promise<void> {
   pendingAudio.add(messageId)
   failedAudio.delete(messageId)
   try {
-    await checkedRequest('/brain/audio', {
+    const response = await client.request('/brain/audio', {
       method: 'POST',
       body: new URLSearchParams({
         threadId: threadId.value,
@@ -1022,6 +1025,10 @@ async function requestSpeech(messageId: string, text: string): Promise<void> {
         text,
       }),
     })
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null) as { error?: { code?: string } } | null
+      throw new Error(payload?.error?.code === 'input_too_long' ? audioTooLongMessage : `HTTP ${response.status}`)
+    }
   } catch (error) {
     if (!context() || generation !== audioGeneration || !audioEnabled.value
       || expectedAudio.get(messageId) !== audioRequestId
@@ -1029,7 +1036,8 @@ async function requestSpeech(messageId: string, text: string): Promise<void> {
     console.error(error)
     pendingAudio.delete(messageId)
     failedAudio.add(messageId)
-    notify('La génération audio n’a pas pu démarrer.', 'error')
+    notify(error instanceof Error && error.message === audioTooLongMessage
+      ? audioTooLongMessage : 'La génération audio n’a pas pu démarrer.', 'error')
   }
 }
 
