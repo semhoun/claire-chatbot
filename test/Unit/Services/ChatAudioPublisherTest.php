@@ -17,12 +17,50 @@ use Psr\Log\LoggerInterface;
 
 final class ChatAudioPublisherTest extends TestCase
 {
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    public function testTracesAudioPartsWithoutRecordingTextOrAudio(bool $available): void
+    {
+        $exporter = new \OpenTelemetry\SDK\Trace\SpanExporter\InMemoryExporter();
+        $provider = new \OpenTelemetry\SDK\Trace\TracerProvider(
+            new \OpenTelemetry\SDK\Trace\SpanProcessor\SimpleSpanProcessor($exporter)
+        );
+        $span = $provider->getTracer('audio-test')->spanBuilder('audio-part')->startSpan();
+        $scope = $span->activate();
+        $audio = $this->createStub(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn($available);
+        $audio->method('speech')->willReturn(new SpeechResult('private bytes', 'audio/mpeg', 'mp3'));
+        $publisher = new ChatAudioPublisher($audio, $this->createStub(ChatStreamPublisher::class),
+            $this->createStub(LoggerInterface::class));
+        try {
+            $publisher->publish('scope', 'thread', 'message', 'Private text',
+                new InMemorySession([AudioServiceInterface::ENABLED_SESSION_KEY => true]), 'request', 1, 2);
+        } finally {
+            $scope->detach();
+            $span->end();
+        }
+        $attributes = $exporter->getSpans()[0]->getAttributes()->toArray();
+        self::assertSame('request', $attributes['claire.audio.request_id']);
+        self::assertSame(1, $attributes['claire.audio.chunk.index']);
+        self::assertSame(2, $attributes['claire.audio.chunk.count']);
+        self::assertSame($available ? 'published' : 'failed', $attributes['claire.audio.status']);
+        if ($available) {
+            self::assertSame(12, $attributes['claire.audio.input.characters']);
+            self::assertSame(13, $attributes['claire.audio.output.bytes']);
+            self::assertSame('audio/mpeg', $attributes['claire.audio.mime_type']);
+        } else {
+            self::assertSame('audio_unavailable', $attributes['claire.audio.error_code']);
+        }
+        self::assertNotContains('Private text', $attributes);
+        self::assertNotContains('private bytes', $attributes);
+    }
+
     public static function rejectedSpeech(): iterable
     {
         yield 'unavailable worker' => [false, true, 'Bonjour', 'audio_unavailable'];
         yield 'disabled snapshot' => [true, false, 'Bonjour', 'audio_unavailable'];
         yield 'long automatic reply' => [true, true, str_repeat('a', 5000), 'input_too_long'];
-        yield 'empty normalized reply' => [true, true, '```code```', 'input_empty'];
+        yield 'empty normalized reply' => [true, true, '', 'input_empty'];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('rejectedSpeech')]
@@ -43,6 +81,8 @@ final class ChatAudioPublisherTest extends TestCase
             'threadId' => 'thread-1',
             'sessionId' => $scope,
             'messageId' => 'message-1',
+            'chunkIndex' => 0,
+            'chunkCount' => 1,
         ]);
         $publisher = new ChatAudioPublisher($audio, $stream, $this->createStub(LoggerInterface::class));
 
@@ -50,9 +90,9 @@ final class ChatAudioPublisherTest extends TestCase
             new InMemorySession([AudioServiceInterface::ENABLED_SESSION_KEY => $enabled]), 'accepted-request');
     }
 
-    public function testNormalizesBeforeCheckingUnicodeCharacterLimit(): void
+    public function testAcceptsNormalizedUnicodePartWithoutNormalizingAgain(): void
     {
-        $text = str_repeat('é', 2049);
+        $text = str_repeat('é', 2049) . ' a_b';
         $audio = $this->createMock(AudioServiceInterface::class);
         $audio->method('isAvailable')->willReturn(true);
         $audio->expects(self::once())->method('speech')->with($text, '', 'mp3')
@@ -61,7 +101,7 @@ final class ChatAudioPublisherTest extends TestCase
         $stream->expects(self::once())->method('publish')->with('scope', 'chat.audio.ready', self::anything());
         $publisher = new ChatAudioPublisher($audio, $stream, $this->createStub(LoggerInterface::class));
 
-        $publisher->publish('scope', 'thread', 'message', '**' . $text . '**```' . str_repeat('x', 5000) . '```',
+        $publisher->publish('scope', 'thread', 'message', $text,
             new InMemorySession([AudioServiceInterface::ENABLED_SESSION_KEY => true]), 'request');
     }
 
@@ -110,7 +150,7 @@ final class ChatAudioPublisherTest extends TestCase
             ChatStreamSubscriber::scope('user-1', 'session-1'),
             'thread-1',
             'message-1',
-            '**Bonjour** Claire',
+            'Bonjour Claire',
             $inMemorySession,
             'request-1',
         );

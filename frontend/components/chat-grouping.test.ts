@@ -13,7 +13,7 @@ function message(id: string, sent = false, error = false): ChatMessage {
 }
 
 function audioProps() {
-  return { audioEnabled: true, playing: null, pending: new Set<string>(), ready: new Map<string, Blob>(), failed: new Set<string>() }
+  return { audioEnabled: true, playing: null, pending: new Set<string>(), ready: new Map<string, Blob[]>(), failed: new Set<string>() }
 }
 
 function mountMessages(messages: ChatMessage[], loading = false) {
@@ -160,7 +160,7 @@ describe('bubble metadata and audio', () => {
     expect(button.attributes()).toMatchObject({ type: 'button', 'data-audio-listen': 'true', 'data-audio-message-id': 'a' })
     for (const [props, label, disabled, stateClass] of [
       [{}, 'Générer l’audio', false, null],
-      [{ ready: new Map([['a', new Blob()]]) }, 'Lire la réponse', false, null],
+      [{ ready: new Map([['a', [new Blob()]]]) }, 'Lire la réponse', false, null],
       [{ playing: 'a' }, 'Arrêter la lecture', false, 'is-playing'],
       [{ playing: null, pending: new Set(['a']) }, 'Génération audio en cours', true, 'is-loading'],
       [{ pending: new Set<string>(), failed: new Set(['a']) }, 'Réessayer la génération audio', false, null],

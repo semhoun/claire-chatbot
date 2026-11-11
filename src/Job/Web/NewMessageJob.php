@@ -567,14 +567,28 @@ final class NewMessageJob implements QueueDoer
     private function publishAudio(string $responseText): void
     {
         if ($this->autoAudioRequestId !== null) {
-            $this->chatAudioPublisher->publish(
-                $this->sessionId,
-                $this->threadId,
-                $this->messageId,
-                $responseText,
-                $this->inMemorySession,
-                $this->autoAudioRequestId,
-            );
+            if (strlen($responseText) > \App\Services\Audio\SpeechTextSplitter::MAX_INPUT_BYTES) {
+                $this->chatAudioPublisher->publishFailure($this->sessionId, $this->threadId,
+                    $this->messageId, $this->autoAudioRequestId, 'input_too_long');
+                return;
+            }
+            try {
+                if ($this->queueDispatcher === null) {
+                    throw new \RuntimeException('Audio queue dispatcher is unavailable');
+                }
+                $this->queueDispatcher->dispatch(QueueAudioJob::class, [
+                    'sessionId' => ChatStreamSubscriber::unScope($this->sessionId),
+                    'threadId' => $this->threadId,
+                    'messageId' => $this->messageId,
+                    'text' => $responseText,
+                    'session' => $this->inMemorySession->all(),
+                    'audioRequestId' => $this->autoAudioRequestId,
+                ], (string) $this->settings->get('queue.defaultQueue'));
+            } catch (\Throwable $throwable) {
+                $this->chatAudioPublisher->publishFailure($this->sessionId, $this->threadId,
+                    $this->messageId, $this->autoAudioRequestId, 'queue_failed');
+                throw $throwable;
+            }
         }
     }
 

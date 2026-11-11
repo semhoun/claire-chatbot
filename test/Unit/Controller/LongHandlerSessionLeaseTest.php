@@ -291,6 +291,45 @@ final class LongHandlerSessionLeaseTest extends TestCase
         self::assertSame(202, $controller->submitMessage($request, new Response())->getStatusCode());
     }
 
+    #[DataProvider('saveResults')]
+    public function testAudioCoordinatorIsNotDispatchedBeforeSessionSave(?string $failure): void
+    {
+        $values = [Auth::USERID => 'user-1', AudioServiceInterface::ENABLED_SESSION_KEY => true];
+        $session = $this->session($failure, $values);
+        $user = new User();
+        $user->setId('user-1');
+        $users = $this->createStub(UserRepository::class);
+        $users->method('getCurrentUser')->willReturn($user);
+        $histories = $this->createStub(ChatHistoryRepository::class);
+        $histories->method('findOneBy')->willReturn(null);
+        $em = $this->createStub(EntityManagerInterface::class);
+        $em->method('getRepository')->willReturnMap([
+            [User::class, $users], [\App\Entity\ChatHistory::class, $histories],
+        ]);
+        $queue = $this->createMock(QueueDispatcherInterface::class);
+        $queue->expects($failure === null ? self::once() : self::never())->method('dispatch')
+            ->with(\App\Job\Web\QueueAudioJob::class, self::callback(
+                static function (array $payload) use ($session, $values): bool {
+                    self::assertSame(SessionState::Closed, $session->context()->state());
+                    self::assertSame($values, $payload['session']);
+                    return true;
+                },
+            ), 'default');
+        $audio = $this->createStub(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        $controller = new BrainController(new NullLogger(), $em, $this->createStub(Filesystem::class),
+            new Settings(['queue' => ['defaultQueue' => 'default']]), $audio, $queue,
+            $this->createStub(ChatStreamPublisher::class));
+        $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/audio')
+            ->withAttribute('session', $session)
+            ->withParsedBody(['audioRequestId' => 'request-1', 'sessionId' => 'tab',
+                'threadId' => 'thread', 'messageId' => 'message-1', 'text' => 'Bonjour']);
+        if ($failure !== null) {
+            $this->expectException($failure);
+        }
+        self::assertSame(202, $controller->generateAudio($request, new Response())->getStatusCode());
+    }
+
     private function session(?string $failure = null, array $values = [Auth::USERID => 'user-1']): HttpSession
     {
         $store = $this->createMock(SessionStore::class);

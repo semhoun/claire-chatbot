@@ -33,6 +33,7 @@ final class GenerateAudioJobTest extends TestCase
                     self::assertSame([
                         'code' => 'audio_unavailable', 'audioRequestId' => 'accepted-request',
                         'threadId' => 'thread-1', 'sessionId' => 'tab-1', 'messageId' => 'message-1',
+                        'chunkIndex' => 0, 'chunkCount' => 1,
                     ], $event['payload']);
                     return true;
                 }))->willReturn(1);
@@ -74,6 +75,8 @@ final class GenerateAudioJobTest extends TestCase
                     $event = json_decode($message, true, flags: JSON_THROW_ON_ERROR);
                     return $event['payload']['sessionId'] === 'session-1'
                         && $event['payload']['audioRequestId'] === 'request-stable'
+                        && $event['payload']['chunkIndex'] === 1
+                        && $event['payload']['chunkCount'] === 3
                         && $event['event'] === ($fails ? 'chat.audio.error' : 'chat.audio.ready');
                 }))
             ->willReturn(1);
@@ -90,6 +93,8 @@ final class GenerateAudioJobTest extends TestCase
 
         $payload = [
             'audioRequestId' => 'request-stable',
+            'chunkIndex' => 1,
+            'chunkCount' => 3,
             'sessionId' => 'session-1',
             'threadId' => 'thread-1',
             'messageId' => 'message-1',
@@ -103,6 +108,33 @@ final class GenerateAudioJobTest extends TestCase
         $job = new GenerateAudioJob($chatAudioPublisher);
         $job->handle($payload);
         $job->handle(json_decode(json_encode($payload, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testOnlyPersistedJobsWithoutChunkMetadataAreNormalized(bool $legacy): void
+    {
+        $text = $legacy ? "# Bonjour\n```\n" . str_repeat('code ', 1000) . "\n```" : '&lt;b&gt; literal';
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        $audio->method('isAllowedVoice')->willReturn(true);
+        $audio->method('defaultVoice')->willReturn('voice');
+        $audio->expects(self::once())->method('speech')->with($legacy ? 'Bonjour' : $text, 'voice', 'mp3')
+            ->willReturn(new SpeechResult('audio', 'audio/mpeg', 'mp3'));
+        $stream = $this->createMock(ChatStreamPublisher::class);
+        $stream->expects(self::once())->method('publish')->with(
+            ChatStreamSubscriber::scope('user-1', 'tab'), 'chat.audio.ready',
+            self::callback(static fn (array $event): bool => $event['chunkIndex'] === 0 && $event['chunkCount'] === 1),
+        );
+        $job = new GenerateAudioJob(new ChatAudioPublisher($audio, $stream, new \Psr\Log\NullLogger()));
+        $payload = ['audioRequestId' => 'request-1', 'sessionId' => 'tab',
+            'threadId' => 'thread', 'messageId' => 'message', 'text' => $text,
+            'session' => [\App\Services\Auth::USERID => 'user-1', AudioServiceInterface::ENABLED_SESSION_KEY => true]];
+        if (! $legacy) {
+            $payload += ['chunkIndex' => 0, 'chunkCount' => 1];
+        }
+
+        $job->handle($payload);
     }
 
     public function testLegacyAndInvalidJobsFailWithoutGeneratingOrPublishingAudio(): void
@@ -123,5 +155,27 @@ final class GenerateAudioJobTest extends TestCase
                 self::assertSame('Obsolete manual audio job: missing or invalid audioRequestId', $exception->getMessage());
             }
         }
+    }
+
+    #[TestWith([-1, 2])]
+    #[TestWith([2, 2])]
+    #[TestWith([0, 0])]
+    #[TestWith(['0', 2])]
+    #[TestWith([null, null])]
+    public function testInvalidMetadataEmitsTerminalErrorWithoutProviderCall(mixed $index, mixed $count): void
+    {
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->expects(self::never())->method('speech');
+        $stream = $this->createMock(ChatStreamPublisher::class);
+        $stream->expects(self::once())->method('publish')->with(
+            ChatStreamSubscriber::scope('user-1', 'tab-1'), 'chat.audio.error',
+            self::callback(static fn (array $event): bool => $event['code'] === 'invalid_chunk'
+                && $event['audioRequestId'] === 'request-stable'
+                && $event['chunkIndex'] === 0 && $event['chunkCount'] === 1),
+        );
+        $job = new GenerateAudioJob(new ChatAudioPublisher($audio, $stream, new \Psr\Log\NullLogger()));
+        $job->handle(['audioRequestId' => 'request-stable', 'sessionId' => 'tab-1',
+            'threadId' => 'thread-1', 'messageId' => 'message-1', 'text' => 'Bonjour',
+            'session' => [\App\Services\Auth::USERID => 'user-1'], 'chunkIndex' => $index, 'chunkCount' => $count]);
     }
 }

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Brain\ChatHistory\UserChatHistory;
-use App\Job\Web\GenerateAudioJob;
 use App\Job\Web\NewMessageJob;
+use App\Job\Web\QueueAudioJob;
 use App\Services\Audio\AudioServiceInterface;
 use App\Services\ChatGenerationBusyException;
 use App\Services\ChatStreamPublisher;
@@ -187,11 +187,12 @@ final readonly class BrainController
             return $response->withStatus(400);
         }
 
-        if ($text === '' || mb_strlen($text, 'UTF-8') > 4096) {
+        if ($text === '' || strlen($text) > \App\Services\Audio\SpeechTextSplitter::MAX_INPUT_BYTES) {
             $response->getBody()->write(json_encode([
                 'error' => [
                     'code' => $text === '' ? 'input_empty' : 'input_too_long',
-                    'message' => 'Speech input must contain 1 to 4096 characters',
+                    'message' => $text === '' ? 'Speech input cannot be empty'
+                        : 'Speech input exceeds the raw size limit',
                 ],
             ], JSON_THROW_ON_ERROR));
 
@@ -210,15 +211,20 @@ final readonly class BrainController
             return $response->withStatus(403);
         }
 
+        $sessionSnapshot = $session->all();
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
         $this->queueDispatcher->dispatch(
-            GenerateAudioJob::class,
+            QueueAudioJob::class,
             [
                 'audioRequestId' => $audioRequestId,
                 'threadId' => $threadId,
                 'sessionId' => $sessionId,
                 'messageId' => $messageId,
                 'text' => $text,
-                'session' => $session->all(),
+                'session' => $sessionSnapshot,
             ],
             $this->settings->get('queue.defaultQueue'),
         );

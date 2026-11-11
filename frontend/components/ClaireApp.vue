@@ -95,7 +95,8 @@ const audioVoice = ref(props.config.audioVoice)
 const recording = ref(false)
 const transcribing = ref(false)
 const playingMessageId = ref<string | null>(null)
-const readyAudio = reactive(new Map<string, Blob>())
+const readyAudio = reactive(new Map<string, Blob[]>())
+const partialAudio = new Map<string, { requestId: string, count: number, parts: Map<number, Blob> }>()
 const pendingAudio = reactive(new Set<string>())
 const expectedAudio = new Map<string, string>()
 const abandonedAudio = new Set<string>()
@@ -207,6 +208,7 @@ function resetAudio(): void {
   transcribing.value = false
   playingMessageId.value = null
   readyAudio.clear()
+  partialAudio.clear()
   pendingAudio.clear()
   expectedAudio.clear()
   failedAudio.clear()
@@ -387,9 +389,11 @@ async function connectStream(): Promise<void> {
     eventSource?.close()
     eventSource = null
     resyncAudio = true
+    // Complete cached sequences no longer depend on the stream connection.
+    partialAudio.clear()
     for (const [messageId, requestId] of expectedAudio) {
-      if (readyAudio.has(messageId)) continue
       abandonedAudio.add(requestId)
+      if (readyAudio.has(messageId)) continue
       expectedAudio.delete(messageId)
       pendingAudio.delete(messageId)
     }
@@ -440,7 +444,12 @@ async function connectStream(): Promise<void> {
     source.onopen = () => { if (current() && eventSource === source) reconnectDelay = 1500 }
   } catch (error) {
     if (error instanceof SessionHttpError && [401, 403, 409, 503].includes(error.status)) {
-      if (current()) notify('La connexion est interrompue. Rechargez la page pour vous reconnecter.')
+      if (current()) {
+        playbackGeneration++
+        browserAudio.stopPlayback()
+        playingMessageId.value = null
+        notify('La connexion est interrompue. Rechargez la page pour vous reconnecter.')
+      }
       return
     }
     retry()
@@ -527,7 +536,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     const retainedAudioIds = audioThreadId === threadId.value
       ? new Set(chatMessages.value.filter(entry => !entry.sent).map(entry => entry.id))
       : new Set<string>()
-    for (const cache of [readyAudio, pendingAudio, failedAudio, autoPlayedAudio, expectedAudio]) {
+    for (const cache of [readyAudio, partialAudio, pendingAudio, failedAudio, autoPlayedAudio, expectedAudio]) {
       for (const id of cache.keys()) if (!retainedAudioIds.has(id)) {
         invalidAudio.add(id)
         cache.delete(id)
@@ -596,8 +605,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     receiveReadyAudio(update)
   } else if (type === 'chat.audio.error' && update.messageId && audioEnabled.value
     && matchesAudioRequest(update)) {
-    pendingAudio.delete(update.messageId)
-    failedAudio.add(update.messageId)
+    failAudio(update.messageId)
     if (update.code === 'input_too_long') notify(audioTooLongMessage, 'error')
   }
   void nextTick(() => enhanceRenderedMessages())
@@ -677,7 +685,7 @@ function settleTurn(result: SseUpdate): boolean {
   }
   if (generation) {
     invalidAudio.add(generation)
-    for (const cache of [readyAudio, pendingAudio, failedAudio, autoPlayedAudio, expectedAudio]) cache.delete(generation)
+    for (const cache of [readyAudio, partialAudio, pendingAudio, failedAudio, autoPlayedAudio, expectedAudio]) cache.delete(generation)
     if (playingMessageId.value === generation) {
       playbackGeneration++
       browserAudio.stopPlayback()
@@ -798,26 +806,59 @@ function matchesAudioRequest(update: SseUpdate): boolean {
 }
 
 function receiveReadyAudio(update: SseUpdate): void {
-  if (!update.messageId || !update.audioData || !matchesAudioRequest(update)) return
-  let audio: Blob | null = null
+  if (!update.messageId || !matchesAudioRequest(update)) return
+  const legacy = update.chunkIndex === undefined && update.chunkCount === undefined
+  const index = legacy ? 0 : update.chunkIndex
+  const count = legacy ? 1 : update.chunkCount
+  const existing = partialAudio.get(update.messageId)
+  if (typeof index !== 'number' || typeof count !== 'number'
+    || !Number.isSafeInteger(index) || !Number.isSafeInteger(count) || count < 1 || count > 256
+    || index < 0 || index >= count || (existing && (existing.count !== count
+      || existing.requestId !== update.audioRequestId))
+    || (readyAudio.has(update.messageId) && readyAudio.get(update.messageId)!.length !== count)) {
+    failAudio(update.messageId)
+    return
+  }
+  if (readyAudio.has(update.messageId) || existing?.parts.has(index)) return
   try {
+    if (!update.audioData) throw new Error('Empty audio segment')
     const binary = atob(update.audioData)
     const bytes = Uint8Array.from(binary, character => character.charCodeAt(0))
-    audio = new Blob(
+    const audio = new Blob(
       [bytes],
       { type: update.mimeType || 'audio/mpeg' },
     )
-    readyAudio.set(update.messageId, audio)
+    const assembly = existing ?? { requestId: update.audioRequestId!, count, parts: new Map<number, Blob>() }
+    assembly.parts.set(index, audio)
+    partialAudio.set(update.messageId, assembly)
+    pendingAudio.add(update.messageId)
+    if (assembly.parts.size !== assembly.count) return
+    const sequence = Array.from({ length: assembly.count }, (_, part) => assembly.parts.get(part)!)
+    partialAudio.delete(update.messageId)
+    readyAudio.set(update.messageId, sequence)
     pendingAudio.delete(update.messageId)
     failedAudio.delete(update.messageId)
+    if (!autoPlayedAudio.has(update.messageId)) {
+      autoPlayedAudio.add(update.messageId)
+      void playSpeech(update.messageId, sequence)
+    }
   } catch (error) {
     console.error(error)
-    pendingAudio.delete(update.messageId)
-    failedAudio.add(update.messageId)
+    failAudio(update.messageId)
   }
-  if (audio !== null && !autoPlayedAudio.has(update.messageId)) {
-    autoPlayedAudio.add(update.messageId)
-    void playSpeech(update.messageId, audio)
+}
+
+function failAudio(messageId: string): void {
+  const requestId = expectedAudio.get(messageId)
+  if (requestId) abandonedAudio.add(requestId)
+  partialAudio.delete(messageId)
+  readyAudio.delete(messageId)
+  pendingAudio.delete(messageId)
+  failedAudio.add(messageId)
+  if (playingMessageId.value === messageId) {
+    playbackGeneration++
+    browserAudio.stopPlayback()
+    playingMessageId.value = null
   }
 }
 
@@ -972,7 +1013,7 @@ async function toggleSpeech(action: HTMLElement): Promise<void> {
   await playSpeech(messageId, audio)
 }
 
-async function playSpeech(messageId: string, audio: Blob): Promise<void> {
+async function playSpeech(messageId: string, audio: Blob[]): Promise<void> {
   if (!audioEnabled.value || !findMessage(messageId)) return
   const context = captureContext()
   const generation = ++playbackGeneration
@@ -1000,7 +1041,7 @@ async function playSpeech(messageId: string, audio: Blob): Promise<void> {
   }
 }
 
-const audioTooLongMessage = 'Ce message dépasse la limite de 4096 caractères pour la synthèse vocale. Demandez une réponse plus courte.'
+const audioTooLongMessage = 'Ce message dépasse la taille maximale autorisée pour la synthèse vocale.'
 
 async function requestSpeech(messageId: string, text: string): Promise<void> {
   // Only the initial snapshot confirms that the replacement subscription is ready.
@@ -1008,6 +1049,14 @@ async function requestSpeech(messageId: string, text: string): Promise<void> {
   const context = captureContext()
   const generation = audioGeneration
   const audioRequestId = randomRequestId()
+  const previousRequest = expectedAudio.get(messageId)
+  if (previousRequest) abandonedAudio.add(previousRequest)
+  partialAudio.delete(messageId)
+  if (playingMessageId.value === messageId) {
+    playbackGeneration++
+    browserAudio.stopPlayback()
+    playingMessageId.value = null
+  }
   expectedAudio.set(messageId, audioRequestId)
   invalidAudio.delete(messageId)
   readyAudio.delete(messageId)
@@ -1034,8 +1083,7 @@ async function requestSpeech(messageId: string, text: string): Promise<void> {
       || expectedAudio.get(messageId) !== audioRequestId
       || invalidAudio.has(messageId) || !findMessage(messageId)) return
     console.error(error)
-    pendingAudio.delete(messageId)
-    failedAudio.add(messageId)
+    failAudio(messageId)
     notify(error instanceof Error && error.message === audioTooLongMessage
       ? audioTooLongMessage : 'La génération audio n’a pas pu démarrer.', 'error')
   }
@@ -1473,6 +1521,7 @@ onBeforeUnmount(() => {
   if (notificationTimer !== null) window.clearTimeout(notificationTimer)
   browserAudio.destroy()
   readyAudio.clear()
+  partialAudio.clear()
   pendingAudio.clear()
   failedAudio.clear()
   autoPlayedAudio.clear()

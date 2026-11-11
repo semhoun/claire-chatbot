@@ -519,13 +519,19 @@ final class NewMessageJobTest extends TestCase
         $audio = $this->createMock(AudioServiceInterface::class);
         $audio->method('isAvailable')->willReturn(true);
         $audio->method('isAllowedVoice')->willReturn(true);
-        $audio->expects(self::once())->method('speech')->willReturnCallback(
-            static function () use (&$doneSeen, &$audioSeen): \App\Services\Audio\SpeechResult {
+        $audio->expects(self::never())->method('speech');
+        $queue = $this->createMock(\App\Services\Queue\QueueDispatcherInterface::class);
+        $queue->expects(self::once())->method('dispatch')->willReturnCallback(
+            static function (string $class, array $payload, string $queue) use (&$doneSeen, &$audioSeen): string {
                 self::assertTrue($doneSeen);
+                self::assertSame(\App\Job\Web\QueueAudioJob::class, $class);
+                self::assertSame('auto-message-completion-test', $payload['audioRequestId']);
+                self::assertSame('tab', $payload['sessionId']);
+                self::assertSame('served-default', $queue);
                 $lock = new ChatThreadLock(new \PDO('sqlite::memory:'), 'user-1', 'completion-test');
                 $lock->release();
                 $audioSeen = true;
-                return new \App\Services\Audio\SpeechResult('audio', 'audio/mpeg', 'mp3');
+                return 'queued';
             },
         );
         [$job, $publisher, $pdo] = $this->job(
@@ -538,14 +544,6 @@ final class NewMessageJobTest extends TestCase
                     $lock = new ChatThreadLock(new \PDO('sqlite::memory:'), 'user-1', 'completion-test');
                     $lock->release();
                     $doneSeen = true;
-                }
-                if ($event['event'] === 'chat.audio.ready') {
-                    self::assertTrue($doneSeen);
-                    self::assertSame('auto-message-completion-test', $event['payload']['audioRequestId']);
-                    $history = new UserChatHistory(new \App\Services\Session\InMemorySession([
-                        Auth::USERID => 'user-1',
-                    ]), $pdo, threadId: 'completion-test', createIfMissing: false);
-                    self::assertSame($event['payload']['messageId'], $history->getFormattedMessages()[1]['id']);
                 }
             },
             static function () use (&$summarySeen, &$doneSeen, &$publisher, &$pdo): void {
@@ -566,6 +564,7 @@ final class NewMessageJobTest extends TestCase
                 $summarySeen = true;
             },
             $audio,
+            semanticQueue: $queue,
         );
         $payload = $this->payload('completion-test');
         $payload['session'][AudioServiceInterface::AUTO_GENERATE_SESSION_KEY] = true;
@@ -601,6 +600,55 @@ final class NewMessageJobTest extends TestCase
         }
     }
 
+    public function testLongAutomaticReplyQueuesAfterDoneAndDispatchFailureIsTerminal(): void
+    {
+        foreach ([false, true] as $fails) {
+            $text = str_repeat('é漢🙂 ', 2000);
+            $handler = $this->createStub(StreamFixture::class);
+            $handler->method('events')->willReturnCallback(static function (): \Generator { yield from []; });
+            $handler->method('getMessage')->willReturn(new AssistantMessage($text));
+            $audio = $this->createMock(AudioServiceInterface::class);
+            $audio->method('isAvailable')->willReturn(true);
+            $audio->expects(self::never())->method('speech');
+            $events = [];
+            $queue = $this->createMock(\App\Services\Queue\QueueDispatcherInterface::class);
+            $queue->expects(self::once())->method('dispatch')->willReturnCallback(
+                static function (string $class, array $payload, string $queue) use (&$events, $text, $fails): string {
+                    self::assertArrayHasKey('chat.assistant.done', $events);
+                    self::assertSame(\App\Job\Web\QueueAudioJob::class, $class);
+                    self::assertSame($text, $payload['text']);
+                    self::assertSame('auto-message-long-auto', $payload['audioRequestId']);
+                    self::assertSame('tab', $payload['sessionId']);
+                    self::assertSame('user-1', $payload['session'][Auth::USERID]);
+                    self::assertSame('served-default', $queue);
+                    if ($fails) {
+                        throw new \RuntimeException('Queue unavailable');
+                    }
+                    return 'queued';
+                },
+            );
+            [$job, , $pdo] = $this->job($handler,
+                static function (array $event) use (&$events): void { $events[$event['event']] = $event['payload']; },
+                audio: $audio, semanticQueue: $queue);
+            $payload = $this->payload('long-auto');
+            $payload['session'][AudioServiceInterface::AUTO_GENERATE_SESSION_KEY] = true;
+            $payload['session'][AudioServiceInterface::ENABLED_SESSION_KEY] = true;
+            $job->handle($payload);
+            self::assertSame('auto-message-long-auto', $events['chat.assistant.done']['audioRequestId']);
+            self::assertSame('succeeded', $pdo->query('SELECT status FROM chat_turn')->fetchColumn());
+            self::assertArrayNotHasKey('chat.audio.ready', $events);
+            if ($fails) {
+                self::assertSame('queue_failed', $events['chat.audio.error']['code']);
+                self::assertSame('auto-message-long-auto', $events['chat.audio.error']['audioRequestId']);
+                self::assertSame('tab', $events['chat.audio.error']['sessionId']);
+                self::assertSame(0, $events['chat.audio.error']['chunkIndex']);
+                self::assertSame(1, $events['chat.audio.error']['chunkCount']);
+            } else {
+                self::assertArrayNotHasKey('chat.audio.error', $events);
+            }
+        }
+    }
+
     public function testAnnouncedAutomaticAudioEmitsErrorIfAvailabilityChanges(): void
     {
         $handler = $this->createStub(StreamFixture::class);
@@ -613,22 +661,55 @@ final class NewMessageJobTest extends TestCase
         });
         $audio->expects(self::never())->method('speech');
         $events = [];
-        [$job] = $this->job($handler, static function (array $event) use (&$events, &$available): void {
+        $queued = null;
+        $queue = $this->createMock(\App\Services\Queue\QueueDispatcherInterface::class);
+        $queue->expects(self::once())->method('dispatch')->willReturnCallback(
+            static function (string $class, array $payload) use (&$queued): string {
+                self::assertSame(\App\Job\Web\QueueAudioJob::class, $class);
+                $queued = $payload;
+                return 'queued';
+            },
+        );
+        [$job, $publisher] = $this->job($handler, static function (array $event) use (&$events, &$available): void {
             $events[$event['event']] = $event['payload'];
             if ($event['event'] === 'chat.assistant.done') {
                 $available = false;
             }
-        }, audio: $audio);
+        }, audio: $audio, semanticQueue: $queue);
         $payload = $this->payload('lost-audio');
         $payload['session'][AudioServiceInterface::AUTO_GENERATE_SESSION_KEY] = true;
         $payload['session'][AudioServiceInterface::ENABLED_SESSION_KEY] = true;
 
         $job->handle($payload);
 
+        self::assertArrayNotHasKey('chat.audio.error', $events);
+        new \App\Job\Web\GenerateAudioJob(new ChatAudioPublisher($audio, $publisher, new NullLogger()))
+            ->handle($queued);
+
         self::assertSame('auto-message-lost-audio', $events['chat.assistant.done']['audioRequestId']);
         self::assertSame('auto-message-lost-audio', $events['chat.audio.error']['audioRequestId']);
         self::assertSame('audio_unavailable', $events['chat.audio.error']['code']);
         self::assertArrayNotHasKey('chat.audio.ready', $events);
+    }
+
+    public function testOversizedAutomaticAudioEmitsTerminalErrorWithoutQueueing(): void
+    {
+        $handler = $this->createStub(StreamFixture::class);
+        $queue = $this->createMock(\App\Services\Queue\QueueDispatcherInterface::class);
+        $queue->expects(self::never())->method('dispatch');
+        $error = null;
+        [$job] = $this->job($handler, static function (array $event) use (&$error): void {
+            $error = $event;
+        }, semanticQueue: $queue);
+        new \ReflectionMethod($job, 'initContext')->invoke($job, $this->payload('oversized-audio'));
+        new \ReflectionProperty($job, 'autoAudioRequestId')->setValue($job, 'request-oversized');
+
+        new \ReflectionMethod($job, 'publishAudio')->invoke($job,
+            str_repeat('a', \App\Services\Audio\SpeechTextSplitter::MAX_INPUT_BYTES + 1));
+
+        self::assertSame('chat.audio.error', $error['event']);
+        self::assertSame('input_too_long', $error['payload']['code']);
+        self::assertSame('request-oversized', $error['payload']['audioRequestId']);
     }
 
     public function testSummaryReadsPersistedHistoryWithoutCallingRemovedAgentApi(): void
@@ -697,9 +778,16 @@ final class NewMessageJobTest extends TestCase
         $handler->method('getMessage')->willReturn(new AssistantMessage('Answer'));
         $audio = $this->createMock(AudioServiceInterface::class);
         $audio->method('isAvailable')->willReturn(true);
-        $audio->expects(self::once())->method('speech')
-            ->willReturn(new \App\Services\Audio\SpeechResult('audio', 'audio/mpeg', 'mp3'));
+        $audio->expects(self::never())->method('speech');
         $events = [];
+        $queue = $this->createMock(\App\Services\Queue\QueueDispatcherInterface::class);
+        $queue->expects(self::once())->method('dispatch')->willReturnCallback(
+            static function (string $class, array $payload) use (&$events): string {
+                self::assertSame(\App\Job\Web\QueueAudioJob::class, $class);
+                $events['queued'] = $payload['audioRequestId'];
+                return 'queued';
+            },
+        );
         $job = null;
         [$job] = $this->job($handler,
             static function (array $event) use (&$events, &$job): void {
@@ -707,17 +795,17 @@ final class NewMessageJobTest extends TestCase
                     new \ReflectionProperty($job, 'inMemorySession')->getValue($job)
                         ->set(AudioServiceInterface::AUTO_GENERATE_SESSION_KEY, false);
                 }
-                if (in_array($event['event'], ['chat.assistant.done', 'chat.audio.ready'], true)) {
+                if ($event['event'] === 'chat.assistant.done') {
                     $events[$event['event']] = $event['payload']['audioRequestId'];
                 }
-            }, audio: $audio);
+            }, audio: $audio, semanticQueue: $queue);
         $payload = $this->payload('stable-auto');
         $payload['session'][AudioServiceInterface::AUTO_GENERATE_SESSION_KEY] = true;
         $payload['session'][AudioServiceInterface::ENABLED_SESSION_KEY] = true;
         $job->handle($payload);
         self::assertSame([
             'chat.assistant.done' => 'auto-message-stable-auto',
-            'chat.audio.ready' => 'auto-message-stable-auto',
+            'queued' => 'auto-message-stable-auto',
         ], $events);
     }
 

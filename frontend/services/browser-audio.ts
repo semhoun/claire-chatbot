@@ -146,28 +146,46 @@ export class BrowserAudio {
     }
   }
 
-  public async playReady(audio: Blob, onEnded: PlaybackCallback): Promise<void> {
+  public async playReady(audio: Blob | Blob[], onEnded: PlaybackCallback): Promise<void> {
     if (this.destroyed) throw new DOMException('Audio destroyed', 'AbortError')
     this.stopPlayback()
-    this.objectUrl = URL.createObjectURL(audio)
-    const player = new Audio(this.objectUrl)
+    const sequence = Array.isArray(audio) ? [...audio] : [audio]
+    if (sequence.length === 0) throw new Error('Audio sequence is empty')
+    const player = new Audio('')
     this.player = player
-    player.onended = () => {
-      if (this.player !== player) return
-      this.stopPlayback()
-      onEnded()
+    let activePart = -1
+    const playPart = async (index: number): Promise<void> => {
+      activePart = index
+      const current = () => this.player === player && activePart === index
+      player.onended = () => {
+        if (!current()) return
+        if (index + 1 < sequence.length) {
+          void playPart(index + 1)
+        } else {
+          this.stopPlayback()
+          onEnded()
+        }
+      }
+      player.onerror = () => {
+        if (!current()) return
+        this.stopPlayback()
+        onEnded(new Error('The browser could not decode the generated audio'))
+      }
+      try {
+        if (this.objectUrl !== null) {
+          URL.revokeObjectURL(this.objectUrl)
+          this.objectUrl = null
+        }
+        this.objectUrl = URL.createObjectURL(sequence[index])
+        player.src = this.objectUrl
+        await player.play()
+      } catch (error) {
+        if (!current()) return
+        this.stopPlayback()
+        onEnded(error instanceof Error ? error : new Error('Audio playback failed'))
+      }
     }
-    player.onerror = () => {
-      if (this.player !== player) return
-      this.stopPlayback()
-      onEnded(new Error('The browser could not decode the generated audio'))
-    }
-    try {
-      await player.play()
-    } catch (error) {
-      if (this.player !== player) return
-      throw error
-    }
+    await playPart(0)
   }
 
   public stopPlayback(): void {

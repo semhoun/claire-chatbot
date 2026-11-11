@@ -1,0 +1,139 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Test\Unit\Job\Web;
+
+use App\Job\Web\GenerateAudioJob;
+use App\Job\Web\QueueAudioJob;
+use App\Services\Audio\AudioServiceInterface;
+use App\Services\Audio\SpeechResult;
+use App\Services\Audio\SpeechTextSplitter;
+use App\Services\Auth;
+use App\Services\ChatAudioPublisher;
+use App\Services\ChatStreamPublisher;
+use App\Services\ChatStreamSubscriber;
+use App\Services\Queue\QueueDispatcherInterface;
+use App\Services\Settings;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
+
+final class QueueAudioJobTest extends TestCase
+{
+    public function testLongUnicodeQueuesIndependentNormalizedPartsWithStableRetryIdentities(): void
+    {
+        $text = str_repeat('é漢🙂 Bonjour. ', 1100);
+        $payload = $this->payload('**' . $text . '**```' . str_repeat('code', 2000) . '```');
+        $parts = SpeechTextSplitter::split($payload['text']);
+        self::assertGreaterThan(1, count($parts));
+        $queued = $events = $spoken = [];
+        $queue = $this->createMock(QueueDispatcherInterface::class);
+        $queue->expects(self::exactly(count($parts) * 2))->method('dispatch')->willReturnCallback(
+            static function (string $class, array $part, string $queue) use (&$queued): string {
+                self::assertSame(GenerateAudioJob::class, $class);
+                self::assertSame('speech', $queue);
+                $queued[] = $part;
+                return 'queued';
+            },
+        );
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        $audio->expects(self::exactly(count($parts) * 2))->method('speech')->willReturnCallback(
+            static function (string $text) use (&$spoken): SpeechResult {
+                $spoken[] = $text;
+                return new SpeechResult('audio', 'audio/mpeg', 'mp3');
+            },
+        );
+        $publisher = $this->publisher($audio, $events);
+        $job = new QueueAudioJob($queue, new Settings(['queue' => ['defaultQueue' => 'speech']]), $publisher);
+        $job->handle($payload);
+        self::assertSame([], $spoken, 'Coordinator must not call the speech provider');
+        self::assertSame([], $events);
+        self::assertSame($parts, array_column($queued, 'text'));
+        self::assertSame(trim($text), implode('', array_column($queued, 'text')));
+        $firstAttempt = $queued;
+        $job->handle(json_decode(json_encode($payload, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR));
+        self::assertSame($firstAttempt, array_slice($queued, count($parts)));
+        $worker = new GenerateAudioJob($publisher);
+        foreach ($queued as $part) {
+            self::assertSame('same-request', $part['audioRequestId']);
+            self::assertSame(count($parts), $part['chunkCount']);
+            self::assertLessThanOrEqual(SpeechTextSplitter::MAX_CHARS, mb_strlen($part['text'], 'UTF-8'));
+            $worker->handle($part);
+        }
+        self::assertSame(array_column($queued, 'text'), $spoken);
+        foreach ($events as $index => $event) {
+            self::assertSame('chat.audio.ready', $event['event']);
+            self::assertSame($index % count($parts), $event['payload']['chunkIndex']);
+            self::assertSame(count($parts), $event['payload']['chunkCount']);
+            self::assertSame('same-request', $event['payload']['audioRequestId']);
+            self::assertSame(ChatStreamSubscriber::scope('user-1', 'tab-1'), $event['scope']);
+        }
+    }
+
+    public function testPartialDispatchFailureTerminatesTheSameRequest(): void
+    {
+        $events = [];
+        $queue = $this->createMock(QueueDispatcherInterface::class);
+        $attempt = 0;
+        $queue->expects(self::exactly(2))->method('dispatch')->willReturnCallback(
+            static function () use (&$attempt): string {
+                if (++$attempt === 2) {
+                    throw new \RuntimeException('Queue unavailable');
+                }
+                return 'queued';
+            },
+        );
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->expects(self::never())->method('speech');
+        $job = new QueueAudioJob($queue, new Settings(['queue' => ['defaultQueue' => 'speech']]),
+            $this->publisher($audio, $events));
+        $job->handle($this->payload(str_repeat('é', 10000)));
+        self::assertCount(1, $events);
+        self::assertSame('chat.audio.error', $events[0]['event']);
+        self::assertSame('queue_failed', $events[0]['payload']['code']);
+        self::assertSame('same-request', $events[0]['payload']['audioRequestId']);
+        self::assertSame(1, $events[0]['payload']['chunkIndex']);
+        self::assertSame(3, $events[0]['payload']['chunkCount']);
+        self::assertSame('thread-1', $events[0]['payload']['threadId']);
+        self::assertSame('message-1', $events[0]['payload']['messageId']);
+        self::assertSame(ChatStreamSubscriber::scope('user-1', 'tab-1'), $events[0]['scope']);
+    }
+
+    public function testEmptyAndOversizedTextFailExplicitlyWithoutQueueingPartialText(): void
+    {
+        $events = [];
+        $queue = $this->createMock(QueueDispatcherInterface::class);
+        $queue->expects(self::never())->method('dispatch');
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->expects(self::never())->method('speech');
+        $job = new QueueAudioJob($queue, new Settings([]), $this->publisher($audio, $events));
+        $job->handle($this->payload('```only code```'));
+        $job->handle($this->payload(str_repeat('a', SpeechTextSplitter::MAX_CHARS * SpeechTextSplitter::MAX_CHUNKS + 1)));
+        self::assertSame(['input_empty', 'input_too_long'], array_column(array_column($events, 'payload'), 'code'));
+        foreach ($events as $event) {
+            self::assertSame('same-request', $event['payload']['audioRequestId']);
+            self::assertSame(0, $event['payload']['chunkIndex']);
+            self::assertSame(1, $event['payload']['chunkCount']);
+        }
+    }
+
+    private function payload(string $text): array
+    {
+        return ['sessionId' => 'tab-1', 'threadId' => 'thread-1', 'messageId' => 'message-1',
+            'audioRequestId' => 'same-request', 'text' => $text,
+            'session' => [Auth::USERID => 'user-1', AudioServiceInterface::ENABLED_SESSION_KEY => true]];
+    }
+
+    private function publisher(AudioServiceInterface $audio, array &$events): ChatAudioPublisher
+    {
+        $stream = $this->createStub(ChatStreamPublisher::class);
+        $stream->method('publish')->willReturnCallback(
+            static function (string $scope, string $event, array $payload) use (&$events): string {
+                $events[] = compact('scope', 'event', 'payload');
+                return 'event-id';
+            },
+        );
+        return new ChatAudioPublisher($audio, $stream, new NullLogger());
+    }
+}

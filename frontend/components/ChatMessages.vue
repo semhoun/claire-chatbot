@@ -10,7 +10,7 @@ const props = defineProps<{
   audioEnabled: boolean
   playing: string | null
   pending: Set<string>
-  ready: Map<string, Blob>
+  ready: Map<string, Blob[]>
   failed: Set<string>
 }>()
 const loadingMessage = computed(() => props.loading

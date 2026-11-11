@@ -98,7 +98,7 @@ describe('safe Vue chat rendering', () => {
     const messages = reactive(Array.from({ length: 100 }, (_, index): ChatMessage => ({
       id: String(index), message: `Message ${index}`, sent: false, time: '', toolsCall: [], files: [],
     })))
-    const wrapper = mount(ChatMessages, { props: { messages, loading: false, audioEnabled: false, playing: null, pending: new Set<string>(), ready: new Map<string, Blob>(), failed: new Set<string>() } })
+    const wrapper = mount(ChatMessages, { props: { messages, loading: false, audioEnabled: false, playing: null, pending: new Set<string>(), ready: new Map<string, Blob[]>(), failed: new Set<string>() } })
     try {
       expect(render).toHaveBeenCalledTimes(100)
       render.mockClear()
@@ -198,7 +198,7 @@ describe('safe Vue chat rendering', () => {
         result: JSON.stringify({ status: 'error', message: 'PDF unavailable' }) }],
     }
     const wrapper = mount(ChatMessages, { props: { messages: [entry], loading: false, audioEnabled: true,
-      playing: null, pending: new Set<string>(), ready: new Map<string, Blob>(), failed: new Set<string>() } })
+      playing: null, pending: new Set<string>(), ready: new Map<string, Blob[]>(), failed: new Set<string>() } })
     expect(wrapper.find('.claire-tools-failed').exists()).toBe(true)
     expect(wrapper.find('.claire-toolcall__icon--done').exists()).toBe(false)
     expect(wrapper.find('.claire-tools-running-flag').exists()).toBe(false)
@@ -214,7 +214,7 @@ describe('safe Vue chat rendering', () => {
       files: [{ id: '@@GENERATED@@file@@', type: 'pending', name: 'Génération', url: null }],
       toolsCall: [{ id: 'tool', name: '<script>tool</script>', inputs: [{ name: 'x', value: { html: '<img onerror=alert(1)>' } }], running: true, result: null }],
     }
-    const wrapper = mount(ChatMessages, { props: { messages: [entry], loading: true, audioEnabled: true, playing: null, pending: new Set<string>(), ready: new Map<string, Blob>(), failed: new Set<string>() } })
+    const wrapper = mount(ChatMessages, { props: { messages: [entry], loading: true, audioEnabled: true, playing: null, pending: new Set<string>(), ready: new Map<string, Blob[]>(), failed: new Set<string>() } })
     expect(wrapper.get('strong').text()).toBe('Bonjour')
     expect(wrapper.find('table').exists()).toBe(true)
     expect(wrapper.find('script').exists()).toBe(false)

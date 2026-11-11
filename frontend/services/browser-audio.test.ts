@@ -4,6 +4,68 @@ import { BrowserAudio } from './browser-audio'
 import { SessionClient } from './session-client'
 
 describe('BrowserAudio', () => {
+  it.each(['complete', 'stop', 'decode', 'reject'] as const)('plays ordered independent blobs on one element and handles %s', async outcome => {
+    const players: Player[] = []
+    let rejectSecond!: (error: Error) => void
+    class Player {
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      pause = vi.fn()
+      play = vi.fn(() => this.play.mock.calls.length === 2
+        ? new Promise<void>((_, reject) => { rejectSecond = reject }) : Promise.resolve())
+      constructor(public src: string) { players.push(this) }
+    }
+    vi.stubGlobal('Audio', Player)
+    const create = vi.fn((blob: Blob) => `blob:${blob.size}`)
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = create
+      static revokeObjectURL = revoke
+    })
+    const client = new SessionClient('', 120, 30)
+    const audio = new BrowserAudio(client, 300)
+    const ended = vi.fn()
+    const parts = [new Blob(['a']), new Blob(['bb']), new Blob(['ccc'])]
+    await audio.playReady(parts, ended)
+    expect(players).toHaveLength(1)
+    expect(create.mock.calls.map(([blob]) => blob)).toEqual([parts[0]])
+    const staleEnded = players[0].onended
+    const staleError = players[0].onerror
+    players[0].onended?.()
+    expect(players[0].src).toBe('blob:2')
+    expect(revoke).toHaveBeenCalledWith('blob:1')
+    staleEnded?.()
+    staleError?.()
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(ended).not.toHaveBeenCalled()
+    const secondEnded = players[0].onended
+    const secondError = players[0].onerror
+    if (outcome === 'stop') audio.stopPlayback()
+    if (outcome === 'decode') secondError?.()
+    if (outcome === 'reject') rejectSecond(new Error('denied'))
+    if (outcome === 'complete') secondEnded?.()
+    await Promise.resolve()
+    if (outcome !== 'reject') rejectSecond(new Error('stale rejection'))
+    await Promise.resolve()
+    secondEnded?.()
+    secondError?.()
+    if (outcome === 'complete') {
+      expect(players[0].src).toBe('blob:3')
+      expect(create.mock.calls.map(([blob]) => blob)).toEqual(parts)
+      expect(ended).not.toHaveBeenCalled()
+      players[0].onended?.()
+      expect(ended).toHaveBeenCalledExactlyOnceWith()
+      expect(revoke.mock.calls.map(([url]) => url)).toEqual(['blob:1', 'blob:2', 'blob:3'])
+    } else {
+      expect(create).toHaveBeenCalledTimes(2)
+      expect(revoke.mock.calls.map(([url]) => url)).toEqual(['blob:1', 'blob:2'])
+      if (outcome === 'stop') expect(ended).not.toHaveBeenCalled()
+      else expect(ended).toHaveBeenCalledExactlyOnceWith(expect.any(Error))
+    }
+    audio.destroy()
+    client.destroy()
+  })
+
   it.each(['AbortError', 'NotAllowedError'])('absorbs an old %s and ignores saved player callbacks', async (name) => {
     const players: Player[] = []
     let reject!: (error: Error) => void

@@ -21,7 +21,10 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Mémoire longue durée** : détection des mises à jour concurrentes entre conversations et pendant une reconstruction ; une synthèse périmée n'écrase plus la mémoire récente et son résumé est annulé dans la même transaction, sans maintenir de transaction SQL pendant l'appel au modèle
 - **Outils web** : les URL invalides ou bloquées et les erreurs HTTP/réseau deviennent des résultats d'outil récupérables sous Neuron AI 4, afin que l'assistant puisse poursuivre sa réponse ; les contrôles SSRF et la propagation des erreurs inattendues sont conservés
 - **Génération vocale** : erreurs terminales explicites lorsqu'un worker ne peut pas traiter une demande acceptée ; aucune génération automatique annoncée lorsque l'audio est désactivé ou indisponible
-- **Textes audio** : comptage Unicode et limite de 4 096 caractères harmonisés entre les parcours ; refus explicite des textes trop longs, sans troncature silencieuse ni appel au fournisseur, avec un message exploitable dans l'interface
+- **Textes audio** : comptage Unicode et limite de 4 096 caractères par appel au fournisseur ; les longues réponses du chat sont nettoyées puis découpées aux frontières de phrase ou de mot et traitées par plusieurs jobs, sans troncature silencieuse. Limites de protection de 4 Mio de texte brut avant normalisation et de 256 segments par demande
+- **Lecture segmentée** : regroupement des résultats audio par demande et lecture dans l'ordre, même si les jobs terminent dans le désordre ; doublons ignorés et segments tardifs rejetés après erreur, nouvelle tentative ou changement de conversation
+- **Continuité audio** : une coupure temporaire SSE n'interrompt plus la lecture des segments déjà entièrement reçus ; les demandes partielles restent abandonnées et un refus d'autorisation arrête toujours la lecture
+- **Diagnostic audio** : traces par demande et segment avec index, nombre de segments, longueur du texte, taille audio et résultat de publication, sans enregistrer le texte ni les données audio
 - **Fichiers audio** : les MP3 générés et identifiés par le serveur sont servis en lecture intégrée avec leur type `audio/mpeg`, en conservant les en-têtes de sécurité et les contrôles d'accès
 - **Déconnexion** : révocation serveur de la session courante, y compris pour le widget sans cookie remember ; un credential déjà rejeté ne bloque plus une nouvelle tentative explicite de nettoyage du cookie
 - **Renouvellement concurrent** : priorité à la déconnexion sur les refreshs en cours, regroupement des demandes simultanées et rejet des réponses tardives pour empêcher le rétablissement d'une session invalidée, sans rejeu automatique des opérations métier
@@ -35,6 +38,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - Reconnexion obligatoire des utilisateurs et intégrateurs : anciens JWT, remember et credentials locaux non convertis ; utiliser le préfixe `Bearer` et remplacer les appels `GET /auth/refresh` par `POST /auth/refresh`
 - Redis reste indispensable à l'authentification ; le nouveau stockage de sessions utilise un namespace isolé par déploiement. Ne pas purger globalement Redis et laisser expirer les anciens remember
 - Aucune nouvelle migration SQL ; une erreur réseau de logout ne confirme pas la révocation, même si le credential local a été effacé
+- Pour la lecture vocale segmentée, livrer ensemble HTTP, workers et frontend/embed, puis recharger les interfaces ouvertes ; les anciens jobs audio déjà en queue conservent leur nettoyage de texte
 
 ## [2.2.2] - 2026-11-05
 

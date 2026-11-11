@@ -528,9 +528,11 @@ Les routes applicatives exigent une session ou, pour les ressources concernées,
 
 `POST /v1/audio/transcriptions` accepte un multipart avec `file` et `model`, et les formats de réponse `json`, `verbose_json` ou `text`. Les extensions acceptées incluent WAV, MP3, FLAC, OGG et WebM.
 
-`POST /v1/audio/speech` accepte `input`, `model`, `voice` et éventuellement `response_format`. La voix doit appartenir à la liste serveur. L'entrée est limitée à 4096 octets ; ni streaming audio, ni instructions de synthèse, ni vitesse différente de `1.0` ne sont pris en charge. Un service audio non configuré renvoie `503`.
+`POST /v1/audio/speech` accepte `input`, `model`, `voice` et éventuellement `response_format`. La voix doit appartenir à la liste serveur. Cette route synchrone produisant un seul fichier reste limitée à 4096 caractères Unicode ; ni streaming audio, ni instructions de synthèse, ni vitesse différente de `1.0` ne sont pris en charge. Un service audio non configuré renvoie `503`.
 
-Dans le chat, la synthèse asynchrone est livrée en Base64 par l'événement `chat.audio.ready`. Le bouton reste désactivé pendant sa génération, puis la lecture démarre si le navigateur l'autorise.
+Dans le chat, les textes longs sont nettoyés du Markdown puis découpés en segments d'au plus 4096 caractères, de préférence aux frontières de phrase ou de mot. Un job de coordination distribue chaque segment à un job de génération distinct. Les limites de protection sont de 4 Mio de texte brut et de 256 segments par demande ; un dépassement produit une erreur explicite, jamais une troncature. L'API synchrone et l'outil de génération d'un fichier MP3 ne sont pas concernés par ce découpage.
+
+Chaque événement `chat.audio.ready` contient un segment Base64, le même `audioRequestId`, un `chunkIndex` commençant à zéro et le nombre total `chunkCount`. Le client attend tous les segments, ignore les doublons, puis les lit successivement dans l'ordre, sans concaténer les fichiers MP3. Une erreur de segment termine la demande et invalide ses autres segments. Le bouton reste désactivé pendant la génération, puis la lecture démarre si le navigateur l'autorise. Déployer ensemble HTTP, workers et frontend/embed pour ce protocole.
 
 ## Architecture
 

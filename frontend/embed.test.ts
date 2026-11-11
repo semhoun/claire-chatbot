@@ -1802,8 +1802,8 @@ describe('embed public API', () => {
       }
       await flushPromises()
       expect(wrapper.get('[data-audio-listen]').attributes('disabled')).toBeUndefined()
-      expect(wrapper.text()).toContain('4096 caractères')
-      expect(wrapper.text()).toContain('Demandez une réponse plus courte')
+      expect(wrapper.text()).toContain('taille maximale autorisée')
+      expect(wrapper.text()).not.toContain('4096')
       expect(wrapper.text()).not.toContain('La génération audio n’a pas pu démarrer.')
     } finally { wrapper.unmount() }
   })
@@ -1871,7 +1871,7 @@ describe('embed public API', () => {
       source.emit('chat.snapshot', { messages })
       await wrapper.get('[data-audio-listen]').trigger('click')
       await wrapper.get('[data-audio-listen]').trigger('click')
-      expect(play.mock.calls[1][0]).toBe(cached)
+      expect(play.mock.calls[1][0]).toStrictEqual(cached)
       source.emit('chat.snapshot', { messages: [] })
       source.emit('chat.snapshot', { messages, audioRequestIds: { a: 'auto-a' } })
       source.emit('chat.audio.ready', { messageId: 'a', audioRequestId: b, audioData: btoa('late') })
@@ -1879,6 +1879,120 @@ describe('embed public API', () => {
       expect(wrapper.get('[data-audio-listen]').attributes('title')).toBe('Générer l’audio')
       expect(play).toHaveBeenCalledTimes(2)
     } finally { wrapper.unmount() }
+  })
+
+  it('accumulates out-of-order speech segments, deduplicates retries and plays only a complete ordered sequence', async () => {
+    const play = vi.spyOn(BrowserAudio.prototype, 'playReady').mockResolvedValue()
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
+      new URL(input).pathname === '/auth/resource-token' ? capability() : '0',
+    )))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), baseUrl: 'https://claire.test', audioEnabled: true } } })
+    try {
+      await flushPromises()
+      const source = FakeEventSource.instances[0]
+      source.emit('chat.snapshot', { messages: [entry()], audioRequestIds: { a: 'segmented' } })
+      const part = (chunkIndex: number, audioData: string) => ({ messageId: 'a', audioRequestId: 'segmented', chunkIndex, chunkCount: 3, audioData: btoa(audioData) })
+      source.emit('chat.audio.ready', part(2, 'thirdpart'))
+      source.emit('chat.audio.ready', part(0, 'one'))
+      source.emit('chat.audio.ready', part(2, 'ignored duplicate'))
+      await flushPromises()
+      expect(play).not.toHaveBeenCalled()
+      expect(wrapper.get('[data-audio-listen]').attributes('disabled')).toBeDefined()
+      source.emit('chat.audio.ready', part(1, 'second'))
+      source.emit('chat.audio.ready', part(0, 'ignored duplicate'))
+      await flushPromises()
+      expect(play).toHaveBeenCalledOnce()
+      expect((play.mock.calls[0][0] as Blob[]).map(blob => blob.size)).toEqual([3, 6, 9])
+    } finally { wrapper.unmount() }
+  })
+
+  it.each([
+    { chunkIndex: 0, chunkCount: 3 },
+    { chunkIndex: 0, chunkCount: 0 },
+    { chunkIndex: 0, chunkCount: 257 },
+    { chunkIndex: -1, chunkCount: 2 },
+    { chunkIndex: 2, chunkCount: 2 },
+    { chunkIndex: 0.5, chunkCount: 2 },
+    { chunkCount: 2 },
+    {},
+  ])('terminally rejects inconsistent or invalid segment metadata %j', async metadata => {
+    const play = vi.spyOn(BrowserAudio.prototype, 'playReady').mockResolvedValue()
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
+      new URL(input).pathname === '/auth/resource-token' ? capability() : '0',
+    )))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), baseUrl: 'https://claire.test', audioEnabled: true } } })
+    try {
+      await flushPromises()
+      const source = FakeEventSource.instances[0]
+      source.emit('chat.snapshot', { messages: [entry()], audioRequestIds: { a: 'segmented' } })
+      const ready = { messageId: 'a', audioRequestId: 'segmented', audioData: btoa('part') }
+      source.emit('chat.audio.ready', { ...ready, chunkIndex: 0, chunkCount: 2 })
+      source.emit('chat.audio.ready', { ...ready, ...metadata })
+      source.emit('chat.audio.ready', { ...ready, chunkIndex: 1, chunkCount: 2 })
+      source.emit('chat.snapshot', { messages: [entry()], audioRequestIds: { a: 'segmented' } })
+      source.emit('chat.audio.ready', ready)
+      await flushPromises()
+      expect(play).not.toHaveBeenCalled()
+      expect(wrapper.get('[data-audio-listen]').attributes('disabled')).toBeUndefined()
+    } finally { wrapper.unmount() }
+  })
+
+  it.each(['error', 'delete', 'disable', 'reconnect', 'thread', 'logout', 'teardown'] as const)(
+    'discards partial speech and rejects late segments after %s', async action => {
+    vi.useFakeTimers()
+    const play = vi.spyOn(BrowserAudio.prototype, 'playReady').mockResolvedValue()
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init: RequestInit) => {
+      const path = new URL(input).pathname
+      if (path === '/auth/resource-token') return new Response(capability())
+      if (path === '/brain/audio') requests.push((init.body as URLSearchParams).get('audioRequestId')!)
+      if (path === '/history/new') return new Response(JSON.stringify({ threadId: 'new', sessionId: 'new-session' }))
+      return new Response('0')
+    }))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), baseUrl: 'https://claire.test', audioEnabled: true, audioAvailable: true, user: { id: 'user', displayName: 'User' } } } })
+    try {
+      await flushPromises()
+      const source = FakeEventSource.instances[0]
+      source.emit('chat.snapshot', { messages: [entry()], audioRequestIds: { a: 'segmented' } })
+      const ready = { messageId: 'a', audioRequestId: 'segmented', audioData: btoa('part'), chunkCount: 2 }
+      source.emit('chat.audio.ready', { ...ready, chunkIndex: 0 })
+      await flushPromises()
+      if (action === 'error') source.emit('chat.audio.error', { messageId: 'a', audioRequestId: 'segmented' })
+      if (action === 'delete') source.emit('chat.snapshot', { messages: [] })
+      if (action === 'disable') {
+        await wrapper.get('[aria-label="Préférences"]').trigger('click')
+        const audioSwitch = wrapper.findAll('input[type="checkbox"]').find(input => input.element.parentElement?.textContent?.trim() === 'Audio')!
+        await audioSwitch.setValue(false)
+      }
+      if (action === 'reconnect') {
+        source.onerror?.()
+        await vi.advanceTimersByTimeAsync(1500)
+        FakeEventSource.instances.at(-1)!.emit('chat.snapshot', { messages: [entry()], audioRequestIds: { a: 'segmented' } })
+      }
+      if (action === 'thread') await wrapper.get('[aria-label="Nouvelle conversation"]').trigger('click')
+      if (action === 'logout') {
+        await wrapper.get('[aria-label="Compte"]').trigger('click')
+        await wrapper.findAll('button').find(button => button.text() === 'Se déconnecter')!.trigger('click')
+      }
+      if (action === 'teardown') wrapper.unmount()
+      await flushPromises()
+      FakeEventSource.instances.at(-1)!.emit('chat.audio.ready', { ...ready, chunkIndex: 1 })
+      source.emit('chat.audio.ready', { ...ready, chunkIndex: 1 })
+      await flushPromises()
+      expect(play).not.toHaveBeenCalled()
+      if (action === 'error') {
+        await wrapper.get('[data-audio-listen]').trigger('click')
+        await flushPromises()
+        expect(requests).toHaveLength(1)
+        source.emit('chat.audio.ready', { ...ready, chunkIndex: 0 })
+        source.emit('chat.audio.ready', { ...ready, chunkIndex: 1, audioRequestId: requests[0] })
+        await flushPromises()
+        expect(play).not.toHaveBeenCalled()
+        source.emit('chat.audio.ready', { ...ready, chunkIndex: 0, audioRequestId: requests[0] })
+        await flushPromises()
+        expect(play).toHaveBeenCalledOnce()
+      }
+    } finally { if (action !== 'teardown') wrapper.unmount() }
   })
 
   it.each(['done', 'snapshot'] as const)('waits for explicit auto audio announcement through %s', async (announcement) => {
@@ -2012,6 +2126,85 @@ describe('embed public API', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it.each(['normal', 'embed'] as const)('keeps complete speech playing across stream errors while abandoning partial speech in %s', async mode => {
+    vi.useFakeTimers()
+    const play = vi.spyOn(BrowserAudio.prototype, 'playReady').mockResolvedValue()
+    const stop = vi.spyOn(BrowserAudio.prototype, 'stopPlayback').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
+      new URL(input).pathname === '/auth/resource-token' ? capability() : '0',
+    )))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), mode, baseUrl: 'https://claire.test', audioEnabled: true } } })
+    try {
+      await flushPromises()
+      const source = FakeEventSource.instances[0]
+      const snapshot = { messages: [entry('a'), entry('b')], audioRequestIds: { a: 'complete', b: 'partial' } }
+      const part = (messageId: string, audioRequestId: string, chunkIndex: number) => ({
+        messageId, audioRequestId, chunkIndex, chunkCount: 2, audioData: btoa(`part-${chunkIndex}`),
+      })
+      source.emit('chat.snapshot', snapshot)
+      source.emit('chat.audio.ready', part('a', 'complete', 0))
+      source.emit('chat.audio.ready', part('a', 'complete', 1))
+      source.emit('chat.audio.ready', part('b', 'partial', 0))
+      await flushPromises()
+      expect(play).toHaveBeenCalledOnce()
+      expect((play.mock.calls[0][0] as Blob[]).map(blob => blob.size)).toEqual([6, 6])
+      expect(wrapper.get('#claire-a [data-audio-listen]').attributes('title')).toBe('Arrêter la lecture')
+      expect(wrapper.get('#claire-b [data-audio-listen]').attributes('disabled')).toBeDefined()
+      stop.mockClear()
+      source.onerror?.()
+      await flushPromises()
+      expect(stop).not.toHaveBeenCalled()
+      expect(wrapper.get('#claire-b [data-audio-listen]').attributes('disabled')).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1800)
+      const recovered = FakeEventSource.instances[1]
+      recovered.emit('chat.snapshot', snapshot)
+      recovered.emit('chat.audio.ready', part('a', 'complete', 1))
+      recovered.emit('chat.audio.ready', part('b', 'partial', 1))
+      recovered.emit('chat.audio.ready', part('b', 'partial', 0))
+      source.emit('chat.audio.ready', part('b', 'partial', 1))
+      await flushPromises()
+      expect(stop).not.toHaveBeenCalled()
+      expect(play).toHaveBeenCalledOnce()
+      expect(wrapper.get('#claire-a [data-audio-listen]').attributes('title')).toBe('Arrêter la lecture')
+      play.mock.calls[0][1]()
+      await flushPromises()
+      expect(wrapper.get('#claire-a [data-audio-listen]').attributes('title')).toBe('Lire la réponse')
+      expect(stop).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
+
+  it.each([401, 403, 409, 503])('stops cached speech when stream reauthorization fails with HTTP %s', async status => {
+    vi.useFakeTimers()
+    const play = vi.spyOn(BrowserAudio.prototype, 'playReady').mockResolvedValue()
+    const stop = vi.spyOn(BrowserAudio.prototype, 'stopPlayback').mockImplementation(() => {})
+    let capabilities = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      if (new URL(input).pathname === '/auth/resource-token') {
+        return ++capabilities === 1 ? new Response(capability()) : new Response('', { status })
+      }
+      return new Response('0')
+    }))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), baseUrl: 'https://claire.test', audioEnabled: true } } })
+    try {
+      await flushPromises()
+      const source = FakeEventSource.instances[0]
+      source.emit('chat.snapshot', { messages: [entry()], audioRequestIds: { a: 'cached' } })
+      for (const chunkIndex of [0, 1]) {
+        source.emit('chat.audio.ready', { messageId: 'a', audioRequestId: 'cached', chunkIndex, chunkCount: 2, audioData: btoa('part') })
+      }
+      await flushPromises()
+      expect(play).toHaveBeenCalledOnce()
+      stop.mockClear()
+      source.onerror?.()
+      expect(stop).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1800)
+      expect(stop).toHaveBeenCalledOnce()
+      expect(wrapper.get('[data-audio-listen]').attributes('title')).toBe('Lire la réponse')
+      expect(wrapper.text()).toContain('Rechargez la page')
+      expect(FakeEventSource.instances).toHaveLength(1)
+    } finally { wrapper.unmount() }
+  })
+
   it.each(['normal', 'embed'] as const)('abandons lost audio by request ID but retains received audio in %s', async mode => {
     vi.useFakeTimers()
     const play = vi.spyOn(BrowserAudio.prototype, 'playReady').mockResolvedValue()
@@ -2059,7 +2252,7 @@ describe('embed public API', () => {
       expect(play).toHaveBeenCalledTimes(1)
       await wrapper.get('#claire-b [data-audio-listen]').trigger('click')
       await wrapper.get('#claire-b [data-audio-listen]').trigger('click')
-      expect(play.mock.calls[1][0]).toBe(cached)
+      expect(play.mock.calls[1][0]).toStrictEqual(cached)
       await wrapper.get('#claire-a [data-audio-listen]').trigger('click')
       expect(requests).toHaveLength(2)
       expect(requests[1]).not.toBe(requests[0])

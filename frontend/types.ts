@@ -120,6 +120,8 @@ export interface SseUpdate {
   rollbackConfirmed?: boolean
   generationStatus?: 'queued' | 'running' | 'done' | 'stopped' | 'error' | null
   audioRequestId?: string | null
+  chunkIndex?: number
+  chunkCount?: number
   audioRequestIds?: Record<string, string>
   responding?: boolean
   activeMessageId?: string | null
