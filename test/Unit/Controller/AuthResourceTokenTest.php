@@ -4,18 +4,19 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Controller;
 
+require_once __DIR__ . '/../Services/ResourceSessionFixture.php';
+
 use App\Controller\AuthController;
 use App\Entity\ChatHistory;
 use App\Entity\File;
 use App\Entity\User;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Services\Auth;
 use App\Services\ChatGenerationState;
 use App\Services\JwtTokenService;
 use App\Services\OidcClient;
 use App\Services\OidcTransaction;
 use App\Services\RedisClient;
-use App\Services\Session\ArraySession;
 use App\Services\Settings;
 use Doctrine\ORM\EntityManager;
 use Doctrine\ORM\EntityRepository;
@@ -29,6 +30,7 @@ use App\Renderer\VueShell;
 
 final class AuthResourceTokenTest extends TestCase
 {
+    use \App\Test\Unit\Services\ResourceSessionFixture;
     public function testResourceTokenEndpointIsRegisteredAsPost(): void
     {
         $app = \Slim\Factory\AppFactory::create();
@@ -124,17 +126,17 @@ final class AuthResourceTokenTest extends TestCase
             $this->createStub(Auth::class), $tokens, new VueShell(),
             new OidcTransaction($this->createStub(RedisClient::class)), $entityManager, $generation,
             new \App\Services\RememberSession($this->createStub(RedisClient::class), $settings),
+            $this->sessionJwt(),
         );
-        $session = new ArraySession();
-        $session->start();
+        $session = $this->httpSession();
         $session->set(Auth::USERID, 'user-1');
         $session->set(Auth::AUTHENTICATED, $authenticated);
         $request = (new ServerRequestFactory())->createServerRequest('POST', '/auth/resource-token')
             ->withAttribute('session', $session)
-            ->withAttribute(JwtSessionMiddleware::AUTH_EXPIRES_AT, time() + 600)
+            ->withAttribute(HttpSessionMiddleware::AUTH_EXPIRES_AT, time() + 600)
             ->withParsedBody($payload);
         if ($resource) {
-            $request = $request->withAttribute(JwtSessionMiddleware::AUTH_RESOURCE, ['userId' => 'user-1']);
+            $request = $request->withAttribute(HttpSessionMiddleware::AUTH_RESOURCE, ['userId' => 'user-1']);
         }
         $response = $controller->resourceToken($request, new Response());
         self::assertSame($status, $response->getStatusCode());
@@ -149,7 +151,7 @@ final class AuthResourceTokenTest extends TestCase
             }
             self::assertSame('user-1', $claims['userId']);
             self::assertSame($claims['expiresAt'], $body['expiresAt']);
-            self::assertNull($tokens->parseSessionToken($body['token']));
+            self::assertSame($session->getId(), $claims['authSessionId']);
         }
     }
 }

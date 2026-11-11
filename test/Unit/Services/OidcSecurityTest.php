@@ -10,7 +10,7 @@ use App\Services\JwtTokenService;
 use App\Services\OidcClient;
 use App\Services\OidcTransaction;
 use App\Services\RedisClient;
-use App\Services\Session\ArraySession;
+use App\Services\Session\HttpSession;
 use App\Services\Settings;
 use DateTimeImmutable;
 use Lcobucci\JWT\Configuration;
@@ -29,6 +29,14 @@ use App\Renderer\VueShell;
 
 final class OidcSecurityTest extends TestCase
 {
+    private function session(): HttpSession
+    {
+        $clock = new \Semhoun\SlimSession\Clock\SystemClock();
+        $store = new \Semhoun\SlimSession\Storage\InMemorySessionStore($clock);
+        $config = new \Semhoun\SlimSession\SessionConfig('oidc-test');
+        return new HttpSession(new \Semhoun\SlimSession\SessionManager($store, $config, $clock)->absent());
+    }
+
     private ?\Redis $isolatedRedis = null;
 
     /** @var list<string> */
@@ -117,7 +125,7 @@ final class OidcSecurityTest extends TestCase
     {
         $provider = $this->createMock(GenericProvider::class);
         $provider->expects(self::never())->method('getAccessToken');
-        $session = new ArraySession();
+        $session = $this->session();
         $session->set('oidc_state', $state);
         $session->set('oidc_state_expires', time() + $ttl);
         self::assertFalse($this->client($provider)->handleCallback($session, $query)['logged']);
@@ -150,7 +158,7 @@ final class OidcSecurityTest extends TestCase
             'urlAccessToken' => 'https://issuer.test/token',
             'urlResourceOwnerDetails' => 'https://issuer.test/userinfo',
         ]));
-        $session = new ArraySession();
+        $session = $this->session();
         $firstUrl = $client->getAuthorizationUrl($session);
         $firstState = $session->get('oidc_state');
         self::assertNotSame('', $firstState);
@@ -164,7 +172,7 @@ final class OidcSecurityTest extends TestCase
     {
         $provider = $this->createMock(GenericProvider::class);
         $provider->expects(self::never())->method('getAuthorizationUrl');
-        $session = new ArraySession();
+        $session = $this->session();
         $client = $this->client($provider, redirectUri: 'http://localhost/auth/callback');
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Browser OIDC requires an HTTPS callback, including in development.');
@@ -223,7 +231,7 @@ final class OidcSecurityTest extends TestCase
         $provider = $this->createMock(GenericProvider::class);
         $provider->expects(self::once())->method('getAccessToken')->willThrowException(new \RuntimeException('offline'));
         $client = $this->client($provider);
-        $session = new ArraySession();
+        $session = $this->session();
         $session->set('oidc_state', 'expected');
         $session->set('oidc_state_expires', time() + 300);
         $query = ['state' => 'expected', 'code' => 'code'];
@@ -293,8 +301,8 @@ final class OidcSecurityTest extends TestCase
         }
         $auth = $this->createMock(Auth::class);
         $auth->expects(self::once())->method('login')
-            ->with(self::isInstanceOf(ArraySession::class), 'user-123', self::anything())
-            ->willReturnCallback(static function (ArraySession $session, string $id): void {
+            ->with(self::isInstanceOf(\App\Services\Session\HttpSession::class), 'user-123', self::anything())
+            ->willReturnCallback(static function (\App\Services\Session\HttpSession $session, string $id): void {
                 $session->set(Auth::USERID, $id);
                 $session->set(Auth::AUTHENTICATED, true);
             });
@@ -303,13 +311,20 @@ final class OidcSecurityTest extends TestCase
         ]));
         $rememberRedis = $this->createStub(RedisClient::class);
         $rememberRedis->method('setex')->willReturn(true);
+        $clock = new \Semhoun\SlimSession\Clock\SystemClock();
+        $store = new \Semhoun\SlimSession\Storage\InMemorySessionStore($clock);
+        $sessionConfig = new \Semhoun\SlimSession\SessionConfig('oidc-test');
+        $manager = new \Semhoun\SlimSession\SessionManager($store, $sessionConfig, $clock);
+        $sessionTokens = new \Semhoun\SlimSession\Jwt\JwtService(
+            $clock, 'issuer', 'audience', ['key' => str_repeat('s', 32)], 'key');
         $controller = new AuthController(new NullLogger(), $client, $auth, $tokens,
             new VueShell(), new OidcTransaction($redis),
             $this->createStub(\Doctrine\ORM\EntityManager::class),
             new \App\Services\ChatGenerationState($this->createStub(RedisClient::class), new Settings([])),
-            new \App\Services\RememberSession($rememberRedis, new Settings(['redis' => ['prefix' => 'test:']])));
+            new \App\Services\RememberSession($rememberRedis, new Settings(['redis' => ['prefix' => 'test:']])),
+            $sessionTokens);
         $factory = new ServerRequestFactory();
-        $initial = new ArraySession();
+        $initial = new HttpSession($manager->absent());
         $response = $controller->ssoRedirect(
             $factory->createServerRequest('GET', '/auth/sso')->withAttribute('session', $initial), new Response()
         );
@@ -324,8 +339,7 @@ final class OidcSecurityTest extends TestCase
             self::assertGreaterThan(0, $ttl);
             self::assertLessThanOrEqual(OidcTransaction::TTL, $ttl);
         }
-        $callbackSession = new ArraySession();
-        $callbackSession->start();
+        $callbackSession = new HttpSession($manager->absent());
         $request = $factory->createServerRequest('GET', '/auth/callback')
             ->withAttribute('session', $callbackSession)->withAttribute('base_url', 'https://claire.test')
             ->withCookieParams([OidcTransaction::COOKIE => $cookieToken])
@@ -337,12 +351,14 @@ final class OidcSecurityTest extends TestCase
         $data = json_decode($sessionMatch[1], true, 512, JSON_THROW_ON_ERROR);
         self::assertSame('callback', $data['page']);
         $sessionJwt = $data['sessionToken'];
-        self::assertSame('user-123', $tokens->parseSessionToken($sessionJwt)['sessionData'][Auth::USERID]);
+        $reference = $sessionTokens->verify($sessionJwt);
+        self::assertSame('user-123', $store->read('oidc-test', $reference->sessionId)->data['claire'][Auth::USERID]);
         self::assertStringNotContainsString('minitoken', $html);
         self::assertStringContainsString('Max-Age=0', $response->getHeaderLine('Set-Cookie'));
         self::assertFalse($callbackSession->has('oidc_state'));
-        self::assertSame(403, $controller->ssoCallback($request, new Response())->getStatusCode());
-        self::assertSame(403, $controller->ssoCallback($request->withCookieParams([]), new Response())->getStatusCode());
+        $retry = $request->withAttribute('session', new HttpSession($manager->absent()));
+        self::assertSame(403, $controller->ssoCallback($retry, new Response())->getStatusCode());
+        self::assertSame(403, $controller->ssoCallback($retry->withCookieParams([]), new Response())->getStatusCode());
     }
 
     public function testIsolatedRedisExpiryAndConcurrentConsumption(): void
@@ -413,9 +429,11 @@ final class OidcSecurityTest extends TestCase
             new VueShell(), $transactions,
             $this->createStub(\Doctrine\ORM\EntityManager::class),
             new \App\Services\ChatGenerationState($this->createStub(RedisClient::class), new Settings([])),
-            new \App\Services\RememberSession($this->createStub(RedisClient::class), new Settings([]))
+            new \App\Services\RememberSession($this->createStub(RedisClient::class), new Settings([])),
+            new \Semhoun\SlimSession\Jwt\JwtService(new \Semhoun\SlimSession\Clock\SystemClock(),
+                'issuer', 'audience', ['key' => str_repeat('s', 32)], 'key'),
         );
-        $session = new ArraySession();
+        $session = $this->session();
         // Legacy/header session state must never replace the browser cookie binding.
         $session->set('oidc_state', 'expected');
         $session->set('oidc_state_expires', time() + 300);

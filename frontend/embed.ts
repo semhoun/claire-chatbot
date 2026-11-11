@@ -1,6 +1,7 @@
 import { defineCustomElement } from 'vue'
 import ClaireApp from './components/ClaireApp.vue'
-import { jwtAudience, parseBootstrap } from './bootstrap'
+import { parseBootstrap } from './bootstrap'
+import { SessionClient } from './services/session-client'
 import type { ClaireBootstrap } from './types'
 import claireCss from './styles/index.css?inline'
 
@@ -32,11 +33,12 @@ async function exchangeToken(
   token: string,
   signal: AbortSignal,
   tokenType?: string,
-): Promise<{ session_token: string }> {
+): Promise<string> {
   const response = await window.fetch(`${baseUrl}/auth/embed/exchange`, {
     method: 'POST',
     signal,
     redirect: 'error',
+    credentials: 'omit',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({
       sso_token: token,
@@ -44,18 +46,30 @@ async function exchangeToken(
     }),
   })
   if (!response.ok) throw new Error(`SSO exchange failed with status ${response.status}`)
-  return response.json() as Promise<{ session_token: string }>
+  const credential = response.headers.get('X-Claire-Token')
+  if (!credential) throw new Error('SSO exchange returned no session credential')
+  return credential
 }
 
 async function fetchBootstrap(baseUrl: string, signal: AbortSignal, authToken?: string): Promise<ClaireBootstrap> {
-  const url = new URL(`${baseUrl}/embed`)
-  const headers = new Headers({ Accept: 'application/json' })
-  if (authToken) headers.set('X-Claire-Auth', authToken)
-  const response = await window.fetch(url, { signal, headers, redirect: 'error' })
-  if (!response.ok) throw new Error(`Embed page fetch failed with status ${response.status}`)
-  const config = parseBootstrap(await response.json(), baseUrl)
-  config.sessionToken = response.headers.get('X-Claire-Token') ?? undefined
-  return config
+  const client = new SessionClient(baseUrl, 3600, 30)
+  const abort = () => client.destroy()
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    signal.throwIfAborted()
+    client.initialize(authToken)
+    const status = await client.status()
+    if (!status.ok || !client.hasSession()) throw new Error(`Embed status failed with status ${status.status}`)
+    const response = await client.request('/embed', { signal, headers: { Accept: 'application/json' } })
+    if (!response.ok) throw new Error(`Embed page fetch failed with status ${response.status}`)
+    const config = parseBootstrap(await response.json(), baseUrl)
+    config.sessionToken = client.getCredential()
+    config.sessionMetadata = client.getMetadata()
+    return config
+  } finally {
+    signal.removeEventListener('abort', abort)
+    client.destroy()
+  }
 }
 
 function registerElement(): void {
@@ -89,22 +103,13 @@ async function claireEmbed(options: ClaireEmbedConfig = {}): Promise<HTMLElement
     const baseUrl = normalizedBaseUrl(options.baseUrl)
     const genericToken = options.token?.trim() ?? ''
     let sessionToken = options.sessionToken?.trim() ?? ''
-    const audience = genericToken ? jwtAudience(genericToken) : null
-    if (!sessionToken && audience === 'session') sessionToken = genericToken
-    if (audience === 'minitoken' || jwtAudience(sessionToken) === 'minitoken'
-      || jwtAudience(options.ssoToken?.trim() ?? '') === 'minitoken') {
-      throw new Error('A mini-token cannot authenticate the widget. Use a session token or explicit ssoToken.')
-    }
-    if (genericToken && audience !== 'session' && !options.ssoToken) {
-      throw new Error('Unrecognized token audience. Supply SSO credentials through ssoToken explicitly.')
-    }
+    if (!sessionToken) sessionToken = genericToken
     const exchangeCandidate = options.ssoToken?.trim()
     if (!sessionToken && exchangeCandidate) {
       const exchange = await exchangeToken(baseUrl, exchangeCandidate, controller.signal, options.ssoTokenType)
       assertCurrent()
-      sessionToken = exchange.session_token
+      sessionToken = exchange
     }
-    if (jwtAudience(sessionToken) === 'minitoken') throw new Error('SSO exchange returned a mini-token instead of a session token')
 
     const config = await fetchBootstrap(baseUrl, controller.signal, sessionToken)
     assertCurrent()

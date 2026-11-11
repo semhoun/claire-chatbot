@@ -103,7 +103,8 @@ final class Server
         }
 
         if (strlen($credential) > 24576 || ($header !== '' && isset($parameters['token']))
-            || preg_match('/[\x00-\x20\x7f]/', $credential) || ! preg_match('//u', $credential)) {
+            || ($header !== '' ? ! preg_match('/\ABearer [A-Za-z0-9_.-]+\z/D', $credential)
+                : preg_match('/[\x00-\x20\x7f]/', $credential)) || ! preg_match('//u', $credential)) {
             return $respond(400);
         }
 

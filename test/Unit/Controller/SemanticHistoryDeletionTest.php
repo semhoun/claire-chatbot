@@ -9,7 +9,7 @@ use App\Controller\HistoryController;
 use App\Entity\ChatHistory;
 use App\Entity\File;
 use App\Entity\User;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Renderer\ChatDataRenderer;
 use App\Services\Auth;
 use App\Services\ChatStreamPublisher;
@@ -270,7 +270,7 @@ final class SemanticHistoryDeletionTest extends TestCase
     private function request(string $thread): \Psr\Http\Message\ServerRequestInterface
     {
         return new ServerRequestFactory()->createServerRequest('DELETE', '/history')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([Auth::USERID => 'owner']))
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([Auth::USERID => 'owner']))
             ->withAttribute('threadId', $thread)->withParsedBody(['threadId' => $thread]);
     }
 

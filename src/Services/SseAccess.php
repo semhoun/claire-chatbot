@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Services\Session\ArraySession;
+use App\Services\Session\InMemorySession;
 use App\Services\Session\SessionInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use Slim\Exception\HttpBadRequestException;
@@ -17,15 +17,15 @@ final readonly class SseAccess
 {
     public function __construct(
         private JwtTokenService $jwtTokenService,
-        private RememberSession $rememberSession,
         private EntityManagerInterface $entityManager,
         private ChatGenerationState $chatGenerationState,
         private Settings $settings,
+        private ResourceSessionValidator $sessions,
     ) {
     }
 
     /** @param array<string, mixed> $input */
-    public function authenticate(array $input): ArraySession
+    public function authenticate(array $input): InMemorySession
     {
         $basePath = rtrim((string) parse_url((string) $this->settings->get('base_url'), PHP_URL_PATH), '/');
         $path = $basePath . '/brain/stream';
@@ -46,11 +46,10 @@ final readonly class SseAccess
 
         $request = $request->withQueryParams(['threadId' => $input['threadId'], 'sessionId' => $input['sessionId']]);
         $credential = $input['credential'];
-        $resource = $this->jwtTokenService->parseStreamToken($credential)
+        $resource = $input['credentialType'] === 'capability' ? ($this->jwtTokenService->parseStreamToken($credential)
             ?? $this->jwtTokenService->parseResourcesToken($credential)
-            ?? $this->jwtTokenService->parseFileToken($credential);
-        $arraySession = new ArraySession();
-        $arraySession->start();
+            ?? $this->jwtTokenService->parseFileToken($credential)) : null;
+        $arraySession = new InMemorySession([]);
         if ($resource !== null) {
             if (! ResourceRequestScope::matches($request, $resource)) {
                 throw new HttpForbiddenException($request);
@@ -58,25 +57,33 @@ final readonly class SseAccess
 
             $arraySession->set(Auth::USERID, $resource['userId']);
             $arraySession->set(Auth::AUTHENTICATED, true);
+            $arraySession->set('authSessionId', $resource['authSessionId']);
             if (array_key_exists(RememberSession::ID, $resource)) {
                 $arraySession->set(RememberSession::ID, $resource[RememberSession::ID]);
                 $arraySession->set(RememberSession::EXPIRES, $resource[RememberSession::EXPIRES] ?? null);
             }
         } else {
-            $parsed = $input['credentialType'] === 'header' ? $this->jwtTokenService->parseSessionToken($credential) : null;
-            if ($parsed === null || ! is_array($parsed['sessionData'])) {
+            $parsed = $input['credentialType'] === 'header' ? $this->sessions->header($credential) : null;
+            if ($parsed === null) {
                 throw new HttpUnauthorizedException($request);
             }
 
-            // Retain only identity and revocation context, never the general session or token.
-            foreach ([Auth::USERID, Auth::AUTHENTICATED, RememberSession::ID, RememberSession::EXPIRES] as $key) {
-                if (array_key_exists($key, $parsed['sessionData'])) {
-                    $arraySession->set($key, $parsed['sessionData'][$key]);
+            $arraySession->set(Auth::USERID, $parsed['userId']);
+            $arraySession->set(Auth::AUTHENTICATED, true);
+            $arraySession->set('authSessionId', $parsed['authSessionId']);
+            foreach ([RememberSession::ID, RememberSession::EXPIRES] as $key) {
+                if (array_key_exists($key, $parsed)) {
+                    $arraySession->set($key, $parsed[$key]);
                 }
             }
         }
 
         $this->check($arraySession, $input['threadId']);
+        $expires = $this->sessions->expiresAt($arraySession->get('authSessionId'));
+        if ($expires === null || $expires <= time()) {
+            throw new HttpUnauthorizedException($request);
+        }
+        $arraySession->set('authSessionExpiresAt', $expires);
         return $arraySession;
     }
 
@@ -85,7 +92,9 @@ final readonly class SseAccess
         $serverRequest = new ServerRequestFactory()->createServerRequest('POST', '/snapshot');
         $userId = $session->get(Auth::USERID);
         if (! is_string($userId) || $userId === '' || $userId === '0'
-            || $session->get(Auth::AUTHENTICATED) !== true || ! $this->rememberSession->valid($session)) {
+            || $session->get(Auth::AUTHENTICATED) !== true || ! $this->sessions->validate([
+                'userId' => $userId, 'authSessionId' => $session->get('authSessionId'),
+            ])) {
             throw new HttpUnauthorizedException($serverRequest);
         }
 

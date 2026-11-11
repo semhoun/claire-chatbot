@@ -1,3 +1,5 @@
+import type { SessionMetadata } from './services/session-client'
+
 export interface Theme {
   preset: string
   tokens: Record<string, string>
@@ -16,6 +18,7 @@ export interface PageData {
   page: 'app' | 'callback' | 'error'
   baseUrl: string
   sessionToken?: string
+  sessionMetadata?: SessionMetadata
   redirectUrl?: string
   code?: number
   title?: string
@@ -78,6 +81,7 @@ export interface ClaireBootstrap {
   refreshBeforeExpire: number
   refreshMinInterval: number
   sessionToken?: string
+  sessionMetadata?: SessionMetadata
 }
 
 export interface GeneratedFile {

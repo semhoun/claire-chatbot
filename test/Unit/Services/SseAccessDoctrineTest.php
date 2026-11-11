@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
+require_once __DIR__ . '/ResourceSessionFixture.php';
+
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Controller\SseInternalController;
 use App\Entity\ChatHistory;
@@ -17,7 +19,6 @@ use App\Services\JwtTokenService;
 use App\Services\RedisClient;
 use App\Services\RememberSession;
 use App\Services\Rendering\GeneratedFileProcessor;
-use App\Services\Session\ArraySession;
 use App\Services\Settings;
 use App\Services\SseAccess;
 use App\Services\SseAuthorization;
@@ -33,6 +34,7 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 
 final class SseAccessDoctrineTest extends TestCase
 {
+    use ResourceSessionFixture;
     public static function accessChanges(): iterable
     {
         yield 'user deleted while snapshot is rendered' => ['delete', 401];
@@ -78,8 +80,7 @@ final class SseAccessDoctrineTest extends TestCase
         $cachedUser = $entityManager->find(User::class, 'user-1');
         $cachedHistory = $entityManager->getRepository(ChatHistory::class)->findOneBy(['threadId' => 'thread-1']);
         self::assertSame($cachedUser, $cachedHistory->getUser());
-        $session = new ArraySession();
-        $session->start();
+        $session = $this->httpSession();
         $session->set(Auth::USERID, 'user-1');
         $session->set(Auth::AUTHENTICATED, true);
         new UserChatHistory($session, $connection->getNativeConnection(), threadId: 'thread-1')
@@ -114,10 +115,16 @@ final class SseAccessDoctrineTest extends TestCase
         $state = new ChatGenerationState($redis, $settings);
         $snapshots = new ChatSnapshot($state, $entityManager,
             new ChatDataRenderer(new GeneratedFileProcessor($settings, $entityManager)), $settings);
-        $access = new SseAccess($tokens, new RememberSession($redis, $settings), $entityManager, $state, $settings);
+        $store = $this->createMock(\Semhoun\SlimSession\Storage\SessionStore::class);
+        $store->expects(self::never())->method('acquire');
+        $store->method('read')->willReturn($session->context()->record());
+        $remember = new RememberSession($redis, $settings);
+        $validator = new \App\Services\ResourceSessionValidator($store,
+            new \Semhoun\SlimSession\SessionConfig('test'), $this->sessionJwt(), $remember, $this->clock());
+        $access = new SseAccess($tokens, $entityManager, $state, $settings, $validator);
         $authorizations = new SseAuthorization($access, $snapshots, $redis, $settings);
         $open = $authorizations->open([
-            'credential' => $tokens->generateStreamToken($session, 'thread-1', 'tab-1'),
+            'credential' => $tokens->generateStreamToken($session, 'thread-1', 'tab-1', time() + 60),
             'credentialType' => 'capability', 'method' => 'GET', 'path' => '/brain/stream',
             'threadId' => 'thread-1', 'sessionId' => 'tab-1',
         ]);

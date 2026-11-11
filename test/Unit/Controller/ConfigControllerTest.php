@@ -7,7 +7,7 @@ namespace App\Test\Unit\Controller;
 use App\Brain\BrainRegistry;
 use App\Controller\ConfigController;
 use App\Entity\User;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Services\Auth;
 use App\Services\Audio\AudioServiceInterface;
 use App\Services\ComfyUIWorkflowRegistry;
@@ -327,7 +327,7 @@ final class ConfigControllerTest extends TestCase
         $request->method('getAttribute')
             ->willReturnCallback(function (string $name) {
                 return match ($name) {
-                    JwtSessionMiddleware::SESSION_ATTRIBUTE => $this->session,
+                    HttpSessionMiddleware::SESSION_ATTRIBUTE => $this->session,
                     default => null,
                 };
             });

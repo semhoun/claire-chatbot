@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Controller\AuthController;
-use App\Controller\SessionController;
 use Slim\App;
 use Slim\Interfaces\RouteCollectorProxyInterface as Group;
 
@@ -14,7 +13,9 @@ return static function (App $app): void {
     // OpenID Connect (SSO)
     $app->group('/auth', static function (Group $group): void {
         $group->post('/remember', [AuthController::class, 'remember'])->setName('auth.remember');
-        $group->get('/refresh', [SessionController::class, 'refresh'])
+        $group->get('/status', [AuthController::class, 'status'])
+            ->setName('auth.status');
+        $group->post('/refresh', [AuthController::class, 'refresh'])
             ->setName('auth.refresh');
         $group->post('/resource-token', [AuthController::class, 'resourceToken'])
             ->setName('auth.resource_token');

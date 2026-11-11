@@ -6,7 +6,7 @@ namespace App\Test\Unit\Controller;
 
 use App\Controller\BrainController;
 use App\Entity\User;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Renderer\ChatDataRenderer;
 use App\Repository\ChatHistoryRepository;
 use App\Repository\UserRepository;
@@ -76,7 +76,7 @@ final class BrainControllerTest extends TestCase
             $body['audioRequestId'] = $id;
         }
         $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/audio')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
             ->withParsedBody($body);
         self::assertSame($status, $controller->generateAudio($request, new Response())->getStatusCode());
     }
@@ -98,7 +98,7 @@ final class BrainControllerTest extends TestCase
             },
         );
         $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
             ->withParsedBody(['threadId' => 'thread', 'sessionId' => 'tab', 'message' => 'Question',
                 'submissionId' => 'submission-1']);
         $response = $controller->submitMessage($request, new Response());
@@ -116,7 +116,7 @@ final class BrainControllerTest extends TestCase
         $queue->expects(self::once())->method('dispatch')->willThrowException($failure);
         [$controller, $publisher, $session] = $this->controller($queue);
         $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
             ->withParsedBody(['threadId' => 'thread', 'sessionId' => 'tab', 'message' => 'Question',
                 'submissionId' => 'submission-1']);
         try {
@@ -141,7 +141,7 @@ final class BrainControllerTest extends TestCase
             },
         );
         $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
             ->withParsedBody(['threadId' => 'thread', 'sessionId' => 'tab', 'message' => 'Question',
                 'submissionId' => 'submission-1']);
         try {
@@ -161,7 +161,7 @@ final class BrainControllerTest extends TestCase
             ->willThrowException(new \App\Services\ChatGenerationBusyException('Another producer won'));
         [$controller, $publisher, $session] = $this->controller($queue);
         $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
             ->withParsedBody(['threadId' => 'thread', 'sessionId' => 'tab', 'message' => 'Question',
                 'submissionId' => 'submission-1']);
         self::assertSame(409, $controller->submitMessage($request, new Response())->getStatusCode());
@@ -266,7 +266,7 @@ final class BrainControllerTest extends TestCase
         [$controller, , $session] = $this->controller($queue);
         foreach ([null, '', [], 123, '123', ' invalid', "valid\n", 'bad/id', str_repeat('a', 129)] as $id) {
             $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-                ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+                ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
                 ->withParsedBody(['threadId' => 'thread', 'sessionId' => 'tab', 'message' => 'Question',
                     'submissionId' => $id]);
             self::assertSame(400, $controller->submitMessage($request, new Response())->getStatusCode());
@@ -281,7 +281,7 @@ final class BrainControllerTest extends TestCase
         new \App\Services\ChatTurnJournal($connection)->begin('old', 'user-1', 'thread', 'web', 'old', 'submission-old');
         $publisher->generationState()->set('user-1', 'thread', 'old', 'error', true);
         $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
             ->withParsedBody(['threadId' => 'thread', 'sessionId' => 'tab', 'message' => 'Question',
                 'submissionId' => 'submission-new']);
         self::assertSame(409, $controller->submitMessage($request, new Response())->getStatusCode());
@@ -297,7 +297,7 @@ final class BrainControllerTest extends TestCase
         $journal->begin('private', 'other-user', 'private-thread', 'web', 'private', 'submission-private');
         $publisher->generationState()->set('user-1', 'thread', 'new', 'running', true);
         $request = new ServerRequestFactory()->createServerRequest('GET', '/brain/turn/submission-old')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session);
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session);
         foreach (['running', 'rolled_back'] as $status) {
             if ($status === 'rolled_back') {
                 $journal->rollback('old', 'user-1');
@@ -333,7 +333,7 @@ final class BrainControllerTest extends TestCase
         $cases = ['submission-1' => 200, 'submission-private' => 404, 'unknown' => 404, 'bad!id' => 400];
         foreach ($cases as $id => $status) {
             $request = new ServerRequestFactory()->createServerRequest('GET', '/brain/turn/' . $id)
-                ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session);
+                ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session);
             $response = $app->handle($request);
             self::assertSame($status, $response->getStatusCode());
             self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
@@ -361,7 +361,7 @@ final class BrainControllerTest extends TestCase
             }
             foreach (['thread', 'other-thread'] as $thread) {
                 $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-                    ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+                    ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
                     ->withParsedBody(['threadId' => $thread, 'sessionId' => 'tab', 'message' => 'Question',
                         'submissionId' => 'submission-1']);
                 $response = $controller->submitMessage($request, new Response());
@@ -385,7 +385,7 @@ final class BrainControllerTest extends TestCase
             'private', 'other-user', 'private-thread', 'web', 'private', 'submission-1',
         );
         $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
             ->withParsedBody(['threadId' => 'thread', 'sessionId' => 'tab', 'message' => 'Question',
                 'submissionId' => 'submission-1']);
         self::assertSame(202, $controller->submitMessage($request, new Response())->getStatusCode());
@@ -411,7 +411,7 @@ final class BrainControllerTest extends TestCase
         try {
             foreach (['thread', 'thread', 'other-thread'] as $index => $thread) {
                 $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/messages')
-                    ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+                    ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
                     ->withParsedBody(['threadId' => $thread, 'sessionId' => 'tab', 'message' => 'Question',
                         'submissionId' => 'submission-1']);
                 $response = $controller->submitMessage($request, new Response());
@@ -437,7 +437,7 @@ final class BrainControllerTest extends TestCase
             $this->createStub(QueueDispatcherInterface::class), authenticated: false,
         );
         $request = new ServerRequestFactory()->createServerRequest('GET', '/brain/turn/submission-1')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session);
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session);
         self::assertSame(401, $controller->turn($request, new Response(), 'submission-1')
             ->getStatusCode());
     }

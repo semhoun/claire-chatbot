@@ -40,6 +40,46 @@ use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Adapter\PhpFilesAdapter;
 
 return [
+    \Psr\Clock\ClockInterface::class => DI\get(\Semhoun\SlimSession\Clock\SystemClock::class),
+    \Semhoun\SlimSession\SessionConfig::class => static fn (Settings $settings): \Semhoun\SlimSession\SessionConfig
+        => new \Semhoun\SlimSession\SessionConfig(
+            namespace: $settings->get('session.namespace'),
+            idleLifetime: $settings->get('session.idle_lifetime'),
+            absoluteLifetime: $settings->get('session.absolute_lifetime'),
+        ),
+    \Semhoun\SlimSession\Http\HttpConfig::class => static fn (Settings $settings): \Semhoun\SlimSession\Http\HttpConfig
+        => new \Semhoun\SlimSession\Http\HttpConfig(
+            transport: 'header', canonicalOrigin: $settings->get('session.canonical_origin'),
+            credentialHeader: 'X-Claire-Auth', responseTokenHeader: 'X-Claire-Token',
+        ),
+    \Semhoun\SlimSession\Jwt\JwtService::class => static fn (
+        Settings $settings, \Psr\Clock\ClockInterface $clock,
+    ): \Semhoun\SlimSession\Jwt\JwtService => new \Semhoun\SlimSession\Jwt\JwtService(
+        $clock, $settings->get('session.issuer'), $settings->get('session.audience'),
+        ['claire-v2' => $settings->get('session.jwt.secret')], 'claire-v2',
+        $settings->get('session.lifetime'), $settings->get('session.refresh_before_expire'),
+    ),
+    \Semhoun\SlimSession\Storage\SessionStore::class => static function (Settings $settings): \Semhoun\SlimSession\Storage\SessionStore {
+        $redis = new \Redis();
+        $redis->connect($settings->get('redis.host'), $settings->get('redis.port'), $settings->get('redis.timeout'));
+        $redis->setOption(\Redis::OPT_READ_TIMEOUT, $settings->get('redis.readTimeout'));
+        $password = $settings->get('redis.password');
+        if (is_string($password) && $password !== '') {
+            $redis->auth($password);
+        }
+        $redis->select($settings->get('redis.database'));
+        $redis->setOption(\Redis::OPT_PREFIX, '');
+        $redis->setOption(\Redis::OPT_SERIALIZER, \Redis::SERIALIZER_NONE);
+        return new \Semhoun\SlimSession\Storage\RedisSessionStore($redis, 'claire-session-v2');
+    },
+    \Semhoun\SlimSession\Http\SessionMiddleware::class => static fn (
+        \Semhoun\SlimSession\SessionManager $manager, \Semhoun\SlimSession\Jwt\JwtService $jwt,
+        \Semhoun\SlimSession\Http\HttpConfig $config, \Psr\Clock\ClockInterface $clock,
+    ): \Semhoun\SlimSession\Http\SessionMiddleware => new \Semhoun\SlimSession\Http\SessionMiddleware(
+        $manager, $jwt, $config, $clock, new \Slim\Psr7\Factory\ResponseFactory(),
+        static fn (\Psr\Http\Message\ServerRequestInterface $request): bool
+            => preg_match('~/auth/(?:status|refresh)$~D', $request->getUri()->getPath()) !== 1,
+    ),
     // Doctrine Dbal connection
     Connection::class => static function (Settings $settings, Doctrine\ORM\Configuration $configuration): Doctrine\DBAL\Connection {
         $connectionParams = [

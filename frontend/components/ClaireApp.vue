@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
-import { SessionClient } from '../services/session-client'
+import { SessionClient, SessionHttpError } from '../services/session-client'
 import { protectAudio } from '../services/protected-audio'
 import { BrowserAudio } from '../services/browser-audio'
 import type { AudioDictationMode, ChatMessage, ClaireBootstrap, SseUpdate, Theme } from '../types'
@@ -24,7 +24,7 @@ const client = new SessionClient(
   props.config.refreshMinInterval,
   props.config.mode === 'normal',
 )
-client.initialize(props.config.sessionToken)
+client.initialize(props.config.sessionToken, props.config.sessionMetadata)
 const browserAudio = new BrowserAudio(client, props.config.audioMaxRecordingSeconds)
 
 const rootElement = ref<HTMLElement | null>(null)
@@ -438,7 +438,11 @@ async function connectStream(): Promise<void> {
       retry()
     }
     source.onopen = () => { if (current() && eventSource === source) reconnectDelay = 1500 }
-  } catch {
+  } catch (error) {
+    if (error instanceof SessionHttpError && [401, 403, 409, 503].includes(error.status)) {
+      if (current()) notify('La connexion est interrompue. Rechargez la page pour vous reconnecter.')
+      return
+    }
     retry()
   }
 }
@@ -1370,9 +1374,9 @@ async function toggleLayout(): Promise<void> {
 }
 
 async function logout(): Promise<void> {
-  if (props.config.mode === 'normal') {
+  {
     try {
-      const response = await client.remember(true)
+      const response = props.config.mode === 'normal' ? await client.remember(true) : await client.request('/logout', { method: 'POST' })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
     } catch {
       notify('La déconnexion a échoué. Réessayez une fois la connexion rétablie.')
@@ -1382,7 +1386,7 @@ async function logout(): Promise<void> {
   beginNavigation()
   destroyed = true
   client.clear()
-  sessionStorage.removeItem('claireStreamSessionId')
+  if (props.config.mode === 'normal') sessionStorage.removeItem('claireStreamSessionId')
   if (props.config.mode === 'normal') {
     window.location.assign(endpoint('/'))
   } else {

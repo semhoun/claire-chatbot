@@ -88,6 +88,10 @@ services:
       # === Sécurité ===
       # Générer avec : openssl rand -hex 32
       SESSION_JWT_SECRET: ${SESSION_JWT_SECRET:?SESSION_JWT_SECRET is required}
+      SESSION_REFRESH_BEFORE_EXPIRE: ${SESSION_REFRESH_BEFORE_EXPIRE:-3600}
+      SESSION_REFRESH_MIN_INTERVAL: ${SESSION_REFRESH_MIN_INTERVAL:-30}
+      # Sessions serveur : JWT 24 h, inactivite 24 h, limite absolue 7 jours.
+      # BASE_URL fixe l'origine canonique et isole le namespace Redis du deploiement.
       SSE_DURATION: 1800
       SSE_CHECK_INTERVAL: 15
 
@@ -101,7 +105,7 @@ services:
       COMFYUI_URL: http://comfyui:8188/
       COMFYUI_DEFAULT_WORKFLOW: flux
 
-      # === Redis (queue de fond et notifications) ===
+      # === Redis (sessions HTTP, remember, queue de fond et notifications) ===
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_DATABASE: 0

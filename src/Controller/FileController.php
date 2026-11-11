@@ -9,6 +9,7 @@ use App\Entity\User;
 use App\Services\Auth;
 use App\Services\Markdown;
 use App\Services\RagServiceInterface;
+use App\Services\Session\HttpSession;
 use App\Services\Session\Trait\SessionFromRequest;
 use App\Services\Settings;
 use Doctrine\ORM\EntityManagerInterface;
@@ -90,6 +91,10 @@ final readonly class FileController
             return $response->withStatus(400);
         }
 
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
         if (! $this->validateUploadedFile($file)) {
             return $response->withStatus(400);
         }
@@ -119,6 +124,10 @@ final readonly class FileController
         $file = $this->getUploadedFile($request);
         if (! $file instanceof \Psr\Http\Message\UploadedFileInterface || $file->getError() !== UPLOAD_ERR_OK) {
             return $response->withStatus(400);
+        }
+
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
         }
 
         if (! $this->validateUploadedFile($file)) {
@@ -196,6 +205,10 @@ final readonly class FileController
 
         if ($file === null) {
             return $response->withStatus(404);
+        }
+
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
         }
 
         $path = $file->getFilePath();

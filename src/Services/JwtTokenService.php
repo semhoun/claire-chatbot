@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Services\Session\SessionInterface;
-use App\Services\Session\SessionManagerInterface;
+use App\Services\Session\HttpSession;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Lcobucci\JWT\Encoding\ChainedFormatter;
@@ -30,106 +30,14 @@ final readonly class JwtTokenService
 
     private const string AUDIENCE_CLAIM = 'aud';
 
-    private const string SESSION_AUDIENCE = 'session';
-
-    private const string MINI_AUDIENCE = 'minitoken';
-
-    private const string USER_ID_CLAIM = 'sub';
-
-    private const string SESSION_DATA_CLAIM = 'data';
-
     public function __construct(
         private Settings $settings,
     ) {
     }
 
-    public function generateSessionToken(SessionManagerInterface $sessionManager, ?int $lifetime = null): string
+    public function generateFileToken(SessionInterface $session, string $fileId, int $expiresAt): string
     {
-        $sessionData = $sessionManager->getStorageAsArray();
-
-        $sessionId = $sessionManager->getId();
-
-        $ttl = $lifetime ?? $this->ttl();
-
-        return $this->buildToken(
-            $sessionId,
-            [self::SESSION_DATA_CLAIM => $sessionData],
-            $ttl,
-            self::SESSION_AUDIENCE,
-            $sessionManager->has(RememberSession::ID) ? $sessionManager->get(RememberSession::EXPIRES) : null,
-        );
-    }
-
-    /**
-     * @return array{sessionId:mixed,sessionData:mixed,issuedAt:mixed,expiresAt:mixed}|null
-     */
-    public function parseSessionToken(string $token): ?array
-    {
-        if ($token === '') {
-            return null;
-        }
-
-        try {
-            $parsedToken = $this->parse($token);
-            if (! $this->hasAudience($parsedToken, self::SESSION_AUDIENCE)) {
-                return null;
-            }
-
-            return [
-                'sessionId' => $parsedToken->claims()->get(self::USER_ID_CLAIM),
-                'sessionData' => $parsedToken->claims()->get(self::SESSION_DATA_CLAIM),
-                'issuedAt' => $parsedToken->claims()->get('iat'),
-                'expiresAt' => $parsedToken->claims()->get('exp'),
-            ];
-        } catch (\Throwable) {
-            return null;
-        }
-    }
-
-    /** @deprecated Legacy bootstrap callers only; these tokens no longer authenticate any route. */
-    public function generateMiniToken(SessionInterface $session, ?int $lifetime = null): string
-    {
-        $userId = $this->extractUserIdFromSession($session);
-        if ($userId === '') {
-            throw new RuntimeException('Cannot generate mini token without user id');
-        }
-
-        $ttl = $lifetime ?? $this->ttl();
-
-        return $this->buildToken($userId, [], $ttl, self::MINI_AUDIENCE);
-    }
-
-    public function extractMiniUserId(string $token): ?string
-    {
-        if ($token === '') {
-            return null;
-        }
-
-        try {
-            $parsedToken = $this->parse($token);
-            if (! $this->hasAudience($parsedToken, self::MINI_AUDIENCE)) {
-                return null;
-            }
-
-            $userId = $parsedToken->claims()->get(self::USER_ID_CLAIM);
-            if (! is_string($userId) || $userId === '' || $userId === '0') {
-                return null;
-            }
-
-            return $userId;
-        } catch (InvalidArgumentException|RuntimeException) {
-            return null;
-        }
-    }
-
-    public function ttl(): int
-    {
-        return (int) $this->settings->get('session.lifetime');
-    }
-
-    public function generateFileToken(SessionInterface $session, string $fileId): string
-    {
-        return $this->generateResourceToken($session, 'resource-file', ['fileId' => $fileId]);
+        return $this->generateResourceToken($session, 'resource-file', ['fileId' => $fileId], $expiresAt);
     }
 
     /** @param list<array<string,string>> $resources */
@@ -144,14 +52,12 @@ final readonly class JwtTokenService
             throw new InvalidArgumentException('Invalid resource scope');
         }
 
-        if ($session->has(RememberSession::ID)) {
-            $expiresAt = min($expiresAt, $session->get(RememberSession::EXPIRES));
-        }
+        $expiresAt = $this->resourceExpiry($session, $expiresAt);
 
         return $this->buildToken(
             $userId,
-            $this->rememberClaims($session) + ['resources' => $resources],
-            min(self::RESOURCE_TTL, max(1, $this->ttl())),
+            $this->rememberClaims($session) + ['authSessionId' => $session->getId(), 'resources' => $resources],
+            self::RESOURCE_TTL,
             'resources',
             $expiresAt
         );
@@ -207,11 +113,11 @@ final readonly class JwtTokenService
         return true;
     }
 
-    public function generateStreamToken(SessionInterface $session, string $threadId, string $sessionId): string
+    public function generateStreamToken(SessionInterface $session, string $threadId, string $sessionId, int $expiresAt): string
     {
         return $this->generateResourceToken($session, 'resource-stream', [
             'threadId' => $threadId, 'sessionId' => $sessionId,
-        ]);
+        ], $expiresAt);
     }
 
     /** @return array{userId:string,fileId:string,expiresAt:int}|null */
@@ -227,7 +133,7 @@ final readonly class JwtTokenService
     }
 
     /** @param array<string,string> $scope */
-    private function generateResourceToken(SessionInterface $session, string $audience, array $scope): string
+    private function generateResourceToken(SessionInterface $session, string $audience, array $scope, int $expiresAt): string
     {
         $userId = $this->extractUserIdFromSession($session);
         if ($session->get(Auth::AUTHENTICATED) !== true || $userId === '' || $userId === '0') {
@@ -240,13 +146,31 @@ final readonly class JwtTokenService
             }
         }
 
+        $expiresAt = $this->resourceExpiry($session, $expiresAt);
         return $this->buildToken(
             $userId,
-            $this->rememberClaims($session) + $scope,
-            min(self::RESOURCE_TTL, max(1, $this->ttl())),
+            $this->rememberClaims($session) + ['authSessionId' => $session->getId()] + $scope,
+            self::RESOURCE_TTL,
             $audience,
-            $session->has(RememberSession::ID) ? $session->get(RememberSession::EXPIRES) : null
+            $expiresAt
         );
+    }
+
+    private function resourceExpiry(SessionInterface $session, int $admissionExpiresAt): int
+    {
+        if (! $session instanceof HttpSession || $session->expiresAt() === null || $session->getId() === '') {
+            throw new RuntimeException('Resources require an originating HTTP session');
+        }
+
+        $expiresAt = min($admissionExpiresAt, $session->expiresAt());
+        if ($session->has(RememberSession::ID)) {
+            $rememberExpires = $session->get(RememberSession::EXPIRES);
+            if (! is_int($rememberExpires)) {
+                throw new RuntimeException('Invalid remember expiration');
+            }
+            $expiresAt = min($expiresAt, $rememberExpires);
+        }
+        return $expiresAt;
     }
 
     /** @return array<string,mixed> */
@@ -278,7 +202,11 @@ final readonly class JwtTokenService
                 return null;
             }
 
-            $result = ['userId' => $userId, 'expiresAt' => $expires];
+            $authSessionId = $claims->get('authSessionId');
+            if (! is_string($authSessionId) || ! \Semhoun\SlimSession\SessionId::valid($authSessionId)) {
+                return null;
+            }
+            $result = ['userId' => $userId, 'expiresAt' => $expires, 'authSessionId' => $authSessionId];
             if ($claims->has(RememberSession::ID)) {
                 $result[RememberSession::ID] = $claims->get(RememberSession::ID);
                 $result[RememberSession::EXPIRES] = $claims->get(RememberSession::EXPIRES);

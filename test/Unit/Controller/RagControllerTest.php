@@ -7,7 +7,7 @@ namespace App\Test\Unit\Controller;
 use App\Controller\RagController;
 use App\Entity\RagDocument;
 use App\Entity\User;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Repository\RagDocumentRepository;
 use App\Services\Auth;
 use App\Services\RagServiceInterface;
@@ -102,7 +102,7 @@ final class RagControllerTest extends TestCase
     public function testUnauthenticatedRequestsAreRejected(): void
     {
         $this->service->expects(self::never())->method('listForUser');
-        $request = $this->request()->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([]));
+        $request = $this->request()->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([]));
         foreach (['list', 'segments', 'toggle', 'delete'] as $action) {
             self::assertSame(403, $this->controller->$action($request, new Response())->getStatusCode());
         }
@@ -130,6 +130,6 @@ final class RagControllerTest extends TestCase
     {
         return new ServerRequestFactory()->createServerRequest('GET', '/rag/list')
             ->withAttribute('id', 'doc-1')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([Auth::USERID => 'user-1']));
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([Auth::USERID => 'user-1']));
     }
 }

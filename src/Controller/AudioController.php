@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Services\Audio\AudioServiceInterface;
+use App\Services\Session\HttpSession;
 use InvalidArgumentException;
 use NeuronAI\Exceptions\HttpException;
 use NeuronAI\HttpClient\HttpResponse;
@@ -52,11 +53,24 @@ final readonly class AudioController
 
             $this->validateAudioFile($file);
             $audio = $this->readUploadedFile($file);
+            $parameters = $this->transcriptionParameters($data);
+        } catch (InvalidArgumentException $exception) {
+            return $this->error($response, $exception->getMessage(), 'invalid_request_error', null, 'invalid_request', 400);
+        } catch (Throwable $throwable) {
+            return $this->upstreamError($response, $throwable);
+        }
+
+        $session = $request->getAttribute('session');
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
+        try {
             $result = $this->audioService->transcribe(
                 $audio,
                 $file->getClientFilename() ?? 'audio',
                 $file->getClientMediaType() ?? 'application/octet-stream',
-                $this->transcriptionParameters($data),
+                $parameters,
             );
 
             return $this->transcriptionResponse($response, $result, $responseFormat);
@@ -100,7 +114,18 @@ final readonly class AudioController
             if (filter_var($data['stream'] ?? false, FILTER_VALIDATE_BOOL)) {
                 throw new InvalidArgumentException('Streaming speech is not supported');
             }
+        } catch (InvalidArgumentException $exception) {
+            return $this->error($response, $exception->getMessage(), 'invalid_request_error', null, 'invalid_request', 400);
+        } catch (Throwable $throwable) {
+            return $this->upstreamError($response, $throwable);
+        }
 
+        $session = $request->getAttribute('session');
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
+        try {
             $speech = $this->audioService->speech($input, $voice, $format);
             $response->getBody()->write($speech->content);
 

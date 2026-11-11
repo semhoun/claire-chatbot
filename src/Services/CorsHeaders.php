@@ -18,6 +18,11 @@ final readonly class CorsHeaders
     {
         $origin = $request->getHeaderLine('Origin');
         $allowedOrigins = $this->settings->get('security.cors.allowed_origins');
+        $vary = $response->getHeader('Vary');
+        $varyValues = array_map('trim', explode(',', implode(',', $vary)));
+        if (!in_array('*', $varyValues, true) && !in_array('Origin', $varyValues, true)) {
+            $response = $response->withAddedHeader('Vary', 'Origin');
+        }
 
         if ($origin === '') {
             $allowOrigin = '*';
@@ -26,8 +31,7 @@ final readonly class CorsHeaders
         } elseif (in_array($origin, $allowedOrigins, true)) {
             $allowOrigin = $origin;
             $response = $response
-                ->withHeader('Access-Control-Allow-Credentials', 'true')
-                ->withHeader('Vary', 'Origin');
+                ->withHeader('Access-Control-Allow-Credentials', 'true');
         } else {
             return $response;
         }
@@ -38,10 +42,14 @@ final readonly class CorsHeaders
                 'Access-Control-Allow-Methods',
                 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
             )
-            ->withHeader('Access-Control-Allow-Headers', '*')
+            ->withHeader(
+                'Access-Control-Allow-Headers',
+                'Accept, Content-Type, X-Claire-Auth, X-Claire-Remember, X-Requested-With'
+            )
             ->withHeader(
                 'Access-Control-Expose-Headers',
-                'X-Claire-Token, X-Claire-Minitoken'
+                'X-Claire-Token, X-Session-Token-Refresh-At, X-Session-Token-Expires-At, '
+                . 'X-Session-Idle-Expires-At, X-Session-Absolute-Expires-At'
             )
             ->withHeader('Access-Control-Max-Age', '86400')
             ->withHeader(

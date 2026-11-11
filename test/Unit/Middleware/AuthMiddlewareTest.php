@@ -7,7 +7,7 @@ namespace App\Test\Unit\Middleware;
 use App\Middleware\AuthMiddleware;
 use App\Middleware\BaseUrlMiddleware;
 use App\Services\Auth;
-use App\Services\Session\ArraySession;
+use App\Services\Session\InMemorySession;
 use App\Services\Settings;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -25,6 +25,23 @@ use App\Renderer\VueShell;
 
 final class AuthMiddlewareTest extends TestCase
 {
+    #[TestWith([null])]
+    #[TestWith(['not-a-session'])]
+    public function testProtectedRouteFailsClosedWithoutTypedSession(mixed $session): void
+    {
+        $request = new ServerRequestFactory()->createServerRequest('GET', '/private')
+            ->withAttribute(RouteContext::ROUTE, $this->createStub(RouteInterface::class))
+            ->withAttribute(RouteContext::ROUTE_PARSER, $this->createStub(RouteParserInterface::class))
+            ->withAttribute(RouteContext::ROUTING_RESULTS, new RoutingResults(
+                $this->createStub(DispatcherInterface::class), 'GET', '/private', RoutingResults::FOUND,
+            ))->withAttribute('session', $session);
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->expects(self::never())->method('handle');
+        $response = new AuthMiddleware(new VueShell(), $this->createStub(Auth::class),
+            new Settings(['security' => ['public_routes' => []]]))->process($request, $handler);
+        self::assertSame(401, $response->getStatusCode());
+    }
+
     #[TestWith(['', '/', 200])]
     #[TestWith(['/chat', '/', 200])]
     #[TestWith(['', '/manifest.webmanifest', 204])]
@@ -108,8 +125,7 @@ final class AuthMiddlewareTest extends TestCase
             $path,
             RoutingResults::FOUND,
         );
-        $session = new ArraySession();
-        $session->start();
+        $session = new InMemorySession([]);
         $request = new ServerRequestFactory()
             ->createServerRequest($method, 'https://claire.test' . $path)
             ->withAttribute('base_url', 'https://claire.test' . $basePath)

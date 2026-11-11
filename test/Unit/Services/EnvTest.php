@@ -72,4 +72,30 @@ final class EnvTest extends TestCase
             putenv('SESSION_JWT_SECRET');
         }
     }
+
+    public function testSessionRefreshSettingsHaveDefaultsAndAcceptEnvironmentOverrides(): void
+    {
+        $keys = ['SESSION_JWT_SECRET', 'BASE_URL', 'SESSION_REFRESH_BEFORE_EXPIRE', 'SESSION_REFRESH_MIN_INTERVAL'];
+        $previous = array_combine($keys, array_map(getenv(...), $keys));
+        putenv('SESSION_JWT_SECRET=' . str_repeat('test-secret-', 4));
+        putenv('BASE_URL=https://claire.test');
+        try {
+            $cases = [[null, null, 3600, 30], ['900', '15', 900, 15]];
+            foreach ($cases as [$window, $interval, $expectedWindow, $expectedInterval]) {
+                putenv('SESSION_REFRESH_BEFORE_EXPIRE' . ($window === null ? '' : '=' . $window));
+                putenv('SESSION_REFRESH_MIN_INTERVAL' . ($interval === null ? '' : '=' . $interval));
+                $settings = require dirname(__DIR__, 3) . '/config/settings/session.php';
+                self::assertSame($expectedWindow, $settings['refresh_before_expire']);
+                self::assertSame($expectedInterval, $settings['refresh_min_interval']);
+            }
+            putenv('SESSION_REFRESH_BEFORE_EXPIRE=-1');
+            $this->expectException(\InvalidArgumentException::class);
+            $this->expectExceptionMessage('SESSION_REFRESH_BEFORE_EXPIRE');
+            require dirname(__DIR__, 3) . '/config/settings/session.php';
+        } finally {
+            foreach ($previous as $key => $value) {
+                putenv($key . ($value === false ? '' : '=' . $value));
+            }
+        }
+    }
 }

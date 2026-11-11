@@ -29,8 +29,16 @@ $containerBuilder->addDefinitions($rootPath.'/config/dependencies.php');
 // Build PHP-DI Container instance
 $container = $containerBuilder->build();
 
+// Fail startup on invalid cryptographic/transport/lifetime configuration.
+$container->get(\Semhoun\SlimSession\SessionConfig::class);
+$container->get(\Semhoun\SlimSession\Http\HttpConfig::class);
+$container->get(\Semhoun\SlimSession\Jwt\JwtService::class);
+
 // Instantiate the app
 $app = Bridge::create($container);
+
+// Parsing stays inside the error middleware. Routing is ordered with authentication.
+$app->addBodyParsingMiddleware();
 
 // Register middleware
 $middleware = require $rootPath . '/config/middleware.php';
@@ -45,12 +53,6 @@ $routes($app);
 if (! $settings->get('debug')) {
     $app->getRouteCollector()->setCacheFile($settings->get('cache_dir').'/route');
 }
-
-// Add the routing middleware.
-$app->addRoutingMiddleware();
-
-// Add Body Parsing Middleware
-$app->addBodyParsingMiddleware();
 
 // Run the app
 $app->run();

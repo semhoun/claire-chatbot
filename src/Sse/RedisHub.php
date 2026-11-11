@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Sse;
 
 use App\Services\ChatGenerationState;
-use App\Services\RememberSession;
 use App\Services\Settings;
 use Clue\React\Redis\Factory;
 use React\EventLoop\LoopInterface;
@@ -218,19 +217,6 @@ final class RedisHub implements RedisGateway
                 return $state;
             },
         );
-    }
-
-    /** @return PromiseInterface<array<string, mixed>|null> */
-    public function remember(string $id): PromiseInterface
-    {
-        return $this->read('get', RememberSession::rememberKey($this->prefix, $id))->then(static function ($value): ?array {
-            try {
-                $data = is_string($value) ? json_decode($value, true, 16, JSON_THROW_ON_ERROR) : null;
-                return is_array($data) ? $data : null;
-            } catch (\JsonException) {
-                return null;
-            }
-        });
     }
 
     public function stop(): void

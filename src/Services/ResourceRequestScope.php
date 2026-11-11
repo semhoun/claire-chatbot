@@ -23,7 +23,12 @@ final readonly class ResourceRequestScope
         }
 
         $path = $request->getUri()->getPath();
-        $basePath = rtrim((string) $request->getAttribute(RouteContext::BASE_PATH, ''), '/');
+        $basePath = $request->getAttribute(RouteContext::BASE_PATH);
+        if ($basePath === null) {
+            // Global middleware runs before Slim's RouteRunner installs BASE_PATH.
+            $basePath = parse_url((string) $request->getAttribute('base_url', ''), PHP_URL_PATH);
+        }
+        $basePath = rtrim((string) $basePath, '/');
         if (isset($resource['fileId'])) {
             return in_array($request->getMethod(), ['GET', 'HEAD'], true)
                 && $path === $basePath . '/files/serve/' . rawurlencode($resource['fileId']);

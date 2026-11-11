@@ -9,6 +9,7 @@ use App\Entity\User;
 use App\Services\Auth;
 use App\Services\Markdown;
 use App\Services\RagServiceInterface;
+use App\Services\Session\HttpSession;
 use App\Services\Session\Trait\SessionFromRequest;
 use App\Services\Settings;
 use Doctrine\ORM\EntityManagerInterface;
@@ -88,6 +89,10 @@ final readonly class RagController
             return $response->withStatus(400);
         }
 
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
         $content = $this->readUploadedFile($file);
         $processed = $this->convertToMarkdown($file->getClientMediaType(), $content);
         $this->ragService->createFromText($user, $file->getClientFilename() ?? 'document', $processed);
@@ -115,6 +120,10 @@ final readonly class RagController
             return $response->withStatus(400);
         }
 
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
         $this->ragService->createFromText($user, $name, $content);
 
         return $this->list($request, $response);
@@ -138,6 +147,10 @@ final readonly class RagController
         $url = trim((string) ($data['url'] ?? ''));
         if ($name === '' || $url === '' || ! filter_var($url, FILTER_VALIDATE_URL)) {
             return $response->withStatus(400);
+        }
+
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
         }
 
         try {
@@ -184,6 +197,10 @@ final readonly class RagController
             return $response->withStatus(404);
         }
 
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
         $this->ragService->setActive($document, ! $document->isActive());
 
         return $this->list($request, $response);
@@ -200,6 +217,10 @@ final readonly class RagController
         $document = $this->findDocumentForUser($request, $userId);
         if (! $document instanceof \App\Entity\RagDocument) {
             return $response->withStatus(404);
+        }
+
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
         }
 
         $this->ragService->delete($document);

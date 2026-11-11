@@ -22,6 +22,12 @@
       "Migrations\\": "migrations/"
     }
   },
+  "repositories": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/semhoun/slim-session.git"
+    }
+  ],
   "require": {
     "php": "^8.5.12",
     "ext-curl": "*",
@@ -33,6 +39,7 @@
     "ext-pcntl": "*",
     "ext-posix": "*",
     "ext-redis": "*",
+    "semhoun/slim-session": "dev-main",
     "slim/slim": "^4.15",
     "slim/psr7": "^1.8",
     "doctrine/orm": "^3.5",

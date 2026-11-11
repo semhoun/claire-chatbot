@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Session;
 
 /**
- * Flash messages stored in memory with JWT serialization support.
+ * Read-once flash messages with an optional HTTP lifecycle guard.
  *
  * Messages are marked as consumed after being read (read-once behavior).
  */
@@ -17,8 +17,14 @@ final class ArrayFlash implements FlashInterface
     /** @var array<string, bool> */
     private array $consumed = [];
 
+    /** @param null|\Closure(): void $assertWritable */
+    public function __construct(private readonly ?\Closure $assertWritable = null)
+    {
+    }
+
     public function add(string $key, string $message): void
     {
+        ($this->assertWritable)?->__invoke();
         $this->messages[$key] ??= [];
 
         $this->messages[$key][] = $message;
@@ -28,6 +34,7 @@ final class ArrayFlash implements FlashInterface
     /** @return array<int, string> */
     public function get(string $key): array
     {
+        ($this->assertWritable)?->__invoke();
         if (! isset($this->messages[$key])) {
             return [];
         }
@@ -45,6 +52,7 @@ final class ArrayFlash implements FlashInterface
 
     public function clear(): void
     {
+        ($this->assertWritable)?->__invoke();
         $this->messages = [];
         $this->consumed = [];
     }
@@ -52,6 +60,7 @@ final class ArrayFlash implements FlashInterface
     /** @param array<int, string> $messages */
     public function set(string $key, array $messages): void
     {
+        ($this->assertWritable)?->__invoke();
         $this->messages[$key] = $messages;
         $this->consumed[$key] = false;
     }
@@ -59,6 +68,7 @@ final class ArrayFlash implements FlashInterface
     /** @return array<string, array<int, string>> */
     public function all(): array
     {
+        ($this->assertWritable)?->__invoke();
         $all = [];
 
         foreach ($this->messages as $key => $messages) {
@@ -72,7 +82,7 @@ final class ArrayFlash implements FlashInterface
     }
 
     /**
-     * Get all flash data for JWT serialization.
+     * Get all flash data for session persistence without consuming it.
      *
      * @return array<string, array<int, string>>
      */
@@ -82,12 +92,13 @@ final class ArrayFlash implements FlashInterface
     }
 
     /**
-     * Load flash data from JWT deserialization.
+     * Load persisted flash data.
      *
      * @param array<string, array<int, string>> $data
      */
     public function fromArray(array $data): void
     {
+        ($this->assertWritable)?->__invoke();
         $this->messages = $data;
         $this->consumed = [];
 

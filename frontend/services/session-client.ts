@@ -1,13 +1,34 @@
-import { jwtAudience } from '../bootstrap'
-
-const SESSION_KEY = 'claire_session_token'
-const MINI_TOKEN_KEY = 'claire_mini_token'
+export const SESSION_KEY = 'claire.session.v2'
 const AUTH_HEADER = 'X-Claire-Auth'
 const TOKEN_HEADER = 'X-Claire-Token'
 
 interface StoredToken {
   token: string
   expiresAt: number
+}
+
+export interface SessionMetadata {
+  tokenExpiresAt: number
+  tokenRefreshAt: number
+  idleExpiresAt: number
+  absoluteExpiresAt: number
+}
+
+interface SessionCredential {
+  token: string
+  metadata?: SessionMetadata
+}
+
+export class SessionHttpError extends Error {
+  public constructor(public readonly status: number) { super(`Session authorization failed: HTTP ${status}`) }
+}
+
+export function responseMetadata(response: Response): SessionMetadata | undefined {
+  const values = ['Token', 'Idle', 'Absolute'].map(name => Number(response.headers.get(`X-Session-${name}-Expires-At`)))
+  if (!values.every(value => Number.isSafeInteger(value) && value > 0)) return undefined
+  const tokenRefreshAt = Number(response.headers.get('X-Session-Token-Refresh-At'))
+  if (!Number.isSafeInteger(tokenRefreshAt) || tokenRefreshAt <= 0 || tokenRefreshAt > values[0]) return undefined
+  return { tokenExpiresAt: values[0], tokenRefreshAt, idleExpiresAt: values[1], absoluteExpiresAt: values[2] }
 }
 
 interface ResourceToken extends StoredToken {
@@ -19,43 +40,22 @@ type ResourceScope = { type: 'file'; fileId: string } | {
   type: 'stream'; threadId: string; sessionId: string
 }
 
-function jwtExpiration(token: string): number | null {
+function loadToken(): SessionCredential | null {
   try {
-    const parts = token.split('.')
-    if (parts.length !== 3) return null
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-    const payload = JSON.parse(atob(base64 + '==='.slice((base64.length + 3) % 4))) as {
-      exp?: unknown
-    }
-    return typeof payload.exp === 'number' ? payload.exp * 1000 : null
-  } catch {
-    return null
-  }
-}
-
-function loadToken(key: string): StoredToken | null {
-  try {
-    const raw = sessionStorage.getItem(key)
+    const raw = sessionStorage.getItem(SESSION_KEY)
     if (raw === null) return null
-    const value = JSON.parse(raw) as Partial<StoredToken>
-    if (
-      typeof value.token !== 'string'
-      || typeof value.expiresAt !== 'number'
-      || value.expiresAt <= Date.now()
-    ) {
-      sessionStorage.removeItem(key)
-      return null
-    }
-    return { token: value.token, expiresAt: value.expiresAt }
+    const value = JSON.parse(raw) as SessionCredential
+    return typeof value.token === 'string' && value.token ? { token: value.token } : null
   } catch {
-    sessionStorage.removeItem(key)
     return null
   }
 }
 
 export class SessionClient {
-  private session = loadToken(SESSION_KEY)
+  private session: SessionCredential | null = null
   private refreshTimer: number | null = null
+  private expiryTimer: number | null = null
+  private refreshing: Promise<Response> | null = null
   private generation = 0
   private destroyed = false
   private tokenRevision = 0
@@ -66,35 +66,47 @@ export class SessionClient {
   private resourceBatch: { resources: ResourceScope[]; promise: Promise<ResourceToken> } | null = null
   private readonly requests = new Set<AbortController>()
   private remembering: Promise<Response> | null = null
+  private loggingOut: Promise<Response> | null = null
 
   public constructor(
     private readonly baseUrl: string,
-    private readonly refreshBeforeExpire: number,
+    _refreshBeforeExpire: number,
     private readonly refreshMinInterval: number,
     private readonly normalMode = false,
-  ) {}
+  ) { if (normalMode) this.session = loadToken() }
 
   public async remember(logout = false): Promise<Response> {
     const url = new URL(this.absolute(logout ? '/logout' : '/auth/remember'))
     if (!this.normalMode || url.origin !== window.location.origin) throw new Error('Invalid remember origin')
     if (this.destroyed) throw new DOMException('Session destroyed', 'AbortError')
+    if (this.loggingOut) {
+      if (logout) return this.loggingOut
+      throw new DOMException('Logout pending', 'AbortError')
+    }
     if (!logout && this.remembering) return this.remembering
+    const logoutToken = logout ? this.getSessionToken() : null
+    // Preserve the credential for revocation, but cancel every older auth response.
+    if (logout) this.invalidate()
     const generation = this.generation
+    const revision = this.tokenRevision
     const controller = new AbortController()
     this.requests.add(controller)
     const pending = (async () => {
       try {
         const response = await window.fetch(url.toString(), {
           method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-          headers: { Accept: 'application/json', 'X-Claire-Remember': '1' }, signal: controller.signal,
+          headers: { Accept: 'application/json', 'X-Claire-Remember': '1',
+            ...(logoutToken ? { [AUTH_HEADER]: `Bearer ${logoutToken}` } : {}) }, signal: controller.signal,
         })
         controller.signal.throwIfAborted()
-        if (generation !== this.generation) throw new DOMException('Session invalidated', 'AbortError')
+        if (generation !== this.generation || revision !== this.tokenRevision) throw new DOMException('Session invalidated', 'AbortError')
         if (logout) {
-          if (response.ok) this.clear()
+          // A rejected credential must not block a later explicit cookie logout.
+          // Still return the failure: local cleanup does not confirm revocation.
+          if (response.ok || response.status === 401) this.clear()
         } else if (response.ok) {
           const token = response.headers.get(TOKEN_HEADER)
-          if (!token || jwtAudience(token) !== 'session' || (jwtExpiration(token) ?? 0) <= Date.now()) {
+          if (!token || !responseMetadata(response)) {
             throw new Error('Invalid remembered session')
           }
           this.captureTokens(response)
@@ -104,24 +116,71 @@ export class SessionClient {
         this.requests.delete(controller)
       }
     })()
-    if (!logout) this.remembering = pending
-    try { return await pending } finally { if (this.remembering === pending) this.remembering = null }
+    if (logout) this.loggingOut = pending
+    else this.remembering = pending
+    try { return await pending } finally {
+      if (this.remembering === pending) this.remembering = null
+      if (this.loggingOut === pending) {
+        this.loggingOut = null
+        this.scheduleRefresh()
+      }
+    }
   }
 
-  public initialize(sessionToken?: string): void {
+  public initialize(sessionToken?: string, metadata?: SessionMetadata): void {
     if (this.destroyed) return
-    sessionStorage.removeItem(MINI_TOKEN_KEY)
-    if (sessionToken && jwtAudience(sessionToken) === 'minitoken') {
-      throw new Error('A mini-token cannot authenticate a session')
-    }
     this.tokenRevision++
+    this.refreshing = null
+    this.remembering = null
     this.invalidateResources()
-    if (sessionToken) this.setToken(SESSION_KEY, sessionToken)
-    this.session = loadToken(SESSION_KEY)
+    if (sessionToken) this.session = { token: sessionToken, metadata }
+    else if (this.session && metadata) this.session.metadata = metadata
+    this.persist()
     this.scheduleRefresh()
   }
 
+  public hasSession(): boolean { return this.getSessionToken() !== null }
+
+  public getMetadata(): SessionMetadata | undefined { return this.session?.metadata }
+
+  public getCredential(): string | undefined { return this.getSessionToken() ?? undefined }
+
+  public async status(): Promise<Response> {
+    const generation = this.generation
+    const revision = this.tokenRevision
+    const response = await this.performRequest('/auth/status', { headers: { Accept: 'application/json' }, cache: 'no-store' }, false, false)
+    if (!response.ok) return response
+    const value = await response.json() as SessionMetadata & { authenticated?: boolean; transport?: string }
+    if (generation !== this.generation || revision !== this.tokenRevision) throw new DOMException('Session invalidated', 'AbortError')
+    if (!value.authenticated) this.clear()
+    else {
+      if (!this.session || value.transport !== 'header'
+        || ![value.tokenExpiresAt, value.tokenRefreshAt, value.idleExpiresAt, value.absoluteExpiresAt].every(v => Number.isSafeInteger(v) && v > 0)
+        || value.tokenRefreshAt > value.tokenExpiresAt) {
+        throw new Error('Invalid session status')
+      }
+      this.captureTokens(response)
+      if (!this.session) throw new Error('Expired session status')
+      this.session.metadata = { tokenExpiresAt: value.tokenExpiresAt, tokenRefreshAt: value.tokenRefreshAt,
+        idleExpiresAt: value.idleExpiresAt, absoluteExpiresAt: value.absoluteExpiresAt }
+      this.persist()
+      this.scheduleRefresh()
+    }
+    return response
+  }
+
   public async request(path: string, init: RequestInit = {}): Promise<Response> {
+    if (this.loggingOut) throw new DOMException('Logout pending', 'AbortError')
+    if (path === '/auth/refresh') {
+      if (this.refreshing) return this.refreshing
+      const pending = this.queueRequest(path, { ...init, method: 'POST' })
+      this.refreshing = pending
+      try { return await pending } finally { if (this.refreshing === pending) this.refreshing = null }
+    }
+    return this.queueRequest(path, init)
+  }
+
+  private async queueRequest(path: string, init: RequestInit): Promise<Response> {
     if (path === '/auth/refresh' || (path.startsWith('/config/') && init.method === 'POST')) {
       const generation = this.generation
       const pending = this.authQueue.then(async () => {
@@ -154,8 +213,10 @@ export class SessionClient {
     return result.status
   }
 
-  private async performRequest(path: string, init: RequestInit, authUpdate = false): Promise<Response> {
+  private async performRequest(path: string, init: RequestInit, authUpdate = false, capture = true): Promise<Response> {
     if (this.destroyed) throw new DOMException('Session destroyed', 'AbortError')
+    if (this.loggingOut) throw new DOMException('Logout pending', 'AbortError')
+    this.getSessionToken()
     const generation = this.generation
     let revision = this.tokenRevision
     const controller = new AbortController()
@@ -169,13 +230,14 @@ export class SessionClient {
       if (url.origin !== new URL(this.baseUrl || window.location.origin, window.location.href).origin) {
         throw new Error('Authenticated requests must target the Claire origin')
       }
-      if (this.normalMode && this.getSessionToken() === null) {
+      if (path !== '/auth/status' && path !== '/logout' && this.normalMode && this.getSessionToken() === null) {
         const restored = await this.remember()
         if (!restored.ok) return restored
         revision = this.tokenRevision
       }
       const token = this.getSessionToken()
-      if (token !== null) headers.set(AUTH_HEADER, token)
+      headers.delete(AUTH_HEADER)
+      if (token !== null) headers.set(AUTH_HEADER, `Bearer ${token}`)
       controller.signal.throwIfAborted()
       const response = await window.fetch(url.toString(), {
         ...init, headers, signal: controller.signal, redirect: 'error', credentials: 'omit',
@@ -183,8 +245,8 @@ export class SessionClient {
       controller.signal.throwIfAborted()
       if (generation !== this.generation) throw new DOMException('Session invalidated', 'AbortError')
       if (revision === this.tokenRevision && token === this.getSessionToken() && (authUpdate || !this.authUpdating)) {
-        if (path === '/auth/refresh' && [401, 403].includes(response.status)) this.clear()
-        else this.captureTokens(response)
+        if (response.status === 401) this.clear()
+        else if (capture) this.captureTokens(response)
       }
       return response
     } finally {
@@ -252,8 +314,8 @@ export class SessionClient {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ resources }),
         })
+        if (!response.ok) throw new SessionHttpError(response.status)
         if (generation !== this.resourceGeneration || this.destroyed) throw new DOMException('Resource invalidated', 'AbortError')
-        if (!response.ok) throw new Error(`Resource authorization failed: HTTP ${response.status}`)
         const value = await response.json() as StoredToken
         if (generation !== this.resourceGeneration || this.destroyed) throw new DOMException('Resource invalidated', 'AbortError')
         if (typeof value.token !== 'string' || !value.token || !Number.isFinite(value.expiresAt)
@@ -281,8 +343,7 @@ export class SessionClient {
   public clear(): void {
     this.invalidate()
     this.session = null
-    sessionStorage.removeItem(SESSION_KEY)
-    sessionStorage.removeItem(MINI_TOKEN_KEY)
+    if (this.normalMode) { try { sessionStorage.removeItem(SESSION_KEY) } catch { /* Memory cleanup remains effective. */ } }
   }
 
   public destroy(): void {
@@ -294,11 +355,15 @@ export class SessionClient {
   private invalidate(): void {
     this.generation++
     this.tokenRevision++
+    this.refreshing = null
+    this.remembering = null
     this.invalidateResources()
     for (const controller of this.requests) controller.abort()
     this.requests.clear()
     if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer)
     this.refreshTimer = null
+    if (this.expiryTimer !== null) window.clearTimeout(this.expiryTimer)
+    this.expiryTimer = null
   }
 
   private absolute(path: string): string {
@@ -308,53 +373,55 @@ export class SessionClient {
   }
 
   private getSessionToken(): string | null {
-    this.session = loadToken(SESSION_KEY)
-    if (this.session && jwtAudience(this.session.token) === 'minitoken') return null
+    const metadata = this.session?.metadata
+    if (metadata && Math.min(metadata.tokenExpiresAt, metadata.idleExpiresAt, metadata.absoluteExpiresAt) * 1000 <= Date.now()) this.clear()
     return this.session?.token ?? null
   }
 
-  private setToken(key: string, token: string): void {
-    const expiresAt = jwtExpiration(token)
-    if (expiresAt === null) return
-    sessionStorage.setItem(key, JSON.stringify({ token, expiresAt }))
+  private persist(): void {
+    if (this.normalMode && this.session) {
+      try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(this.session)) } catch { /* Keep the credential in memory. */ }
+    }
   }
 
   private captureTokens(response: Response): void {
     const sessionToken = response.headers.get(TOKEN_HEADER)
-    if (sessionToken !== null && jwtAudience(sessionToken) !== 'minitoken') {
-      this.setToken(SESSION_KEY, sessionToken)
+    const metadata = responseMetadata(response)
+    if (!metadata) return
+    if (sessionToken !== null && metadata) {
+      this.session = { token: sessionToken, metadata }
       this.tokenRevision++
+    } else if (this.session && metadata) {
+      this.session.metadata = metadata
     }
-    this.session = loadToken(SESSION_KEY)
+    this.persist()
     this.scheduleRefresh()
   }
 
   private scheduleRefresh(): void {
     if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer)
     this.refreshTimer = null
+    if (this.expiryTimer !== null) window.clearTimeout(this.expiryTimer)
+    this.expiryTimer = null
     if (this.destroyed) return
-    const expiresAt = this.session?.expiresAt
-    if (expiresAt === undefined) return
+    const metadata = this.session?.metadata
+    if (!metadata) return
+    const deadline = Math.min(metadata.tokenExpiresAt, metadata.idleExpiresAt, metadata.absoluteExpiresAt) * 1000
+    if (deadline <= Date.now()) { this.clear(); return }
+    this.expiryTimer = window.setTimeout(() => this.scheduleRefresh(), Math.min(deadline - Date.now(), 2147483647))
     const delay = Math.max(
       this.refreshMinInterval * 1000,
-      expiresAt - Date.now() - this.refreshBeforeExpire * 1000,
+      metadata.tokenRefreshAt * 1000 - Date.now(),
     )
-    this.refreshTimer = window.setTimeout(() => void this.refresh(), delay)
+    this.refreshTimer = window.setTimeout(() => void this.refresh(), Math.min(delay, 2147483647))
   }
 
   private async refresh(): Promise<void> {
-    const generation = this.generation
     this.refreshTimer = null
     try {
       await this.request('/auth/refresh', {
         headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       })
-    } catch {
-      if (this.destroyed || generation !== this.generation || this.refreshTimer !== null) return
-      this.refreshTimer = window.setTimeout(
-        () => void this.refresh(),
-        this.refreshMinInterval * 1000,
-      )
-    }
+    } catch { /* No reconnect loop; expiry remains independently scheduled. */ }
   }
 }

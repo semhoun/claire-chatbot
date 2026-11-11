@@ -26,7 +26,7 @@ $builder = new ContainerBuilder();
 $builder->addDefinitions($rootPath . '/config/dependencies.php');
 $builder->addDefinitions([Settings::class => $settings]);
 $app = Bridge::create($builder->build());
-foreach (['/open', '/snapshot', '/close'] as $path) {
+foreach (['/open', '/snapshot', '/check', '/close'] as $path) {
     $app->post($path, SseInternalController::class);
 }
 $app->addRoutingMiddleware();

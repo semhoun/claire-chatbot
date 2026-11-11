@@ -54,9 +54,24 @@ function capability(): string {
   return JSON.stringify({ token: 'scoped-stream', expiresAt: Date.now() / 1000 + 60 })
 }
 
+function sessionHeaders(token = jwt('session')): Record<string, string> {
+  const now = Math.floor(Date.now() / 1000)
+  return { 'X-Claire-Token': token, 'X-Session-Token-Expires-At': String(now + 86400),
+    'X-Session-Token-Refresh-At': String(now + 82800),
+    'X-Session-Idle-Expires-At': String(now + 86400), 'X-Session-Absolute-Expires-At': String(now + 604800) }
+}
+
+function sessionStatus(): Response {
+  const now = Math.floor(Date.now() / 1000)
+  return Response.json({ authenticated: true, transport: 'header', tokenExpiresAt: now + 86400,
+    tokenRefreshAt: now + 82800,
+    idleExpiresAt: now + 86400, absoluteExpiresAt: now + 604800 })
+}
+
 function bootstrap(): ClaireBootstrap {
   return {
     mode: 'embed',
+    sessionToken: jwt('session'),
     baseUrl: '',
     acceptedExt: '.txt',
     threadId: 'thread-1',
@@ -941,12 +956,13 @@ describe('embed public API', () => {
     const fetchMock = vi.fn(async (input: string | URL) => {
       const path = new URL(input).pathname
       if (path === '/embed') return new Response(JSON.stringify(config))
+      if (path === '/auth/status') return sessionStatus()
       if (path === '/config/brain_avatar') return new Promise<Response>(() => {})
       return new Response(path === '/auth/resource-token' ? capability() : '0')
     })
     vi.stubGlobal('fetch', fetchMock)
     const hostStyle = document.body.getAttribute('style')
-    const element = await window.claireEmbed!({ baseUrl: 'https://claire.test', target: '#target' })
+    const element = await window.claireEmbed!({ baseUrl: 'https://claire.test', target: '#target', token: jwt('session') })
     await flushPromises()
     const shadow = element.shadowRoot!
     const root = shadow.querySelector<HTMLElement>('.claire-app')!
@@ -1465,36 +1481,38 @@ describe('embed public API', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it.each(['token', 'sessionToken', 'ssoToken'] as const)('rejects legacy mini-tokens supplied through %s', async (key) => {
-    const fetchMock = vi.fn()
+  it.each(['token', 'sessionToken', 'ssoToken'] as const)('lets the server reject legacy credentials supplied through %s', async (key) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 401 }))
     vi.stubGlobal('fetch', fetchMock)
-    await expect(window.claireEmbed!({ [key]: jwt('minitoken') })).rejects.toThrow('mini-token')
-    expect(fetchMock).not.toHaveBeenCalled()
+    await expect(window.claireEmbed!({ [key]: jwt('minitoken') })).rejects.toThrow('401')
+    expect(fetchMock).toHaveBeenCalledOnce()
   })
 
   it('exchanges explicit SSO and authenticates embed only through the session header', async () => {
+    const storedNormal = sessionStorage.getItem('claire.session.v2')
     const session = jwt('session')
     const refreshed = session.replace('signature', 'refreshed')
     const html = JSON.stringify(bootstrap())
     const fetchMock = vi.fn(async (input: string | URL, init: RequestInit) => {
       const url = new URL(input)
       expect(url.search).toBe('')
+      if (url.pathname === '/auth/status') return sessionStatus()
       if (url.pathname === '/auth/embed/exchange') {
         expect(JSON.parse(init.body as string)).toEqual({ sso_token: 'opaque-sso' })
-        return new Response(JSON.stringify({ session_token: session }))
+        return new Response(null, { headers: sessionHeaders(session) })
       }
       if (url.pathname === '/embed') {
-        expect(new Headers(init.headers).get('X-Claire-Auth')).toBe(session)
+        expect(new Headers(init.headers).get('X-Claire-Auth')).toBe(`Bearer ${session}`)
         expect(init.redirect).toBe('error')
-        return new Response(html, { headers: { 'X-Claire-Token': refreshed } })
+        return new Response(html, { headers: sessionHeaders(refreshed) })
       }
-      expect(new Headers(init.headers).get('X-Claire-Auth')).toBe(refreshed)
+      expect(new Headers(init.headers).get('X-Claire-Auth')).toBe(`Bearer ${refreshed}`)
       return new Response(url.pathname === '/auth/resource-token' ? capability() : '0')
     })
     vi.stubGlobal('fetch', fetchMock)
     await window.claireEmbed!({ baseUrl: 'https://claire.test', ssoToken: 'opaque-sso' })
     await flushPromises()
-    expect(JSON.parse(sessionStorage.getItem('claire_session_token')!).token).toBe(refreshed)
+    expect(sessionStorage.getItem('claire.session.v2')).toBe(storedNormal)
     expect(sessionStorage.getItem('claire_mini_token')).toBeNull()
     expect(FakeEventSource.instances).toHaveLength(1)
   })
@@ -1528,13 +1546,13 @@ describe('embed public API', () => {
     } finally { wrapper.unmount() }
   })
 
-  it('backs off failed stream authorization and cancels retry on unmount', async () => {
+  it('backs off network failures during stream authorization and cancels retry on unmount', async () => {
     vi.useFakeTimers()
     let requests = 0
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
       if (new URL(input).pathname === '/auth/resource-token') {
         requests++
-        return new Response(null, { status: 503 })
+        throw new Error('offline')
       }
       return new Response('0')
     }))
@@ -1551,6 +1569,26 @@ describe('embed public API', () => {
     wrapper.unmount()
     await vi.advanceTimersByTimeAsync(60000)
     expect(requests).toBe(3)
+  })
+
+  it.each([401, 403, 409, 503])('does not reconnect after stream authorization HTTP %s', async status => {
+    vi.useFakeTimers()
+    let requests = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      if (new URL(input).pathname === '/auth/resource-token') {
+        requests++
+        return new Response(null, { status })
+      }
+      return new Response('0')
+    }))
+    const stored = sessionStorage.getItem('claire.session.v2')
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), baseUrl: 'https://claire.test' } } })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(requests).toBe(1)
+    expect(FakeEventSource.instances).toHaveLength(0)
+    wrapper.unmount()
+    expect(sessionStorage.getItem('claire.session.v2')).toBe(stored)
   })
 
   it('reauthorizes on error and cancels reconnect backoff on navigation', async () => {
@@ -1663,11 +1701,11 @@ describe('embed public API', () => {
     } finally { wrapper.unmount() }
   })
 
-  it.each(['minitoken', 'unknown'])('rejects generic %s credentials without fetching', async (audience) => {
-    const fetchMock = vi.fn()
+  it.each(['minitoken', 'unknown'])('delegates rejection of generic %s credentials to server status', async (audience) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 401 }))
     vi.stubGlobal('fetch', fetchMock)
-    await expect(window.claireEmbed!({ token: jwt(audience) })).rejects.toThrow(/mini-token|audience/)
-    expect(fetchMock).not.toHaveBeenCalled()
+    await expect(window.claireEmbed!({ token: jwt(audience) })).rejects.toThrow('401')
+    expect(fetchMock).toHaveBeenCalledOnce()
   })
 
   it.each([
@@ -2124,7 +2162,7 @@ describe('embed public API', () => {
     document.body.innerHTML = '<div id="target"></div>'
     sessionStorage.clear()
     // Direct component mounts represent an already authenticated bootstrap.
-    sessionStorage.setItem('claire_session_token', JSON.stringify({ token: jwt('session'), expiresAt: Date.now() + 3600_000 }))
+    sessionStorage.setItem('claire.session.v2', JSON.stringify({ token: jwt('session') }))
     FakeEventSource.instances = []
     vi.stubGlobal('EventSource', FakeEventSource)
     vi.stubGlobal('CSS', { escape: (value: string) => value })
@@ -2149,13 +2187,14 @@ describe('embed public API', () => {
     let signal: AbortSignal | null | undefined
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init: RequestInit) => {
       const url = String(input)
+      if (url.includes('/auth/status')) return sessionStatus()
       const current = url.includes('/exchange') ? 'exchange' : 'bootstrap'
       if (current === stage || (stage === 'body' && current === 'bootstrap')) {
         signal = init.signal
         reached()
         if (stage !== 'body') await deferred
       }
-      if (current === 'exchange') return new Response(JSON.stringify({ session_token: jwt('session') }))
+      if (current === 'exchange') return new Response(null, { headers: sessionHeaders() })
       const response = new Response(html)
       if (stage === 'body') vi.spyOn(response, 'json').mockImplementation(async () => { await deferred; return config })
       return response
@@ -2180,15 +2219,17 @@ describe('embed public API', () => {
     let oldSignal: AbortSignal | null | undefined
     let calls = 0
     vi.stubGlobal('fetch', vi.fn((input: string | URL, init: RequestInit) => {
+      if (String(input).includes('/auth/status')) return Promise.resolve(sessionStatus())
       if (String(input).includes('/embed') && calls++ === 0) {
         oldSignal = init.signal
         return new Promise<Response>((done) => { resolve = done })
       }
       return Promise.resolve(new Response(String(input).includes('/embed') ? html : '0'))
     }))
-    const first = window.claireEmbed!({ baseUrl: 'https://claire.test' })
+    const first = window.claireEmbed!({ baseUrl: 'https://claire.test', token: jwt('session') })
     const rejected = expect(first).rejects.toMatchObject({ name: 'AbortError' })
-    const second = await window.claireEmbed!({ baseUrl: 'https://claire.test', target: '#target' })
+    await flushPromises()
+    const second = await window.claireEmbed!({ baseUrl: 'https://claire.test', target: '#target', token: jwt('session') })
     expect(oldSignal?.aborted).toBe(true)
     resolve(new Response(html))
     await rejected
@@ -2201,11 +2242,11 @@ describe('embed public API', () => {
   it('reconciles authoritative response state on reconnect and ignores obsolete events', async () => {
     vi.useFakeTimers()
     const html = JSON.stringify(bootstrap())
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).includes('/auth/status') ? sessionStatus() : new Response(
       String(input).includes('/embed') ? html : String(input).includes('/auth/resource-token') ? capability() : '0',
       { headers: { 'X-Claire-Minitoken': jwt('minitoken') } },
     )))
-    const element = await window.claireEmbed!({ baseUrl: 'https://claire.test' })
+    const element = await window.claireEmbed!({ baseUrl: 'https://claire.test', token: jwt('session') })
     await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
     const input = element.shadowRoot!.querySelector('textarea')!
     const oldSource = FakeEventSource.instances[0]
@@ -2255,7 +2296,7 @@ describe('embed public API', () => {
     config.audioAvailable = true
     config.audioEnabled = true
     const html = JSON.stringify(config)
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).includes('/auth/status') ? sessionStatus() : new Response(
       String(input).includes('/embed') ? html : String(input).includes('/auth/resource-token') ? capability() : '0',
     )))
     vi.spyOn(BrowserAudio.prototype, 'supported').mockReturnValue(true)
@@ -2264,7 +2305,7 @@ describe('embed public API', () => {
       .mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve }))
       .mockResolvedValue(undefined)
     const stop = vi.spyOn(BrowserAudio.prototype, 'stopRecording').mockImplementation(() => {})
-    const element = await window.claireEmbed!({ baseUrl: 'https://claire.test' })
+    const element = await window.claireEmbed!({ baseUrl: 'https://claire.test', token: jwt('session') })
     const button = element.shadowRoot!.querySelector<HTMLButtonElement>('[aria-label="Dicter un message"]')!
     button.click()
     await Promise.resolve()
@@ -2284,11 +2325,11 @@ describe('embed public API', () => {
     const config = bootstrap()
     config.audioEnabled = true
     const html = JSON.stringify(config)
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).includes('/auth/status') ? sessionStatus() : new Response(
       String(input).includes('/embed') ? html : String(input).includes('/auth/resource-token') ? capability() : '0',
       { headers: { 'X-Claire-Minitoken': jwt('minitoken') } },
     )))
-    const element = await window.claireEmbed!({ baseUrl: 'https://claire.test' })
+    const element = await window.claireEmbed!({ baseUrl: 'https://claire.test', token: jwt('session') })
     await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
     const source = FakeEventSource.instances[0]
     const setAttribute = vi.spyOn(Element.prototype, 'setAttribute')
@@ -2313,6 +2354,7 @@ describe('embed public API', () => {
     const promotedSessionToken = jwt('session')
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input)
+      if (url.includes('/auth/status')) return sessionStatus()
       if (url.includes('/embed')) {
         return new Response(html, {
           status: 200,
@@ -2333,9 +2375,9 @@ describe('embed public API', () => {
     })
     await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
 
-    expect(String(fetchMock.mock.calls[0][0])).toBe('https://claire.test/embed')
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://claire.test/auth/status')
     const [, init] = fetchMock.mock.calls[0] as unknown as [URL, RequestInit]
-    expect(new Headers(init.headers).get('X-Claire-Auth')).toBe(promotedSessionToken)
+    expect(new Headers(init.headers).get('X-Claire-Auth')).toBe(`Bearer ${promotedSessionToken}`)
     expect(sessionStorage.getItem('claire_mini_token')).toBeNull()
     expect((element as HTMLElement & { config: ClaireBootstrap }).config.sessionToken)
       .toBe(promotedSessionToken)
@@ -2359,6 +2401,7 @@ describe('embed public API', () => {
     const html = JSON.stringify(config)
     const miniToken = jwt('minitoken')
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes('/auth/status')) return sessionStatus()
       if (String(input).includes('/embed')) {
         return new Response(html, {
           status: 200,
@@ -2417,6 +2460,7 @@ describe('embed public API', () => {
     const miniToken = jwt('minitoken')
     const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
       const url = String(input)
+      if (url.includes('/auth/status')) return sessionStatus()
       if (url.includes('/embed')) {
         return new Response(html, {
           status: 200,

@@ -6,7 +6,7 @@ namespace App\Controller;
 
 use App\Entity\ChatHistory;
 use App\Entity\File;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Renderer\VueShell;
 use App\Services\Auth;
 use App\Services\ChatGenerationState;
@@ -16,6 +16,8 @@ use App\Services\OidcTransaction;
 use App\Services\RememberSession;
 use App\Services\Session\SessionInterface;
 use App\Services\Session\SessionManagerInterface;
+use App\Services\Session\HttpSession;
+use App\Services\Session\InMemorySession;
 use App\Services\Session\Trait\SessionFromRequest;
 use JsonException;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -35,6 +37,7 @@ final readonly class AuthController
         private \Doctrine\ORM\EntityManager $entityManager,
         private ChatGenerationState $chatGenerationState,
         private RememberSession $rememberSession,
+        private \Semhoun\SlimSession\Jwt\JwtService $sessionJwt,
     ) {
     }
 
@@ -101,12 +104,18 @@ final readonly class AuthController
             return $response->withStatus(500);
         }
 
+        if (! $session instanceof HttpSession) {
+            return $response->withStatus(500);
+        }
+        $session->create();
         $this->auth->login($session, $result['id'], $result['data']);
 
         $this->rememberSession->revoke($request->getCookieParams()[RememberSession::COOKIE] ?? null);
         $response = $response->withAddedHeader('Set-Cookie', $this->rememberSession->issue($session));
 
-        $sessionToken = $this->jwtTokenService->generateSessionToken($session);
+        $session->saveAndClose();
+        $record = $session->context()->pendingResponse()->record;
+        $sessionToken = $this->sessionJwt->issue($record->id, $record->absoluteExpiresAt, $record->verificationSecret);
 
         // Render callback page that stores token client-side then redirects
         // This avoids losing tokens on a 302 redirect while keeping
@@ -121,19 +130,27 @@ final readonly class AuthController
 
     public function logout(Request $request, Response $response): Response
     {
-        if (! $this->rememberSession->allows($request)) {
+        $session = $request->getAttribute('session');
+        $headerAuthenticated = $session instanceof HttpSession
+            && $session->get(Auth::AUTHENTICATED) === true
+            && $request->getHeaderLine('X-Claire-Auth') !== '';
+        $cookieAllowed = $this->rememberSession->allows($request);
+        if (! $headerAuthenticated && ! $cookieAllowed) {
             return $this->jsonResponse($response, ['error' => 'forbidden'], 403);
         }
 
-        $session = $request->getAttribute('session');
-        if (! $session instanceof SessionInterface) {
+        if (! $session instanceof HttpSession) {
             return $response->withStatus(500);
         }
 
-        $this->rememberSession->revoke($request->getCookieParams()[RememberSession::COOKIE] ?? null);
-        $this->auth->logout($session);
-        return $response->withStatus(204)->withHeader('Cache-Control', 'no-store')
-            ->withAddedHeader('Set-Cookie', $this->rememberSession->clearCookie());
+        if ($cookieAllowed) {
+            $this->rememberSession->revoke($request->getCookieParams()[RememberSession::COOKIE] ?? null);
+        }
+        $this->rememberSession->revokeId($session->get(RememberSession::ID));
+        $session->destroy();
+        $response = $response->withStatus(204)->withHeader('Cache-Control', 'no-store');
+        return $cookieAllowed
+            ? $response->withAddedHeader('Set-Cookie', $this->rememberSession->clearCookie()) : $response;
     }
 
     public function remember(Request $request, Response $response): Response
@@ -141,26 +158,42 @@ final readonly class AuthController
         if (! $this->rememberSession->allows($request)) {
             return $this->jsonResponse($response, ['error' => 'forbidden'], 403);
         }
+        if ($request->hasHeader('X-Claire-Auth')) {
+            return $this->jsonResponse($response, ['error' => 'unexpected_credential'], 401);
+        }
 
         $id = $this->rememberSession->cookieId($request->getCookieParams()[RememberSession::COOKIE] ?? null);
         $data = $this->rememberSession->find($id);
         $session = $this->getSession($request);
-        if ($data === null || ! $this->auth->restore($session, $data['user_id'])) {
+        $restored = new InMemorySession([]);
+        if ($data === null || ! $this->auth->restore($restored, $data['user_id'])) {
             $this->rememberSession->revoke($request->getCookieParams()[RememberSession::COOKIE] ?? null);
             return $this->jsonResponse($response, ['error' => 'unauthorized'], 401)
                 ->withAddedHeader('Set-Cookie', $this->rememberSession->clearCookie());
         }
 
+        if (! $session instanceof HttpSession) {
+            return $response->withStatus(500);
+        }
+        try {
+            $session->create($data['expires']);
+        } catch (\Semhoun\SlimSession\Exception\InvalidSessionStateException) {
+            // The remember deadline can pass while acquiring the new session lease.
+            return $this->jsonResponse($response, ['error' => 'unauthorized'], 401)
+                ->withAddedHeader('Set-Cookie', $this->rememberSession->clearCookie());
+        }
+        $session->setValues($restored->all());
+
         $session->set(RememberSession::ID, $id);
         $session->set(RememberSession::EXPIRES, $data['expires']);
-        // JWT middleware emits the short-lived header. Never extend the cookie or Redis TTL here.
+        // The new context is bounded by the original remember deadline.
         return $response->withStatus(204)->withHeader('Cache-Control', 'no-store');
     }
 
     public function embedExchange(Request $request, Response $response): Response
     {
         $session = $request->getAttribute('session');
-        if (! $session instanceof SessionManagerInterface) {
+        if (! $session instanceof HttpSession) {
             return $this->jsonResponse(
                 $response,
                 ['error' => 'session_unavailable'],
@@ -226,30 +259,42 @@ final readonly class AuthController
             );
         }
 
+        $session->create();
         $this->auth->login(
             $session,
             (string) $exchangeResult['id'],
             $exchangeResult['data'] ?? []
         );
 
-        $sessionToken = $this->jwtTokenService->generateSessionToken($session);
+        return $response->withStatus(204)->withHeader('Cache-Control', 'no-store');
+    }
 
-        return $this->jsonResponse($response, [
-            'session_token' => $sessionToken,
-        ]);
+    public function status(Request $request, Response $response): Response
+    {
+        return $response->withHeader(\Semhoun\SlimSession\Http\SessionMiddleware::METADATA_RESPONSE, '1');
+    }
+
+    public function refresh(Request $request, Response $response): Response
+    {
+        $session = $request->getAttribute('session');
+        if (! $session instanceof HttpSession || $session->get(Auth::AUTHENTICATED) !== true) {
+            return $this->jsonResponse($response, ['error' => 'unauthorized'], 401);
+        }
+        $session->context()->excludeActivity();
+        return $this->status($request, $response);
     }
 
     public function resourceToken(Request $request, Response $response): Response
     {
-        $session = $request->getAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE);
+        $session = $request->getAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE);
         if ($request->getMethod() !== 'POST') {
             return $this->jsonResponse($response, ['error' => 'method_not_allowed'], 405);
         }
 
         if (! $session instanceof SessionInterface || $session->get(Auth::AUTHENTICATED) !== true
-            || $request->getAttribute(JwtSessionMiddleware::AUTH_RESOURCE) !== null
-            || ! is_int($request->getAttribute(JwtSessionMiddleware::AUTH_EXPIRES_AT))
-            || $request->getAttribute(JwtSessionMiddleware::AUTH_EXPIRES_AT) <= time()) {
+            || $request->getAttribute(HttpSessionMiddleware::AUTH_RESOURCE) !== null
+            || ! is_int($request->getAttribute(HttpSessionMiddleware::AUTH_EXPIRES_AT))
+            || $request->getAttribute(HttpSessionMiddleware::AUTH_EXPIRES_AT) <= time()) {
             return $this->jsonResponse($response, ['error' => 'unauthorized'], 401);
         }
 
@@ -310,15 +355,20 @@ final readonly class AuthController
                 $token = $this->jwtTokenService->generateResourcesToken(
                     $session,
                     $resources,
-                    $request->getAttribute(JwtSessionMiddleware::AUTH_EXPIRES_AT)
+                    $request->getAttribute(HttpSessionMiddleware::AUTH_EXPIRES_AT)
                 );
                 $claims = $this->jwtTokenService->parseResourcesToken($token);
                 return $this->jsonResponse($response, ['token' => $token, 'expiresAt' => $claims['expiresAt']]);
             }
 
             $token = $type === 'file'
-                ? $this->jwtTokenService->generateFileToken($session, $payload['fileId'])
-                : $this->jwtTokenService->generateStreamToken($session, $payload['threadId'], $payload['sessionId']);
+                ? $this->jwtTokenService->generateFileToken(
+                    $session, $payload['fileId'], $request->getAttribute(HttpSessionMiddleware::AUTH_EXPIRES_AT)
+                )
+                : $this->jwtTokenService->generateStreamToken(
+                    $session, $payload['threadId'], $payload['sessionId'],
+                    $request->getAttribute(HttpSessionMiddleware::AUTH_EXPIRES_AT)
+                );
         } catch (\InvalidArgumentException) {
             return $this->jsonResponse($response, ['error' => 'invalid_resource_scope'], 400);
         }

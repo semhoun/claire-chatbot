@@ -46,6 +46,12 @@ final readonly class SseInternalController
                 return $response->withStatus(204);
             }
 
+            if ($path === '/check') {
+                $this->sseAuthorization->check($input['authorization']);
+                $response->getBody()->write('{}');
+                return $response;
+            }
+
             $result = $this->sseAuthorization->snapshot($input['authorization']);
         }
 

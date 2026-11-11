@@ -33,7 +33,7 @@ class Auth
      */
     public function isAuthenticated(SessionInterface $session): bool
     {
-        return $session->has(self::AUTHENTICATED) && $session->get(self::AUTHENTICATED);
+        return $session->has(self::AUTHENTICATED) && $session->get(self::AUTHENTICATED) === true;
     }
 
     /**
@@ -66,6 +66,10 @@ class Auth
      */
     public function logout(SessionInterface $session): void
     {
+        if ($session instanceof \App\Services\Session\HttpSession) {
+            $session->destroy();
+            return;
+        }
         $session->clear();
     }
 

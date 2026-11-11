@@ -7,7 +7,7 @@ namespace App\Test\Unit\Controller;
 use App\Controller\FileController;
 use App\Entity\File;
 use App\Entity\User;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Services\Auth;
 use App\Services\Session\SessionInterface;
 use App\Services\RagServiceInterface;
@@ -453,7 +453,7 @@ final class FileControllerTest extends TestCase
         $request->method('getAttribute')
             ->willReturnCallback(function (string $name) use ($attributeId) {
                 return match ($name) {
-                    JwtSessionMiddleware::SESSION_ATTRIBUTE => $this->session,
+                    HttpSessionMiddleware::SESSION_ATTRIBUTE => $this->session,
                     'id' => $attributeId,
                     default => null,
                 };

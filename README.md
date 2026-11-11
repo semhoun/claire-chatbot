@@ -142,8 +142,8 @@ Les fichiers [`config/settings/`](config/settings/) constituent la référence d
 | `OPENID_CLIENT_SECRET` | Secret du client, selon le fournisseur. |
 | `OPENID_ACCESS_TOKEN_CLIENT_IDS` | Clients émetteurs autorisés pour l'échange de jetons d'accès SSO. Voir la [configuration OIDC](config/settings/oidc.php). |
 | `SESSION_JWT_SECRET` | Secret de signature stable, au moins 32 caractères. |
-| `SESSION_LIFETIME` | Durée d'un JWT de session en secondes ; `900`. |
-| `SESSION_REFRESH_BEFORE_EXPIRE` | Marge de renouvellement en secondes ; `120`. |
+| Sessions HTTP | JWT et inactivité de 24 heures, limite absolue de sept jours dans `config/settings/session.php`. |
+| `SESSION_REFRESH_BEFORE_EXPIRE` | Fenêtre de renouvellement avant expiration, en secondes ; `3600` par défaut, de `1` à `86400`. |
 | `SESSION_REFRESH_MIN_INTERVAL` | Intervalle minimal entre tentatives de renouvellement ; `30`. |
 | `ALLOWED_CORS_ORIGINS` | Origines séparées par des virgules sans espaces ; `*` par défaut. Préférer une liste explicite. |
 | `DEBUG_MODE` | Mode debug ; `false`. Ne pas activer en production. |
@@ -391,7 +391,7 @@ Chargez le bundle depuis votre instance et transmettez un jeton obtenu par le pa
 
 Ne placez pas de jeton permanent dans une page publique. Le fournisseur OIDC doit autoriser l'échange : un access token exige notamment une audience Claire et un client émetteur accepté par `OPENID_ACCESS_TOKEN_CLIENT_IDS`. Les ID tokens utilisent `ssoTokenType: 'id_token'` et sont également validés côté serveur. Configurez les origines CORS de Claire pour les sites hôtes.
 
-Vous pouvez aussi fournir `sessionToken` avec un JWT Claire déjà obtenu. L'option `token` accepte un jeton de session Claire, pas implicitement un jeton SSO.
+Vous pouvez aussi fournir `token` avec un JWT de référence Claire du nouveau format, jamais un jeton SSO implicite. Chaque échange SSO crée une session distincte. Le widget conserve son credential en mémoire uniquement, sans cookie remember ni stockage sur l'origine du site hôte.
 
 | Élément | Rôle |
 | --- | --- |
@@ -441,13 +441,20 @@ Claire expose une **API applicative**. La compatibilité OpenAI concerne le four
 | Mécanisme | Utilisation |
 | --- | --- |
 | Connexion web | `GET /auth/sso`, puis retour sur `GET /auth/callback`. |
-| JWT de session | Envoyé dans `X-Claire-Auth`, jamais dans l'URL. |
-| Renouvellement | Récupérer `X-Claire-Token` dans les réponses ; `GET /auth/refresh` permet un refresh silencieux. |
+| JWT de référence | Envoyé dans `X-Claire-Auth: Bearer <token>`, jamais dans l'URL. Le format nu est refusé. |
+| État / renouvellement | `GET /auth/status` ne crée aucune session ; `POST /auth/refresh` renouvelle le credential. Ces deux routes ne comptent pas comme activité. |
+| Échéances | `X-Claire-Token` contient le credential finalisé. `X-Session-Token-Expires-At`, `X-Session-Idle-Expires-At` et `X-Session-Absolute-Expires-At` contiennent les expirations serveur Unix en secondes. `X-Session-Token-Refresh-At` indique quand renouveler le credential, sans expirer la session. |
 | Connexion persistante | Cookie web/PWA `Secure`, `HttpOnly`, `SameSite=Lax`, associé à Redis ; limite absolue de sept jours. |
-| Restauration / déconnexion | `POST /auth/remember` et `POST /logout`, gérés par le frontend. HTTPS, même origine et `X-Claire-Remember: 1` requis ; `Sec-Fetch-Site` doit être absent ou `same-origin`. |
+| Restauration / déconnexion | `POST /auth/remember` sans ancien credential ; HTTPS, même origine et `X-Claire-Remember: 1` requis ; `Sec-Fetch-Site` doit être absent ou `same-origin`. `POST /logout` révoque la session courante et son remember lié ; un widget peut se déconnecter par Bearer sans cookie. |
 | Fichiers et SSE | Jetons dédiés obtenus via `POST /auth/resource-token`. Seuls ces jetons limités sont prévus dans le paramètre d'URL `token`. |
 
-Une session courte ne doit pas être confondue avec le `sessionId` d'un flux SSE, qui identifie le canal du client. Les anciens mini-tokens et les JWT de session placés dans les URL de ressources ne sont pas acceptés.
+Les sessions HTTP utilisent `semhoun/slim-session` et un stockage Redis serveur sous bail : JWT de 24 heures, inactivité de 24 heures, limite absolue de sept jours. Redis est indispensable à chaque validation ; une signature seule n'authentifie jamais. Une restauration remember crée une nouvelle session bornée par l'échéance initiale du cookie, sans prolongation, via l'API native `absoluteExpiresAt`. Une nouvelle authentification utilise `startNew()` sur le contexte suivi par le middleware. Le client utilise les échéances serveur, dont `tokenRefreshAt`, pas le décodage local du JWT. La fenêtre de renouvellement est configurable via `SESSION_REFRESH_BEFORE_EXPIRE` (une heure par défaut), et l'intervalle minimal via `SESSION_REFRESH_MIN_INTERVAL` (30 secondes par défaut). La bibliothèque reçoit explicitement cette fenêtre plutôt que d'appliquer son défaut à mi-vie.
+
+La session d'authentification ne doit pas être confondue avec le `sessionId` d'un flux SSE, qui identifie le canal du client. Les capacités de ressources sont limitées à 300 secondes, à leur portée et à leur session d'origine vivante, y compris pour un widget sans remember. Les anciens mini-tokens et les JWT de session placés dans les URL de ressources ne sont pas acceptés.
+
+Un `401` impose une nouvelle authentification ou une restauration normale explicite ; un `403` signale un refus d'autorisation, un `409` un conflit et un `503` une indisponibilité du stockage/bail. Ne rejouez pas automatiquement les opérations métier. Un échec réseau du logout ne confirme pas la révocation, même si le credential local a été effacé.
+
+Lors du déploiement de cette migration, livrez frontend, HTTP, workers et daemon SSE ensemble, fermez les flux existants, redémarrez les processus longs et régénérez les caches DI/routes. Tous les utilisateurs et intégrateurs doivent se reconnecter : aucun ancien JWT, remember ou stockage local n'est converti. Le namespace de session est isolé par déploiement, sur une connexion Redis dédiée sans préfixe automatique ni sérialiseur. N'effacez aucune clé Redis non identifiée ; laissez expirer les anciens remember. Un retour arrière impose aussi une reconnexion. Surveillez `401`/`409`/`503`, conflits de bail et fermetures SSE sans journaliser les credentials. Telegram et les instantanés des jobs restent indépendants de ces sessions HTTP.
 
 ### Envoyer un message
 
@@ -460,7 +467,7 @@ Exemple avec les identifiants et le JWT obtenus lors de ces étapes :
 
 ```bash
 curl 'https://claire.example.com/brain/messages' \
-  -H "X-Claire-Auth: $CLAIRE_SESSION_TOKEN" \
+  -H "X-Claire-Auth: Bearer $CLAIRE_SESSION_TOKEN" \
   --data-urlencode 'message=Bonjour Claire !' \
   --data-urlencode "threadId=$THREAD_ID" \
   --data-urlencode "sessionId=$SESSION_ID"

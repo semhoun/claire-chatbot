@@ -9,7 +9,7 @@ use App\Entity\User;
 use App\Brain\Tools\RagSearchTool;
 use App\Services\Auth;
 use App\Services\RagServiceInterface;
-use App\Services\Session\ArraySession;
+use App\Services\Session\InMemorySession;
 use App\Repository\RagDocumentRepository;
 use App\Services\RagService;
 use App\Services\RagUrlFetcher;
@@ -193,7 +193,7 @@ final class RagServiceTest extends TestCase
         $repository->method('find')->willReturn($user);
         $entityManager = $this->createStub(EntityManagerInterface::class);
         $entityManager->method('getRepository')->willReturn($repository);
-        $session = new ArraySession();
+        $session = new InMemorySession([]);
         $session->set(Auth::USERID, $user->getId());
         $service = $this->createMock(RagServiceInterface::class);
         $service->expects(self::once())->method('listForUser')->with($user)->willReturn([$document]);
@@ -236,7 +236,7 @@ final class RagServiceTest extends TestCase
             public function __construct()
             {
                 $this->settings = new Settings([]);
-                $this->session = new \App\Services\Session\ArraySession();
+                $this->session = new InMemorySession([]);
                 \NeuronAI\RAG\RAG::__construct();
             }
 

@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
+require_once __DIR__ . '/ResourceSessionFixture.php';
+
 use App\Controller\SseInternalController;
 use App\Entity\ChatHistory;
 use App\Entity\User;
-use App\Middleware\JwtSessionMiddleware;
 use App\Middleware\SseInternalMiddleware;
 use App\Renderer\ChatDataRenderer;
 use App\Services\Auth;
@@ -17,7 +18,6 @@ use App\Services\JwtTokenService;
 use App\Services\RedisClient;
 use App\Services\RememberSession;
 use App\Services\Rendering\GeneratedFileProcessor;
-use App\Services\Session\ArraySession;
 use App\Services\Settings;
 use App\Services\SseAccess;
 use App\Services\SseAuthorization;
@@ -33,6 +33,7 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 
 final class SseInternalTest extends TestCase
 {
+    use ResourceSessionFixture;
     private array $storage = [];
     private array $ttls = [];
     private array $generation = ['messageId' => 'message-1', 'status' => 'queued'];
@@ -41,7 +42,9 @@ final class SseInternalTest extends TestCase
     private bool $redisAvailable = true;
     private Settings $settings;
     private JwtTokenService $tokens;
-    private ArraySession $session;
+    private \App\Services\Session\HttpSession $session;
+    private \App\Services\ResourceSessionValidator $validator;
+    private bool $sessionLive = true;
     private RedisClient $redis;
     private App $app;
     private \PDO $pdo;
@@ -100,16 +103,31 @@ final class SseInternalTest extends TestCase
         $state = new ChatGenerationState($this->redis, $this->settings);
         $snapshots = new ChatSnapshot($state, $entityManager,
             new ChatDataRenderer(new GeneratedFileProcessor($this->settings, $entityManager)), $this->settings);
-        $access = new SseAccess($this->tokens, $remember, $entityManager, $state, $this->settings);
+        $store = $this->createMock(\Semhoun\SlimSession\Storage\SessionStore::class);
+        $store->expects(self::never())->method('acquire');
+        $store->method('read')->willReturnCallback(function () {
+            if (! $this->redisAvailable) {
+                throw new \RuntimeException('Session store unavailable');
+            }
+            if (! $this->sessionLive) {
+                return null;
+            }
+            $record = $this->session->context()->record();
+            return new \Semhoun\SlimSession\SessionRecord($record->id, $record->revision,
+                ['claire' => $this->session->all()], [], $record->createdAt, $record->lastActivityAt,
+                $record->idleExpiresAt, $record->absoluteExpiresAt, $record->csrfToken, $record->verificationSecret);
+        });
+        $this->validator = new \App\Services\ResourceSessionValidator($store,
+            new \Semhoun\SlimSession\SessionConfig('test'), $this->sessionJwt(), $remember, $this->clock());
+        $access = new SseAccess($this->tokens, $entityManager, $state, $this->settings, $this->validator);
         $controller = new SseInternalController(new SseAuthorization($access, $snapshots, $this->redis, $this->settings));
         $this->app = AppFactory::create();
-        foreach (['/open', '/snapshot', '/close'] as $path) {
+        foreach (['/open', '/snapshot', '/check', '/close'] as $path) {
             $this->app->post($path, $controller);
         }
         $this->app->addRoutingMiddleware();
         $this->app->add(new SseInternalMiddleware($this->settings));
-        $this->session = new ArraySession();
-        $this->session->start();
+        $this->session = $this->httpSession();
         $this->session->set(Auth::USERID, 'user-1');
         $this->session->set(Auth::AUTHENTICATED, true);
     }
@@ -120,7 +138,7 @@ final class SseInternalTest extends TestCase
         $response = $this->request('/open', $this->input('header'));
         self::assertSame(200, $response->getStatusCode());
         $open = $this->decode($response);
-        self::assertSame(['authorization', 'userId', 'threadId', 'sessionId', 'openedAt', 'deadline', 'remember'],
+        self::assertSame(['authorization', 'userId', 'threadId', 'sessionId', 'authSessionId', 'openedAt', 'deadline', 'remember'],
             array_keys($open));
         self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $open['authorization']);
         self::assertSame('user-1', $open['userId']);
@@ -178,24 +196,20 @@ final class SseInternalTest extends TestCase
 
     public function testWrongAudienceAndSignatureNeverAuthorize(): void
     {
-        $otherTokens = new JwtTokenService(new Settings([
-            'session' => ['lifetime' => 120, 'jwt' => ['secret' => str_repeat('x', 32)]],
-        ]));
         foreach ([
-            [$this->tokens->generateFileToken($this->session, 'file-1'), 403],
-            [$this->tokens->generateMiniToken($this->session), 401],
-            [$otherTokens->generateSessionToken($this->session), 401],
-            [$this->tokens->generateSessionToken($this->session, -10), 401],
+            [$this->tokens->generateFileToken($this->session, 'file-1', time() + 60), 403],
+            ['invented', 401],
         ] as [$credential, $status]) {
             self::assertSame($status, $this->request('/open',
-                array_replace($this->input('header'), ['credential' => $credential]))->getStatusCode());
+                array_replace($this->input(), ['credential' => $credential]))->getStatusCode());
         }
     }
 
     public function testSnapshotsOutliveOpeningJwtButCannotReopenWithExpiredJwt(): void
     {
         $input = array_replace($this->input('header'), [
-            'credential' => $this->tokens->generateSessionToken($this->session, 1),
+            'credential' => 'Bearer ' . $this->sessionJwt()->issue($this->session->getId(), time() + 1,
+                $this->session->context()->record()->verificationSecret),
         ]);
         $open = $this->decode($this->request('/open', $input));
         usleep(1_100_000);
@@ -284,7 +298,7 @@ final class SseInternalTest extends TestCase
     {
         $id = str_repeat('a', 64);
         $expires = time() + 60;
-        $key = 'test:auth:remember:' . $id;
+        $key = RememberSession::rememberKey('test:', $id);
         $this->session->set(RememberSession::ID, $id);
         $this->session->set(RememberSession::EXPIRES, $expires);
         $this->storage[$key] = json_encode(['user_id' => 'user-1', 'expires' => $expires], JSON_THROW_ON_ERROR);
@@ -327,7 +341,7 @@ final class SseInternalTest extends TestCase
     {
         $id = str_repeat('a', 64);
         $expires = time() + 60;
-        $key = 'test:auth:remember:' . $id;
+        $key = RememberSession::rememberKey('test:', $id);
         $this->session->set(RememberSession::ID, $id);
         $this->session->set(RememberSession::EXPIRES, $expires);
         $this->storage[$key] = json_encode(['user_id' => 'user-1', 'expires' => $expires], JSON_THROW_ON_ERROR);
@@ -343,13 +357,7 @@ final class SseInternalTest extends TestCase
     public function testOpaqueAuthorizationIsNotAPublicCredential(): void
     {
         $open = $this->decode($this->request('/open', $this->input()));
-        $middleware = new JwtSessionMiddleware($this->tokens, $this->settings,
-            new RememberSession($this->redis, $this->settings));
-        $handler = $this->createMock(RequestHandlerInterface::class);
-        $handler->expects(self::never())->method('handle');
-        $request = new ServerRequestFactory()->createServerRequest('GET', '/history/list')
-            ->withHeader('X-Claire-Auth', $open['authorization']);
-        self::assertSame(401, $middleware->process($request, $handler)->getStatusCode());
+        self::assertNull($this->validator->header('Bearer ' . $open['authorization']));
     }
 
     public function testRedisFailureFailsClosed(): void
@@ -362,6 +370,18 @@ final class SseInternalTest extends TestCase
             self::assertSame('', (string) $response->getBody());
         }
         self::assertSame(503, $this->request('/open', $this->input())->getStatusCode());
+    }
+
+    public function testEmbedRevocationClosesAuthorizationWithoutRememberCookie(): void
+    {
+        $open = $this->decode($this->request('/open', $this->input('header')));
+        self::assertNull($open['remember']);
+        self::assertSame(200, $this->request('/check', ['authorization' => $open['authorization']])->getStatusCode());
+        $this->sessionLive = false;
+        self::assertSame(401, $this->request('/check', ['authorization' => $open['authorization']])->getStatusCode());
+        self::assertSame(401, $this->request('/snapshot', ['authorization' => $open['authorization']])->getStatusCode());
+        self::assertSame(401, $this->request('/open', $this->input('header'))->getStatusCode());
+        self::assertSame(401, $this->request('/open', $this->input())->getStatusCode());
     }
 
     public function testPrivateBoundaryRejectsPublicListenerAndForgedProxyHeaders(): void
@@ -406,12 +426,13 @@ final class SseInternalTest extends TestCase
     {
         return [
             'credential' => match ($type) {
-                'header' => $this->tokens->generateSessionToken($this->session),
+                'header' => 'Bearer ' . $this->sessionJwt()->issue($this->session->getId(), time() + 120,
+                    $this->session->context()->record()->verificationSecret),
                 'batch' => $this->tokens->generateResourcesToken($this->session, [
                     ['type' => 'file', 'fileId' => 'file-1'],
                     ['type' => 'stream', 'threadId' => 'thread-1', 'sessionId' => 'tab-1'],
                 ], time() + 60),
-                default => $this->tokens->generateStreamToken($this->session, 'thread-1', 'tab-1'),
+                default => $this->tokens->generateStreamToken($this->session, 'thread-1', 'tab-1', time() + 60),
             },
             'credentialType' => $type === 'header' ? 'header' : 'capability',
             'path' => '/base/brain/stream', 'method' => 'GET', 'threadId' => 'thread-1', 'sessionId' => 'tab-1',

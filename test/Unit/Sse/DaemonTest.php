@@ -318,13 +318,14 @@ final class DaemonTest extends TestCase
         $connection->close('test');
     }
 
-    public function testRememberRevocationClosesOnIndependentTimer(): void
+    public function testAuthorizationRevocationClosesOnIndependentTimer(): void
     {
-        $connection = $this->connection(authorization: ['remember' => ['id' => str_repeat('b', 64), 'expires' => 2000]]);
+        $connection = $this->connection();
         $this->live($connection);
-        $this->redis->rememberRecord = ['user_id' => 'other', 'expires' => 2000];
         $this->loop->advance(15);
-        self::assertSame([['1', 'remember_revoked']], $this->closed);
+        self::assertSame('check', $this->backend->requests[1][0]);
+        $this->backend->requests[1][2]->reject(new \RuntimeException('revoked', 401));
+        self::assertSame([['1', 'authorization_unavailable']], $this->closed);
     }
 
     public function testNaturalRememberExpirationAndAbsoluteDeadline(): void
@@ -347,10 +348,11 @@ final class DaemonTest extends TestCase
         $connection = $this->connection();
         $this->live($connection);
         $this->loop->advance(15);
-        self::assertCount(1, $this->backend->requests);
+        self::assertCount(2, $this->backend->requests);
+        $this->backend->requests[1][2]->resolve([]);
         $this->redis->state['messageId'] = 'm2';
         $this->loop->advance(15);
-        self::assertCount(2, $this->backend->requests);
+        self::assertCount(4, $this->backend->requests);
         $connection->close('test');
     }
 
@@ -437,7 +439,7 @@ final class DaemonTest extends TestCase
         $server = new Server($settings, new Config($settings), $this->loop, $this->backend, $this->redis,
             $this->budget, fn (): float => $this->loop->now);
         $request = new ServerRequest('GET', 'https://claire.test/base/brain/stream?threadId=thread&sessionId=tab',
-            ['X-Claire-Auth' => 'credential']);
+            ['X-Claire-Auth' => 'Bearer credential']);
         $response = null;
         $server->handle($request)->then(static function ($value) use (&$response): void { $response = $value; });
         $this->backend->requests[0][2]->resolve($this->authorization($overrides));
@@ -500,12 +502,12 @@ final class DaemonTest extends TestCase
         $hub->generation('user', 'thread')->then(static function (): void {});
         self::assertCount(1, $commands->calls);
         $rejected = false;
-        $hub->remember('id')->then(null, static function () use (&$rejected): void { $rejected = true; });
+        $hub->generation('user', 'other')->then(null, static function () use (&$rejected): void { $rejected = true; });
         self::assertFalse($rejected);
         self::assertSame(1, $hub->metrics()['redis_commands_waiting']);
         $commands->calls[0][2]->resolve(['messageId', 'm1', 'status', 'running']);
         self::assertCount(2, $commands->calls);
-        $commands->calls[1][2]->resolve(null);
+        $commands->calls[1][2]->resolve([]);
         $hub->unsubscribe('channel', 'one');
         self::assertCount(1, $subscriber->calls);
         $hub->unsubscribe('channel', 'two');
@@ -963,7 +965,7 @@ final class DaemonTest extends TestCase
         $failures = 0;
         $failure = static function () use (&$failures): void { ++$failures; };
         $hub->generation('user', 'one')->then(null, $failure);
-        $hub->remember('id')->then(null, $failure);
+        $hub->generation('user', 'other')->then(null, $failure);
         $hub->generation('user', 'two')->then(null, $failure);
         self::assertSame(1, $failures);
         self::assertCount(1, $commands->calls);
@@ -1006,7 +1008,7 @@ final class DaemonTest extends TestCase
                     }
                 }
                 $hub->generation('user', 'thread')->then(null, $rejected);
-                $hub->remember('id')->then(null, $rejected);
+                $hub->generation('user', 'other')->then(null, $rejected);
                 if ($scenario === 'peer_close') {
                     $stream->close();
                 } elseif ($scenario === 'redis_error') {
@@ -1078,7 +1080,6 @@ final class FakeRedis implements RedisGateway
     public Deferred $ack;
     public array $listeners = [];
     public array $state = ['messageId' => 'm1', 'status' => 'running'];
-    public ?array $rememberRecord = null;
     public ?Deferred $deferredGeneration = null;
 
     public function __construct() { $this->ack = new Deferred(); }
@@ -1093,7 +1094,6 @@ final class FakeRedis implements RedisGateway
     {
         return $this->deferredGeneration?->promise() ?? resolve($this->state);
     }
-    public function remember(string $id): PromiseInterface { return resolve($this->rememberRecord); }
     public function emit(string $raw): void { foreach ($this->listeners as $listener) { $listener($raw); } }
 }
 

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Controller;
 
 use App\Controller\HistoryController;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Renderer\ChatDataRenderer;
 use App\Services\Auth;
 use App\Services\Rendering\GeneratedFileProcessor;
@@ -41,7 +41,7 @@ final class HistoryControllerTest extends TestCase
             $this->createStub(\App\Services\Queue\QueueDispatcherInterface::class),
             $this->createStub(Filesystem::class));
         $request = new \Slim\Psr7\Factory\ServerRequestFactory()->createServerRequest('GET', '/history/list')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE,
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE,
                 new \App\Services\Session\InMemorySession([Auth::USERID => 'user-1']));
         $response = $controller->list($request, new \Slim\Psr7\Response());
         self::assertSame('application/json', $response->getHeaderLine('Content-Type'));
@@ -82,7 +82,7 @@ final class HistoryControllerTest extends TestCase
             $entityManager, $settings, $publisher,
             $queue, $this->createStub(Filesystem::class));
         $request = new \Slim\Psr7\Factory\ServerRequestFactory()->createServerRequest('POST', '/history/new')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session);
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session);
         $response = $controller->create($request, new \Slim\Psr7\Response());
         self::assertSame(200, $response->getStatusCode());
         $payload = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
@@ -112,7 +112,7 @@ final class HistoryControllerTest extends TestCase
             $this->createStub(\App\Services\Queue\QueueDispatcherInterface::class),
             $this->createStub(Filesystem::class));
         $request = new \Slim\Psr7\Factory\ServerRequestFactory()->createServerRequest('DELETE', '/history/last')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, $session)
             ->withParsedBody(['threadId' => 'thread']);
         $response = $controller->deleteLastExchange($request, new \Slim\Psr7\Response());
         self::assertSame(409, $response->getStatusCode());
@@ -140,7 +140,7 @@ final class HistoryControllerTest extends TestCase
             $this->createStub(\App\Services\Queue\QueueDispatcherInterface::class),
             $this->createStub(Filesystem::class));
         $request = new \Slim\Psr7\Factory\ServerRequestFactory()->createServerRequest('DELETE', '/history/last')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE,
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE,
                 new \App\Services\Session\InMemorySession([Auth::USERID => 'user-1']))
             ->withParsedBody(['threadId' => 'thread']);
 
@@ -231,7 +231,7 @@ final class HistoryControllerTest extends TestCase
 
         $request = $this->createMock(ServerRequestInterface::class);
         $request->expects(self::atLeastOnce())->method('getAttribute')
-            ->with(JwtSessionMiddleware::SESSION_ATTRIBUTE)
+            ->with(HttpSessionMiddleware::SESSION_ATTRIBUTE)
             ->willReturn($session);
         $request->method('getParsedBody')->willReturn(null);
         $request->method('getQueryParams')->willReturn([
@@ -306,7 +306,7 @@ final class HistoryControllerTest extends TestCase
 
         $request = $this->createMock(ServerRequestInterface::class);
         $request->method('getAttribute')->willReturnCallback(fn (string $name) => match ($name) {
-            JwtSessionMiddleware::SESSION_ATTRIBUTE => $session,
+            HttpSessionMiddleware::SESSION_ATTRIBUTE => $session,
             'threadId' => 'thread-1',
             default => null,
         });
@@ -387,7 +387,7 @@ final class HistoryControllerTest extends TestCase
 
         $request = $this->createMock(ServerRequestInterface::class);
         $request->method('getAttribute')->willReturnCallback(fn (string $name) => match ($name) {
-            JwtSessionMiddleware::SESSION_ATTRIBUTE => $session,
+            HttpSessionMiddleware::SESSION_ATTRIBUTE => $session,
             'threadId' => 'thread-1',
             default => null,
         });

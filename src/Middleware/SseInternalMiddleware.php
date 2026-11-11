@@ -35,7 +35,7 @@ final readonly class SseInternalMiddleware implements MiddlewareInterface
             $response = new Response(403);
         } elseif ($request->getUri()->getQuery() !== '') {
             $response = new Response(400);
-        } elseif (! in_array($request->getUri()->getPath(), ['/open', '/snapshot', '/close'], true)) {
+        } elseif (! in_array($request->getUri()->getPath(), ['/open', '/snapshot', '/check', '/close'], true)) {
             $response = new Response(404);
         } elseif ($request->getMethod() !== 'POST') {
             $response = new Response(405);

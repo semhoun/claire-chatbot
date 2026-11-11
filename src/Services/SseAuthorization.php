@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Services\Session\ArraySession;
+use App\Services\Session\InMemorySession;
 use RuntimeException;
 use Slim\Exception\HttpUnauthorizedException;
 use Slim\Psr7\Factory\ServerRequestFactory;
@@ -39,8 +39,9 @@ final readonly class SseAuthorization
             'userId' => $arraySession->get(Auth::USERID),
             'threadId' => $input['threadId'],
             'sessionId' => $input['sessionId'],
+            'authSessionId' => $arraySession->get('authSessionId'),
             'openedAt' => $openedAt,
-            'deadline' => $openedAt + $this->duration,
+            'deadline' => min($openedAt + $this->duration, $arraySession->get('authSessionExpiresAt')),
             'remember' => $arraySession->has(RememberSession::ID) ? [
                 'id' => $arraySession->get(RememberSession::ID),
                 'expires' => $arraySession->get(RememberSession::EXPIRES),
@@ -67,8 +68,7 @@ final readonly class SseAuthorization
     public function snapshot(string $authorization): array
     {
         $context = $this->load($authorization);
-        $arraySession = new ArraySession();
-        $arraySession->start();
+        $arraySession = new InMemorySession(['authSessionId' => $context['authSessionId']]);
         $arraySession->set(Auth::USERID, $context['userId']);
         $arraySession->set(Auth::AUTHENTICATED, true);
         if ($context['remember'] !== null) {
@@ -99,6 +99,15 @@ final readonly class SseAuthorization
         }
     }
 
+    public function check(string $authorization): void
+    {
+        $context = $this->load($authorization);
+        $this->sseAccess->check(new InMemorySession([
+            Auth::USERID => $context['userId'], Auth::AUTHENTICATED => true,
+            'authSessionId' => $context['authSessionId'],
+        ]), $context['threadId']);
+    }
+
     /** @return array<string, mixed> */
     private function load(string $authorization): array
     {
@@ -113,7 +122,9 @@ final readonly class SseAuthorization
             $this->deny();
         }
 
-        if (! is_array($context) || count($context) !== 6
+        if (! is_array($context) || count($context) !== 7
+            || ! is_string($context['authSessionId'] ?? null)
+            || ! \Semhoun\SlimSession\SessionId::valid($context['authSessionId'])
             || ! is_string($context['userId'] ?? null) || $context['userId'] === ''
             || ! is_string($context['threadId'] ?? null) || $context['threadId'] === ''
             || ! is_string($context['sessionId'] ?? null) || $context['sessionId'] === ''

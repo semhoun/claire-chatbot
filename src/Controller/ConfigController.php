@@ -12,6 +12,8 @@ use App\Services\Audio\AudioServiceInterface;
 use App\Services\Auth;
 use App\Services\ComfyUIWorkflowRegistry;
 use App\Services\SemanticMemoryRegistry;
+use App\Services\Session\HttpSession;
+use App\Services\Session\InMemorySession;
 use App\Services\Session\Trait\SessionFromRequest;
 use App\Services\Settings;
 use Doctrine\ORM\EntityManagerInterface;
@@ -193,10 +195,15 @@ final readonly class ConfigController
             return $response->withStatus(409);
         }
 
+        $snapshot = new InMemorySession($session->all());
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
         new LongTermMemoryRebuilder(
             connection: $this->entityManager->getConnection(),
             settings: $this->settings,
-            session: $session,
+            session: $snapshot,
         )->rebuild();
 
         return $response->withStatus(204);

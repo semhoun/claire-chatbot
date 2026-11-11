@@ -55,7 +55,7 @@ final class HttpBackend implements Backend
      */
     public function request(string $operation, array $payload): PromiseInterface
     {
-        if ($this->stopped || ! in_array($operation, ['open', 'snapshot', 'close'], true)
+        if ($this->stopped || ! in_array($operation, ['open', 'snapshot', 'check', 'close'], true)
             || $this->active >= $this->config->get('max_http_requests')) {
             return reject(new \RuntimeException('SSE backend admission exhausted'));
         }

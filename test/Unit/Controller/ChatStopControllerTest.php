@@ -6,7 +6,7 @@ namespace App\Test\Unit\Controller;
 
 use App\Controller\ChatStopController;
 use App\Entity\User;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Repository\UserRepository;
 use App\Services\Auth;
 use App\Services\ChatStopRequests;
@@ -127,7 +127,7 @@ final class ChatStopControllerTest extends TestCase
         $entityManager->method('getRepository')->willReturn($users);
         $controller = new ChatStopController($entityManager, $this->stops, new Settings($settings));
         $request = new ServerRequestFactory()->createServerRequest('POST', '/brain/stop')
-            ->withAttribute(JwtSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([Auth::USERID => 'user']))
+            ->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([Auth::USERID => 'user']))
             ->withParsedBody($body);
         return $controller($request, new Response());
     }

@@ -82,7 +82,7 @@ final class AuthTest extends TestCase
         $repository->method('find')->willReturn($user);
         $this->entityManager->method('getRepository')->willReturn($repository);
         $this->entityManager->expects(self::never())->method('flush');
-        $session = new \App\Services\Session\ArraySession();
+        $session = new \App\Services\Session\InMemorySession([]);
         $session->set('stale', true);
         self::assertTrue($this->auth->restore($session, 'user-1'));
         self::assertFalse($session->has('stale'));

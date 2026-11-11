@@ -5,7 +5,7 @@ declare(strict_types=1);
 use App\Middleware\AuthMiddleware;
 use App\Middleware\BaseUrlMiddleware;
 use App\Middleware\CorsMiddleware;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Renderer\HtmlErrorRenderer;
 use App\Renderer\JsonErrorRenderer;
 use App\Services\Settings;
@@ -18,8 +18,13 @@ return static function (App $app): void {
 
     // Must be first because called in reverse order, so Auth must be the last called
     $app->add(AuthMiddleware::class);
+    // Auth inspects RouteContext; resolve routing inside the outer error handler.
+    $app->addRoutingMiddleware();
 
-    $app->add(JwtSessionMiddleware::class);
+    $app->add(HttpSessionMiddleware::class);
+    $app->add(\Semhoun\SlimSession\Http\SessionMiddleware::class);
+    $app->add(\App\Middleware\ResourceCapabilityMiddleware::class);
+    $app->add(\App\Middleware\SessionFailureMiddleware::class);
     $app->add(BaseUrlMiddleware::class);
     $app->add(new ProxyDetection());
     $app->add(CorsMiddleware::class);

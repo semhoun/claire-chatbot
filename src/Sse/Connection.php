@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Sse;
 
 use App\Services\ChatGenerationState;
-use App\Services\RememberSession;
 use React\EventLoop\LoopInterface;
 use React\EventLoop\TimerInterface;
 use React\Promise\Deferred;
@@ -114,8 +113,8 @@ final class Connection
             }
         });
         $this->timers[] = $this->loop->addPeriodicTimer($this->config->get('check_interval'), $this->checkGeneration(...));
+        $this->timers[] = $this->loop->addPeriodicTimer($this->config->get('check_interval'), $this->checkAuthorization(...));
         if ($this->authorization['remember'] !== null) {
-            $this->timers[] = $this->loop->addPeriodicTimer($this->config->get('check_interval'), $this->checkRemember(...));
             $expires = $this->authorization['remember']['expires'] - ($this->clock)();
             $this->timers[] = $this->loop->addTimer(max(0, $expires), fn () => $this->close('remember_expired'));
         }
@@ -446,25 +445,17 @@ final class Connection
         );
     }
 
-    private function checkRemember(): void
+    private function checkAuthorization(): void
     {
         if (! $this->valid() || $this->checkingRemember) {
             return;
         }
 
         $this->checkingRemember = true;
-        $remember = $this->authorization['remember'];
-        $this->redisGateway->remember($remember['id'])->then(function (?array $data) use ($remember): void {
+        $this->backend->request('check', ['authorization' => $this->authorization['authorization']])->then(function (): void {
             $this->checkingRemember = false;
-            if (! $this->valid()) {
-                return;
-            }
-
-            if (! RememberSession::validRecord($data, (int) ($this->clock)())
-                || $data['user_id'] !== $this->authorization['userId'] || $data['expires'] !== $remember['expires']) {
-                $this->close('remember_revoked');
-            }
-        }, fn () => $this->close('remember_unavailable'));
+            $this->valid();
+        }, fn () => $this->close('authorization_unavailable'));
     }
 
     /** @param array<string, mixed> $payload */

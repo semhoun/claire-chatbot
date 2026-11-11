@@ -12,16 +12,18 @@ const error = ref(props.data.page === 'error' ? props.data : null)
 const base = new URL(props.data.baseUrl || window.location.origin, window.location.origin)
 const safeBase = base.origin === window.location.origin ? base.toString().replace(/\/$/, '') : window.location.origin
 let destroyed = false
-onBeforeUnmount(() => { destroyed = true })
+const lifecycle = new AbortController()
+onBeforeUnmount(() => { destroyed = true; lifecycle.abort() })
 
 onMounted(async () => {
   if (error.value) return
   try {
     if (props.data.page === 'callback') {
-      window.location.replace(completeAuthCallback(props.data))
+      const target = await completeAuthCallback(props.data, lifecycle.signal)
+      if (!destroyed) window.location.replace(target)
       return
     }
-    const loaded = await loadNormalBootstrap(safeBase, readTokensFromUrl().sessionToken)
+    const loaded = await loadNormalBootstrap(safeBase, readTokensFromUrl().sessionToken, lifecycle.signal)
     if (destroyed) return
     config.value = loaded
   } catch {

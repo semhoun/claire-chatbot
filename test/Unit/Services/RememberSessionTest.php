@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services;
 
 use App\Controller\AuthController;
-use App\Middleware\JwtSessionMiddleware;
+use App\Middleware\HttpSessionMiddleware;
 use App\Renderer\VueShell;
 use App\Services\Auth;
 use App\Services\ChatGenerationState;
@@ -14,35 +14,36 @@ use App\Services\OidcClient;
 use App\Services\OidcTransaction;
 use App\Services\RedisClient;
 use App\Services\RememberSession;
-use App\Services\Session\ArraySession;
+use App\Services\Session\HttpSession;
+use App\Services\Session\InMemorySession;
+use App\Services\Session\SessionInterface;
 use App\Services\Settings;
 use Doctrine\ORM\EntityManager;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\NullLogger;
-use ReflectionClass;
+use Semhoun\SlimSession\Clock\SystemClock;
+use Semhoun\SlimSession\Http\HttpConfig;
+use Semhoun\SlimSession\Http\SessionMiddleware;
+use Semhoun\SlimSession\Jwt\JwtService;
+use Semhoun\SlimSession\SessionConfig;
+use Semhoun\SlimSession\SessionManager;
+use Semhoun\SlimSession\Storage\InMemorySessionStore;
+use Slim\Psr7\Factory\ResponseFactory;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
 final class RememberSessionTest extends TestCase
 {
     private array $records = [];
-
-    public function testSharedRememberKeyAndPureRecordValidity(): void
-    {
-        self::assertSame('test:auth:remember:id', RememberSession::rememberKey('test:', 'id'));
-        self::assertTrue(RememberSession::validRecord(['user_id' => 'u', 'expires' => 101], 100));
-        foreach ([null, false, [], ['user_id' => '', 'expires' => 101],
-            ['user_id' => 'u', 'expires' => '101'], ['user_id' => 'u', 'expires' => 100],
-            ['user_id' => 'u', 'expires' => 99]] as $record) {
-            self::assertFalse(RememberSession::validRecord($record, 100));
-        }
-    }
     private RememberSession $remember;
-    private JwtTokenService $tokens;
-    private JwtSessionMiddleware $middleware;
+    private JwtService $jwt;
+    private SessionMiddleware $library;
+    private HttpSessionMiddleware $adapter;
     private AuthController $controller;
+    private InMemorySessionStore $store;
+    private SessionManager $manager;
 
     protected function setUp(): void
     {
@@ -58,46 +59,44 @@ final class RememberSessionTest extends TestCase
             unset($this->records[$key]);
             return (int) $exists;
         });
-        $this->remember = new RememberSession($redis, new Settings(['redis' => ['prefix' => 'test:']]));
-        $settings = new Settings(['session' => [
-            'lifetime' => 900, 'refresh_before_expire' => 120, 'jwt' => ['secret' => str_repeat('s', 32)],
+        $settings = new Settings(['redis' => ['prefix' => 'test:'], 'session' => [
+            'canonical_origin' => 'https://claire.test', 'lifetime' => 86400,
+            'jwt' => ['secret' => str_repeat('s', 32)],
         ]]);
-        $this->tokens = new JwtTokenService($settings);
-        $this->middleware = new JwtSessionMiddleware($this->tokens, $settings, $this->remember);
+        $this->remember = new RememberSession($redis, $settings);
+        $clock = new SystemClock();
+        $config = new SessionConfig('test');
+        $this->store = new InMemorySessionStore($clock);
+        $this->manager = new SessionManager($this->store, $config, $clock);
+        $this->jwt = new JwtService($clock, 'issuer', 'audience', ['key' => str_repeat('s', 32)], 'key');
+        $this->library = new SessionMiddleware($this->manager, $this->jwt,
+            new HttpConfig('header', 'https://claire.test', credentialHeader: 'X-Claire-Auth',
+                responseTokenHeader: 'X-Claire-Token'), $clock, new ResponseFactory(),
+            static fn ($request): bool => ! in_array(basename($request->getUri()->getPath()), ['status', 'refresh'], true));
+        $this->adapter = new HttpSessionMiddleware($this->remember);
         $auth = $this->createStub(Auth::class);
-        $auth->method('restore')->willReturnCallback(static function (ArraySession $session, string $id): bool {
-            $session->set(Auth::USERID, $id);
-            $session->set(Auth::AUTHENTICATED, true);
+        $auth->method('restore')->willReturnCallback(static function (SessionInterface $session, string $id): bool {
+            $session->setValues([Auth::USERID => $id, Auth::AUTHENTICATED => true]);
             return true;
         });
-        $auth->method('logout')->willReturnCallback(static fn (ArraySession $session) => $session->clear());
-        $this->controller = new AuthController(
-            new NullLogger(), (new ReflectionClass(OidcClient::class))->newInstanceWithoutConstructor(),
-            $auth, $this->tokens, new VueShell(), new OidcTransaction($redis),
-            $this->createStub(EntityManager::class), new ChatGenerationState($redis, $settings), $this->remember,
-        );
+        $this->controller = new AuthController(new NullLogger(),
+            new \ReflectionClass(OidcClient::class)->newInstanceWithoutConstructor(),
+            $auth, new JwtTokenService($settings), new VueShell(), new OidcTransaction($redis),
+            $this->createStub(EntityManager::class), new ChatGenerationState($redis, $settings),
+            $this->remember, $this->jwt);
     }
 
-    private function session(): ArraySession
+    private function cookie(): string
     {
-        $session = new ArraySession();
-        $session->start();
-        $session->set(Auth::USERID, 'user-1');
-        $session->set(Auth::AUTHENTICATED, true);
-        return $session;
-    }
-
-    private function cookie(ArraySession $session): string
-    {
+        $session = new InMemorySession([Auth::USERID => 'user-1', Auth::AUTHENTICATED => true]);
         $cookie = $this->remember->issue($session);
-        self::assertStringContainsString('; Path=/; Max-Age=604800; Secure; HttpOnly; SameSite=Lax', $cookie);
-        self::assertStringNotContainsString('Domain=', $cookie);
+        self::assertStringContainsString('Max-Age=604800; Secure; HttpOnly; SameSite=Lax', $cookie);
         return explode(';', explode('=', $cookie, 2)[1], 2)[0];
     }
 
     private function request(string $path, ?string $cookie = null): ServerRequestInterface
     {
-        return (new ServerRequestFactory())->createServerRequest('POST', 'https://claire.test' . $path)
+        return new ServerRequestFactory()->createServerRequest('POST', 'https://claire.test' . $path)
             ->withHeader('Origin', 'https://claire.test')->withHeader('X-Claire-Remember', '1')
             ->withHeader('Sec-Fetch-Site', 'same-origin')
             ->withCookieParams($cookie === null ? [] : [RememberSession::COOKIE => $cookie]);
@@ -105,176 +104,131 @@ final class RememberSessionTest extends TestCase
 
     private function dispatch(ServerRequestInterface $request, string $action): \Psr\Http\Message\ResponseInterface
     {
-        $handler = $this->createStub(RequestHandlerInterface::class);
-        $handler->method('handle')->willReturnCallback(
-            fn ($request) => $this->controller->$action($request, new Response())
-        );
-        return $this->middleware->process($request, $handler);
+        $controller = $this->createStub(RequestHandlerInterface::class);
+        $controller->method('handle')->willReturnCallback(fn ($request) => $this->controller->$action($request, new Response()));
+        $adapter = $this->createStub(RequestHandlerInterface::class);
+        $adapter->method('handle')->willReturnCallback(fn ($request) => $this->adapter->process($request, $controller));
+        return $this->library->process($request, $adapter);
     }
 
-    public function testClosedBrowserRestorationAndLogoutRevokeAllDerivedTokens(): void
+    public function testRestorationCreatesIndependentSessionsAndLogoutRevokesBoth(): void
     {
-        $session = $this->session();
-        $cookie = $this->cookie($session);
-        self::assertNotSame($cookie, $session->get(RememberSession::ID));
-        self::assertStringNotContainsString($cookie, json_encode($this->records, JSON_THROW_ON_ERROR));
+        $cookie = $this->cookie();
         $before = $this->records;
         $request = $this->request('/auth/remember', $cookie);
         $response = $this->dispatch($request, 'remember');
         self::assertSame(204, $response->getStatusCode());
-        self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
         self::assertFalse($response->hasHeader('Set-Cookie'));
         self::assertSame($before, $this->records);
-        self::assertSame(204, $this->dispatch($request, 'remember')->getStatusCode());
-        self::assertSame($before, $this->records);
-        $jwt = $response->getHeaderLine('X-Claire-Token');
-        $parsed = $this->tokens->parseSessionToken($jwt);
-        self::assertSame('user-1', $parsed['sessionData'][Auth::USERID]);
-        self::assertLessThanOrEqual(time() + 900, $parsed['expiresAt']->getTimestamp());
-        $file = $this->tokens->generateFileToken($session, 'file-1');
-        $stream = $this->tokens->generateStreamToken($session, 'thread-1', 'tab-1');
-        $batch = $this->tokens->generateResourcesToken($session, [
-            ['type' => 'file', 'fileId' => 'file-1'],
-        ], time() + 600);
-        $logout = $this->dispatch($this->request('/logout', $cookie), 'logout');
+        $first = $response->getHeaderLine('X-Claire-Token');
+        $second = $this->dispatch($request, 'remember')->getHeaderLine('X-Claire-Token');
+        self::assertNotSame($this->jwt->verify($first)->sessionId, $this->jwt->verify($second)->sessionId);
+        $logout = $this->dispatch($this->request('/logout', $cookie)->withHeader('X-Claire-Auth', 'Bearer ' . $first), 'logout');
         self::assertSame(204, $logout->getStatusCode());
-        self::assertStringContainsString('Max-Age=0', $logout->getHeaderLine('Set-Cookie'));
-        self::assertFalse($logout->hasHeader('X-Claire-Token'));
         self::assertSame([], $this->records);
-        self::assertSame(401, $this->dispatch($request, 'remember')->getStatusCode());
-        foreach ([$jwt, $file, $stream, $batch] as $token) {
-            $path = $token === $jwt ? '/history/count'
-                : ($token === $stream ? '/brain/stream' : '/files/serve/file-1');
-            $api = (new ServerRequestFactory())->createServerRequest('GET', 'https://claire.test' . $path)
-                ->withHeader('X-Claire-Auth', $token)
-                ->withQueryParams($token === $stream ? ['threadId' => 'thread-1', 'sessionId' => 'tab-1'] : []);
-            $handler = $this->createMock(RequestHandlerInterface::class);
-            $handler->expects(self::never())->method('handle');
-            self::assertSame(401, $this->middleware->process($api, $handler)->getStatusCode());
+        self::assertFalse($logout->hasHeader('X-Claire-Token'));
+        self::assertNull($this->store->read('test', $this->jwt->verify($first)->sessionId));
+        foreach ([$first, $second] as $token) {
+            self::assertSame(401, $this->dispatch($this->request('/auth/status')->withHeader('X-Claire-Auth', 'Bearer ' . $token), 'status')->getStatusCode());
         }
     }
 
-    public function testAbsoluteDeadlineIsNotExtendedByJwtOrCookieRenewal(): void
+    public function testRestorationNeverExtendsOriginalDeadline(): void
     {
-        $session = $this->session();
-        $cookie = $this->cookie($session);
-        $key = array_key_first($this->records);
-        $expires = time() + 30;
-        $this->records[$key] = json_encode(['user_id' => 'user-1', 'expires' => $expires], JSON_THROW_ON_ERROR);
+        $cookie = $this->cookie();
+        $deadline = time() + 30;
+        $this->records[array_key_first($this->records)] = json_encode(['user_id' => 'user-1', 'expires' => $deadline], JSON_THROW_ON_ERROR);
         $response = $this->dispatch($this->request('/auth/remember', $cookie), 'remember');
-        $parsed = $this->tokens->parseSessionToken($response->getHeaderLine('X-Claire-Token'));
-        self::assertSame($expires, $parsed['expiresAt']->getTimestamp());
-        $session->setStorageFromArray($parsed['sessionData']);
-        self::assertSame($expires, $this->tokens->parseSessionToken(
-            $this->tokens->generateSessionToken($session)
-        )['expiresAt']->getTimestamp());
-        self::assertSame($expires, $this->tokens->parseFileToken(
-            $this->tokens->generateFileToken($session, 'file-1')
-        )['expiresAt']);
-        $this->records[$key] = json_encode(['user_id' => 'user-1', 'expires' => time() - 1], JSON_THROW_ON_ERROR);
-        self::assertSame(401, $this->dispatch($this->request('/auth/remember', $cookie), 'remember')->getStatusCode());
+        $token = $this->jwt->verify($response->getHeaderLine('X-Claire-Token'));
+        self::assertSame($deadline, $token->expiresAt);
+        self::assertSame($deadline, $this->store->read('test', $token->sessionId)->absoluteExpiresAt);
+        self::assertSame((string) $deadline, $response->getHeaderLine('X-Session-Absolute-Expires-At'));
     }
 
-    public function testCrossOriginAndSimpleRequestsCannotRenewOrLogout(): void
+    public function testRememberDeadlinePassingDuringAcquisitionReturnsUnauthorizedWithoutCredential(): void
     {
-        $cookie = $this->cookie($this->session());
-        foreach (['remember', 'logout'] as $action) {
-            $request = $this->request($action === 'remember' ? '/auth/remember' : '/logout', $cookie);
-            foreach ([
-                $request->withMethod('GET'), $request->withoutHeader('Origin'),
-                $request->withHeader('Origin', 'null'), $request->withHeader('Origin', 'https://evil.test'),
-                $request->withHeader('Origin', 'https://claire.test.evil.test'),
-                $request->withoutHeader('X-Claire-Remember'), $request->withHeader('Sec-Fetch-Site', 'same-site'),
-            ] as $forbidden) {
-                $response = $this->dispatch($forbidden, $action);
-                self::assertSame(403, $response->getStatusCode());
-                self::assertFalse($response->hasHeader('Set-Cookie'));
-                self::assertFalse($response->hasHeader('X-Claire-Token'));
-                self::assertCount(1, $this->records);
+        $cookie = $this->cookie();
+        $deadline = time() + 30;
+        $this->records[array_key_first($this->records)] = json_encode(
+            ['user_id' => 'user-1', 'expires' => $deadline], JSON_THROW_ON_ERROR
+        );
+        $clock = new class implements \Psr\Clock\ClockInterface {
+            public int $timestamp;
+            public function now(): \DateTimeImmutable
+            {
+                return new \DateTimeImmutable()->setTimestamp($this->timestamp);
             }
-        }
+        };
+        $clock->timestamp = time();
+        $real = new InMemorySessionStore($clock);
+        $store = $this->createMock(\Semhoun\SlimSession\Storage\SessionStore::class);
+        $store->expects(self::once())->method('acquire')->willReturnCallback(
+            static function (...$arguments) use ($clock, $deadline, $real) {
+                $clock->timestamp = $deadline;
+                return $real->acquire(...$arguments);
+            }
+        );
+        $store->expects(self::never())->method('create');
+        $store->expects(self::once())->method('release')->willReturnCallback($real->release(...));
+        $this->library = new SessionMiddleware(new SessionManager($store, new SessionConfig('test'), $clock),
+            $this->jwt, new HttpConfig('header', 'https://claire.test', credentialHeader: 'X-Claire-Auth',
+                responseTokenHeader: 'X-Claire-Token'), $clock, new ResponseFactory());
+
+        $response = $this->dispatch($this->request('/auth/remember', $cookie), 'remember');
+
+        self::assertSame(401, $response->getStatusCode());
+        self::assertFalse($response->hasHeader('X-Claire-Token'));
+        self::assertStringContainsString('Max-Age=0', $response->getHeaderLine('Set-Cookie'));
     }
 
-    public function testCookieDoesNotAuthenticateArbitraryRoutesOrEmbed(): void
+    public function testStatusAbsentDoesNotCreateSessionOrCredential(): void
     {
-        $cookie = $this->cookie($this->session());
-        foreach (['/history/count', '/embed', '/auth/refresh'] as $path) {
-            $handler = $this->createMock(RequestHandlerInterface::class);
-            $handler->expects(self::once())->method('handle')->willReturnCallback(static function ($request): Response {
-                self::assertNotSame(true, $request->getAttribute('session')->get(Auth::AUTHENTICATED));
-                return new Response(401);
-            });
-            $response = $this->middleware->process($this->request($path, $cookie), $handler);
-            self::assertSame(401, $response->getStatusCode());
-        }
+        $response = $this->dispatch($this->request('/auth/status')->withMethod('GET'), 'status');
+        self::assertSame(['authenticated' => false, 'transport' => 'header'], json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR));
+        self::assertFalse($response->hasHeader('X-Claire-Token'));
     }
 
-    public function testMissingMalformedUnknownAndCorruptCookiesFailClosed(): void
+    public function testRestoreRejectsOldCredentialAndCrossOrigin(): void
     {
-        foreach ([null, '', 'bad', str_repeat('a', 64)] as $cookie) {
-            $response = $this->dispatch($this->request('/auth/remember', $cookie), 'remember');
-            self::assertSame(401, $response->getStatusCode());
+        $cookie = $this->cookie();
+        $request = $this->request('/auth/remember', $cookie);
+        foreach ([$request->withMethod('GET'), $request->withoutHeader('Origin'),
+            $request->withHeader('Origin', 'https://evil.test'), $request->withoutHeader('X-Claire-Remember'),
+            $request->withHeader('Sec-Fetch-Site', 'same-site')] as $forbidden) {
+            self::assertSame(403, $this->dispatch($forbidden, 'remember')->getStatusCode());
         }
-        $cookie = $this->cookie($this->session());
-        $this->records[array_key_first($this->records)] = '{broken';
+        self::assertSame(401, $this->dispatch($request->withHeader('X-Claire-Auth', 'expired'), 'remember')->getStatusCode());
+    }
+
+    public function testHeaderOnlyEmbedLogoutNeedsNoCookie(): void
+    {
+        $unrelatedCookie = $this->cookie();
+        $rememberRecords = $this->records;
+        $context = $this->manager->create(['claire' => [Auth::USERID => 'embed', Auth::AUTHENTICATED => true]]);
+        $context->saveAndClose();
+        $record = $context->record();
+        $token = $this->jwt->issue($record->id, $record->absoluteExpiresAt, $record->verificationSecret);
+        $response = $this->dispatch($this->request('/logout', $unrelatedCookie)->withHeader('Origin', 'https://host.test')
+            ->withoutHeader('X-Claire-Remember')->withHeader('X-Claire-Auth', 'Bearer ' . $token), 'logout');
+        self::assertSame(204, $response->getStatusCode());
+        self::assertFalse($response->hasHeader('Set-Cookie'));
+        self::assertSame($rememberRecords, $this->records);
+        self::assertNull($this->store->read('test', $record->id));
+    }
+
+    public function testLegacyRememberNamespaceCannotRestore(): void
+    {
+        self::assertSame('test:auth:remember:v2:id', RememberSession::rememberKey('test:', 'id'));
+        $cookie = str_repeat('a', 64);
+        $this->records['test:auth:remember:' . hash('sha256', $cookie)] = json_encode(['user_id' => 'user-1', 'expires' => time() + 60], JSON_THROW_ON_ERROR);
         self::assertSame(401, $this->dispatch($this->request('/auth/remember', $cookie), 'remember')->getStatusCode());
     }
 
-    public function testStorageFailureCannotIssueCookie(): void
-    {
-        $redis = $this->createStub(RedisClient::class);
-        $redis->method('setex')->willReturn(false);
-        $this->expectException(\RuntimeException::class);
-        (new RememberSession($redis, new Settings(['redis' => ['prefix' => 'test:']])))->issue($this->session());
-    }
-
-    public function testFailedRevocationIsNotReportedAsSuccessfulLogout(): void
+    public function testFailedRevocationCannotReportSuccessfulLogout(): void
     {
         $redis = $this->createStub(RedisClient::class);
         $redis->method('del')->willReturn(false);
-        $remember = new RememberSession($redis, new Settings(['redis' => ['prefix' => 'test:']]));
-        $this->expectException(\RuntimeException::class);
-        $remember->revoke(str_repeat('a', 64));
-    }
-
-    public function testBoundSessionCannotChangeUserOrDeadline(): void
-    {
-        $session = $this->session();
-        $this->cookie($session);
-        $session->set(Auth::USERID, 'another-user');
-        self::assertFalse($this->remember->valid($session));
-        $session->set(Auth::USERID, 'user-1');
-        $session->set(RememberSession::EXPIRES, time() + RememberSession::TTL + 1);
-        self::assertFalse($this->remember->valid($session));
-    }
-
-    public function testIsolatedRedisAtomicExpiryAndRevocation(): void
-    {
-        if (getenv('OIDC_ISOLATED_REDIS_TEST') !== '1') {
-            self::markTestSkipped('Explicit opt-in required for isolated Redis integration tests.');
-        }
-        $redis = new RedisClient();
-        self::assertTrue($redis->connect('127.0.0.1', 16389, 2));
-        $inspect = new \Redis();
-        self::assertTrue($inspect->connect('127.0.0.1', 16389, 2));
-        $remember = new RememberSession($redis, new Settings(['redis' => ['prefix' => 'test:']]));
-        $session = $this->session();
-        $cookie = explode(';', explode('=', $remember->issue($session), 2)[1], 2)[0];
-        $key = 'test:auth:remember:' . $session->get(RememberSession::ID);
-        try {
-            self::assertGreaterThan(0, $inspect->ttl($key));
-            self::assertLessThanOrEqual(RememberSession::TTL, $inspect->ttl($key));
-            self::assertTrue($remember->valid($session));
-            self::assertTrue($inspect->expire($key, 30));
-            self::assertNotNull($remember->find($remember->cookieId($cookie)));
-            self::assertLessThanOrEqual(30, $inspect->ttl($key));
-            $remember->revoke($cookie);
-            self::assertFalse($remember->valid($session));
-            self::assertSame(0, $inspect->exists($key));
-        } finally {
-            $inspect->del($key);
-            $inspect->close();
-            $redis->close();
-        }
+        $this->expectException(\Semhoun\SlimSession\Exception\StorageUnavailableException::class);
+        new RememberSession($redis, new Settings(['redis' => ['prefix' => 'test:']]))->revoke(str_repeat('a', 64));
     }
 }

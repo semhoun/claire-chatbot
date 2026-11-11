@@ -7,6 +7,29 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+### Added
+- **Sessions HTTP** : consultation de l'état via `GET /auth/status` et renouvellement via `POST /auth/refresh`, sans prolonger l'inactivité ; échéances d'expiration et date de renouvellement transmises par le serveur
+- **Configuration** : fenêtre de renouvellement configurable via `SESSION_REFRESH_BEFORE_EXPIRE` (3 600 secondes par défaut) et intervalle minimal via `SESSION_REFRESH_MIN_INTERVAL` (30 secondes par défaut)
+
+### Changed
+- **Authentification** : migration vers `semhoun/slim-session`, avec sessions serveur Redis sous bail, JWT de référence de 24 heures, inactivité de 24 heures et limite absolue de sept jours ; les restaurations remember restent bornées par leur échéance initiale
+- **Client web et widget** : envoi obligatoire du credential sous la forme `X-Claire-Auth: Bearer <token>`, renouvellement planifié depuis `tokenRefreshAt` plutôt que par décodage local du JWT, stockage normal versionné et credential du widget conservé uniquement en mémoire
+- **Traitements longs** : libération du bail de session avant les appels audio, la reconstruction mémoire, l'indexation RAG et les traitements de fichiers, sans modifier les snapshots des jobs ni les sessions Telegram
+
+### Fixed
+- **Déconnexion** : révocation serveur de la session courante, y compris pour le widget sans cookie remember ; un credential déjà rejeté ne bloque plus une nouvelle tentative explicite de nettoyage du cookie
+- **Renouvellement concurrent** : priorité à la déconnexion sur les refreshs en cours, regroupement des demandes simultanées et rejet des réponses tardives pour empêcher le rétablissement d'une session invalidée, sans rejeu automatique des opérations métier
+
+### Security
+- **Sessions** : l'authentification exige une session serveur vivante et un secret de vérification correspondant au JWT ; aucune émission de nouveau credential après échec de sauvegarde ou conflit de bail
+- **Fichiers et streaming** : capacités limitées à 300 secondes et aux échéances de leur session d'origine, du JWT entrant et du remember éventuel ; revalidation de la session et des autorisations des flux SSE, y compris pour les widgets sans remember
+
+### Migration
+- Déployer ensemble dépendances Composer, frontend/embed, HTTP, daemon SSE et workers ; fermer les anciens flux, régénérer les caches DI/routes et redémarrer les processus longs
+- Reconnexion obligatoire des utilisateurs et intégrateurs : anciens JWT, remember et credentials locaux non convertis ; utiliser le préfixe `Bearer` et remplacer les appels `GET /auth/refresh` par `POST /auth/refresh`
+- Redis reste indispensable à l'authentification ; le nouveau stockage de sessions utilise un namespace isolé par déploiement. Ne pas purger globalement Redis et laisser expirer les anciens remember
+- Aucune nouvelle migration SQL ; une erreur réseau de logout ne confirme pas la révocation, même si le credential local a été effacé
+
 ## [2.2.2] - 2026-11-05
 
 ### Changed

@@ -14,18 +14,16 @@ describe('frontend bootstrap', () => {
     expect(config.threadId).toBe('thread-1')
   })
 
-  it('reads and removes the initial session token from the URL', () => {
+  it('rejects and removes session credentials from the URL', () => {
     window.history.replaceState({}, '', '/chat?token=session.jwt&foo=bar')
 
-    expect(readTokensFromUrl()).toEqual({
-      sessionToken: 'session.jwt',
-    })
+    expect(() => readTokensFromUrl()).toThrow('URLs')
     expect(window.location.search).toBe('?foo=bar')
   })
 
   it('rejects and removes legacy mini-tokens from the URL', () => {
     window.history.replaceState({}, '', '/chat?minitoken=mini.jwt&foo=bar')
-    expect(() => readTokensFromUrl()).toThrow('mini-tokens')
+    expect(() => readTokensFromUrl()).toThrow('URLs')
     expect(window.location.search).toBe('?foo=bar')
   })
 

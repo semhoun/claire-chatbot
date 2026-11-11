@@ -35,7 +35,7 @@ final readonly class RememberSession
         if (! $this->redisClient->setex($this->key($id), self::TTL, json_encode([
             'user_id' => $userId, 'expires' => $expires,
         ], JSON_THROW_ON_ERROR))) {
-            throw new RuntimeException('Unable to store remember session.');
+            throw new \Semhoun\SlimSession\Exception\StorageUnavailableException('Unable to store remember session.');
         }
 
         $session->set(self::ID, $id);
@@ -84,9 +84,14 @@ final readonly class RememberSession
 
     public function revoke(mixed $token): void
     {
-        $id = $this->cookieId($token);
-        if ($id !== null && $this->redisClient->del($this->key($id)) === false) {
-            throw new RuntimeException('Unable to revoke remember session.');
+        $this->revokeId($this->cookieId($token));
+    }
+
+    public function revokeId(mixed $id): void
+    {
+        if (is_string($id) && preg_match('/^[a-f0-9]{64}$/D', $id)
+            && $this->redisClient->del($this->key($id)) === false) {
+            throw new \Semhoun\SlimSession\Exception\StorageUnavailableException('Unable to revoke remember session.');
         }
     }
 
@@ -100,14 +105,14 @@ final readonly class RememberSession
         $uri = $request->getUri();
         return $request->getMethod() === 'POST'
             && $uri->getScheme() === 'https'
-            && $request->getHeaderLine('Origin') === 'https://' . $uri->getAuthority()
+            && $request->getHeaderLine('Origin') === $this->settings->get('session.canonical_origin')
             && $request->getHeaderLine('X-Claire-Remember') === '1'
             && in_array($request->getHeaderLine('Sec-Fetch-Site'), ['', 'same-origin'], true);
     }
 
     public static function rememberKey(string $prefix, string $id): string
     {
-        return $prefix . 'auth:remember:' . $id;
+        return $prefix . 'auth:remember:v2:' . $id;
     }
 
     public static function validRecord(mixed $data, int $now): bool

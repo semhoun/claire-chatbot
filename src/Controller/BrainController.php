@@ -11,6 +11,7 @@ use App\Services\Audio\AudioServiceInterface;
 use App\Services\ChatGenerationBusyException;
 use App\Services\ChatStreamPublisher;
 use App\Services\Queue\QueueDispatcherInterface;
+use App\Services\Session\HttpSession;
 use App\Services\Session\Trait\SessionFromRequest;
 use App\Services\Settings;
 use Doctrine\ORM\EntityManagerInterface;
@@ -84,6 +85,11 @@ final readonly class BrainController
             return $response->withStatus(409);
         }
 
+        $sessionSnapshot = $session->all();
+        if ($session instanceof HttpSession) {
+            $session->saveAndClose();
+        }
+
         $messageId = uniqid('assistant-message-', true);
         $attachments = $this->extractAttachments($request, $user, includeStoredFiles: true);
         $chatGenerationState = $this->chatStreamPublisher->generationState();
@@ -102,7 +108,7 @@ final readonly class BrainController
                     'submissionId' => $submissionId,
                     'attachments' => $attachments,
                     'message' => $userStr,
-                    'session' => $session->all(),
+                    'session' => $sessionSnapshot,
                 ],
                 $this->settings->get('queue.defaultQueue')
             );

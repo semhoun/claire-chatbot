@@ -20,25 +20,8 @@ export function readTokensFromUrl(): { sessionToken?: string } {
     url.searchParams.delete('minitoken')
     window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`)
   }
-  if (miniToken || (sessionToken && jwtAudience(sessionToken) === 'minitoken')) {
-    throw new Error('Legacy mini-tokens are no longer supported. Authenticate with a session token.')
+  if (miniToken || sessionToken) {
+    throw new Error('Session credentials in URLs are not supported. Authenticate through SSO.')
   }
   return sessionToken ? { sessionToken } : {}
-}
-
-export function jwtAudience(token: string): 'session' | 'minitoken' | null {
-  try {
-    const part = token.split('.')[1]
-    if (!part) return null
-    const base64 = part.replace(/-/g, '+').replace(/_/g, '/')
-    const payload = JSON.parse(atob(base64 + '==='.slice((base64.length + 3) % 4))) as {
-      aud?: unknown
-    }
-    const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud]
-    if (audiences.includes('session')) return 'session'
-    if (audiences.includes('minitoken')) return 'minitoken'
-    return null
-  } catch {
-    return null
-  }
 }

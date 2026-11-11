@@ -59,7 +59,7 @@ final readonly class AuthMiddleware implements MiddlewareInterface
 
         $session = $request->getAttribute('session');
         if (! $session instanceof SessionInterface) {
-            return true;
+            return false;
         }
 
         return $this->auth->isAuthenticated($session);
