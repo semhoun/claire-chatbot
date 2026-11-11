@@ -7,6 +7,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [2.2.3] - 2026-11-11
+
 ### Added
 - **Lecture vocale** : commande pause/reprise distincte de l'arrêt, conservant la position du segment courant et les segments suivants dans les interfaces normale et embarquée
 - **Sessions HTTP** : consultation de l'état via `GET /auth/status` et renouvellement via `POST /auth/refresh`, sans prolonger l'inactivité ; échéances d'expiration et date de renouvellement transmises par le serveur
@@ -777,7 +779,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ---
 
-[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.2.2...HEAD
+[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.2.3...HEAD
+[2.2.3]: https://github.com/semhoun/claire-chatbot/compare/2.2.2...2.2.3
 [2.2.2]: https://github.com/semhoun/claire-chatbot/compare/2.2.1...2.2.2
 [2.2.1]: https://github.com/semhoun/claire-chatbot/compare/2.2.0...2.2.1
 [2.2.0]: https://github.com/semhoun/claire-chatbot/compare/2.1.2...2.2.0
