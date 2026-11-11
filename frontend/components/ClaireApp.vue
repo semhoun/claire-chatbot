@@ -95,6 +95,8 @@ const audioVoice = ref(props.config.audioVoice)
 const recording = ref(false)
 const transcribing = ref(false)
 const playingMessageId = ref<string | null>(null)
+const playbackPaused = ref(false)
+watch(playingMessageId, () => { playbackPaused.value = false }, { flush: 'sync' })
 const readyAudio = reactive(new Map<string, Blob[]>())
 const partialAudio = new Map<string, { requestId: string, count: number, parts: Map<number, Blob> }>()
 const pendingAudio = reactive(new Set<string>())
@@ -174,6 +176,7 @@ let destroyed = false
 let contextGeneration = 0
 let connectionGeneration = 0
 let playbackGeneration = 0
+let pauseGeneration = 0
 let audioGeneration = 0
 let reconnectDelay = 1500
 const protectedLinks = new Map<HTMLAnchorElement, { timer: number | null }>()
@@ -1013,6 +1016,30 @@ async function toggleSpeech(action: HTMLElement): Promise<void> {
   await playSpeech(messageId, audio)
 }
 
+async function togglePlaybackPause(action: HTMLElement): Promise<void> {
+  const messageId = action.dataset.audioMessageId
+  if (!audioEnabled.value || !messageId || playingMessageId.value !== messageId) return
+  const attempt = ++pauseGeneration
+  if (!playbackPaused.value) {
+    playbackPaused.value = true
+    browserAudio.pausePlayback()
+    return
+  }
+  const context = captureContext()
+  const generation = playbackGeneration
+  playbackPaused.value = false
+  try {
+    await browserAudio.resumePlayback()
+  } catch (error) {
+    if (!context() || generation !== playbackGeneration || attempt !== pauseGeneration
+      || playingMessageId.value !== messageId || !audioEnabled.value) return
+    console.error(error)
+    browserAudio.stopPlayback()
+    playingMessageId.value = null
+    notify('Le navigateur n’a pas pu lire le fichier audio généré.', 'error')
+  }
+}
+
 async function playSpeech(messageId: string, audio: Blob[]): Promise<void> {
   if (!audioEnabled.value || !findMessage(messageId)) return
   const context = captureContext()
@@ -1020,6 +1047,7 @@ async function playSpeech(messageId: string, audio: Blob[]): Promise<void> {
   const current = () => context() && generation === playbackGeneration
     && audioEnabled.value && playingMessageId.value === messageId && findMessage(messageId) !== null
   try {
+    playbackPaused.value = false
     playingMessageId.value = messageId
     await browserAudio.playReady(
       audio,
@@ -1408,6 +1436,7 @@ async function changeAudioDictationMode(): Promise<void> {
 }
 
 async function changeAudioVoice(): Promise<void> {
+  playbackGeneration++
   browserAudio.stopPlayback()
   playingMessageId.value = null
   await postSetting('/config/audio', { voice: audioVoice.value })
@@ -1452,6 +1481,12 @@ async function logout(): Promise<void> {
 
 function onRootClick(event: MouseEvent): void {
   const target = event.target as Element
+  const pauseAction = target.closest<HTMLElement>('[data-audio-pause]')
+  if (pauseAction !== null) {
+    event.preventDefault()
+    void togglePlaybackPause(pauseAction)
+    return
+  }
   const audioAction = target.closest<HTMLElement>('[data-audio-listen]')
   if (audioAction !== null) {
     event.preventDefault()
@@ -1599,7 +1634,7 @@ onBeforeUnmount(() => {
           </div>
         </nav>
         <section class="claire-chat-panel"><div class="claire-chat-shell">
-          <main ref="chatBodyElement" class="claire-chat-body"><div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :audio-enabled="audioEnabled" :playing="playingMessageId" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div><button id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" aria-label="Descendre au dernier message" @click="scrollToBottom"><ClaireIcon name="arrow-down" /></button></main>
+          <main ref="chatBodyElement" class="claire-chat-body"><div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :audio-enabled="audioEnabled" :playing="playingMessageId" :paused="playbackPaused" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div><button id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" aria-label="Descendre au dernier message" @click="scrollToBottom"><ClaireIcon name="arrow-down" /></button></main>
           <footer class="claire-chat-input">
             <p v-if="stopRequested || generationStopped" class="claire-turn-notice" role="status">{{ stopRequested ? 'Arrêt demandé. Un outil en cours peut encore se terminer ; ses effets ne sont pas annulés.' : 'Génération arrêtée. Le texte partiel a été conservé.' }}</p>
             <div v-if="generationError || failedDraft" class="claire-is-visible claire-turn-notice" id="claire-history-tooltip-banner" data-variant="error" role="alert"><span v-if="generationError">Désolé, une erreur est survenue lors du traitement de votre message.</span><span v-else>Un message échoué et ses pièces jointes peuvent être restaurés.</span>
@@ -1639,7 +1674,7 @@ onBeforeUnmount(() => {
               </svg>
             </button>
           </header>
-          <main ref="chatBodyElement" class="claire-chat-body"><div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :audio-enabled="audioEnabled" :playing="playingMessageId" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div><button id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" aria-label="Descendre au dernier message" @click="scrollToBottom"><ClaireIcon name="arrow-down" /></button></main>
+          <main ref="chatBodyElement" class="claire-chat-body"><div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :audio-enabled="audioEnabled" :playing="playingMessageId" :paused="playbackPaused" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div><button id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" aria-label="Descendre au dernier message" @click="scrollToBottom"><ClaireIcon name="arrow-down" /></button></main>
           <footer class="claire-chat-input">
             <p v-if="stopRequested || generationStopped" class="claire-turn-notice" role="status">{{ stopRequested ? 'Arrêt demandé. Un outil en cours peut encore se terminer ; ses effets ne sont pas annulés.' : 'Génération arrêtée. Le texte partiel a été conservé.' }}</p>
             <div v-if="generationError || failedDraft" class="claire-is-visible claire-turn-notice" id="claire-history-tooltip-banner" data-variant="error" role="alert"><span v-if="generationError">Désolé, une erreur est survenue lors du traitement de votre message.</span><span v-else>Un message échoué et ses pièces jointes peuvent être restaurés.</span>

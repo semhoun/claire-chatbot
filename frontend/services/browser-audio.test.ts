@@ -4,6 +4,153 @@ import { BrowserAudio } from './browser-audio'
 import { SessionClient } from './session-client'
 
 describe('BrowserAudio', () => {
+  it('pauses and resumes the same segment at its current position without losing the remaining sequence', async () => {
+    const players: Player[] = []
+    class Player {
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      currentTime = 0
+      pause = vi.fn()
+      play = vi.fn().mockResolvedValue(undefined)
+      constructor(public src: string) { players.push(this) }
+    }
+    vi.stubGlobal('Audio', Player)
+    const create = vi.fn((blob: Blob) => `blob:${blob.size}`)
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = create
+      static revokeObjectURL = revoke
+    })
+    const client = new SessionClient('', 120, 30)
+    const audio = new BrowserAudio(client, 300)
+    const ended = vi.fn()
+    await audio.playReady([new Blob(['first']), new Blob(['second'])], ended)
+    players[0].currentTime = 1.25
+
+    audio.pausePlayback()
+
+    expect(players[0].pause).toHaveBeenCalledOnce()
+    expect(players[0].currentTime).toBe(1.25)
+    expect(players[0].src).toBe('blob:5')
+    expect(revoke).not.toHaveBeenCalled()
+    expect(ended).not.toHaveBeenCalled()
+    await audio.resumePlayback()
+    expect(players).toHaveLength(1)
+    expect(players[0].currentTime).toBe(1.25)
+    expect(players[0].play).toHaveBeenCalledTimes(2)
+    expect(create).toHaveBeenCalledOnce()
+    players[0].onended?.()
+    expect(players[0].src).toBe('blob:6')
+    expect(players[0].play).toHaveBeenCalledTimes(3)
+    players[0].onended?.()
+    expect(ended).toHaveBeenCalledExactlyOnceWith()
+    expect(revoke.mock.calls.map(([url]) => url)).toEqual(['blob:5', 'blob:6'])
+    audio.destroy()
+    client.destroy()
+  })
+
+  it('does not autoplay the next part when an ended event races with pause', async () => {
+    let player!: Player
+    class Player {
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      pause = vi.fn()
+      play = vi.fn().mockResolvedValue(undefined)
+      constructor(public src: string) { player = this }
+    }
+    vi.stubGlobal('Audio', Player)
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn((blob: Blob) => `blob:${blob.size}`)
+      static revokeObjectURL = vi.fn()
+    })
+    const client = new SessionClient('', 120, 30)
+    const audio = new BrowserAudio(client, 300)
+    const ended = vi.fn()
+    await audio.playReady([new Blob(['a']), new Blob(['bb'])], ended)
+    audio.pausePlayback()
+    player.onended?.()
+    expect(player.src).toBe('blob:2')
+    expect(player.play).toHaveBeenCalledOnce()
+    expect(ended).not.toHaveBeenCalled()
+    await audio.resumePlayback()
+    expect(player.play).toHaveBeenCalledTimes(2)
+    player.onended?.()
+    expect(ended).toHaveBeenCalledExactlyOnceWith()
+    audio.destroy()
+    client.destroy()
+  })
+
+  it('ignores the rejection of a play attempt interrupted by pause even after resume', async () => {
+    let player!: Player
+    let reject!: (error: Error) => void
+    class Player {
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      pause = vi.fn()
+      play = vi.fn(() => this.play.mock.calls.length === 1
+        ? new Promise<void>((_, fail) => { reject = fail }) : Promise.resolve())
+      constructor(public src: string) { player = this }
+    }
+    vi.stubGlobal('Audio', Player)
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn().mockReturnValue('blob:audio')
+      static revokeObjectURL = revoke
+    })
+    const client = new SessionClient('', 120, 30)
+    const audio = new BrowserAudio(client, 300)
+    const ended = vi.fn()
+    const pending = audio.playReady(new Blob(['audio']), ended)
+    audio.pausePlayback()
+    await audio.resumePlayback()
+    reject(new DOMException('Paused', 'AbortError'))
+    await expect(pending).resolves.toBeUndefined()
+    expect(player.src).toBe('blob:audio')
+    expect(revoke).not.toHaveBeenCalled()
+    expect(ended).not.toHaveBeenCalled()
+    player.onended?.()
+    expect(ended).toHaveBeenCalledOnce()
+    audio.destroy()
+    client.destroy()
+  })
+
+  it.each(['pause', 'stop', 'replace', 'destroy', 'fail'] as const)(
+    'handles a rejected resume safely after %s', async outcome => {
+      const players: Player[] = []
+      let reject!: (error: Error) => void
+      class Player {
+        onended: (() => void) | null = null
+        onerror: (() => void) | null = null
+        pause = vi.fn()
+        play = vi.fn(() => this.play.mock.calls.length === 2
+          ? new Promise<void>((_, fail) => { reject = fail }) : Promise.resolve())
+        constructor(public src: string) { players.push(this) }
+      }
+      vi.stubGlobal('Audio', Player)
+      vi.stubGlobal('URL', class extends URL {
+        static createObjectURL = vi.fn().mockReturnValue('blob:audio')
+        static revokeObjectURL = vi.fn()
+      })
+      const client = new SessionClient('', 120, 30)
+      const audio = new BrowserAudio(client, 300)
+      const ended = vi.fn()
+      await audio.playReady(new Blob(['old']), ended)
+      audio.pausePlayback()
+      const resumed = audio.resumePlayback()
+      if (outcome === 'pause') audio.pausePlayback()
+      if (outcome === 'stop') audio.stopPlayback()
+      if (outcome === 'replace') await audio.playReady(new Blob(['new']), ended)
+      if (outcome === 'destroy') audio.destroy()
+      reject(new DOMException('Resume failed', 'NotAllowedError'))
+      if (outcome === 'fail') await expect(resumed).rejects.toMatchObject({ name: 'NotAllowedError' })
+      else await expect(resumed).resolves.toBeUndefined()
+      if (outcome === 'replace') expect(players[1].pause).not.toHaveBeenCalled()
+      expect(ended).not.toHaveBeenCalled()
+      audio.destroy()
+      client.destroy()
+    },
+  )
+
   it.each(['complete', 'stop', 'decode', 'reject'] as const)('plays ordered independent blobs on one element and handles %s', async outcome => {
     const players: Player[] = []
     let rejectSecond!: (error: Error) => void

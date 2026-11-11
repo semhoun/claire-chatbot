@@ -534,6 +534,8 @@ Dans le chat, les textes longs sont nettoyés du Markdown puis découpés en seg
 
 Chaque événement `chat.audio.ready` contient un segment Base64, le même `audioRequestId`, un `chunkIndex` commençant à zéro et le nombre total `chunkCount`. Le client attend tous les segments, ignore les doublons, puis les lit successivement dans l'ordre, sans concaténer les fichiers MP3. Une erreur de segment termine la demande et invalide ses autres segments. Le bouton reste désactivé pendant la génération, puis la lecture démarre si le navigateur l'autorise. Déployer ensemble HTTP, workers et frontend/embed pour ce protocole.
 
+Pendant la lecture, une commande pause/reprise conserve la position dans le segment courant et la suite de la séquence. L'arrêt reste disponible séparément, y compris pendant la pause ; une nouvelle lecture après arrêt repart du début sans régénérer l'audio déjà reçu.
+
 ## Architecture
 
 ```text

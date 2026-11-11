@@ -14,6 +14,8 @@ export class BrowserAudio {
   private destroyed = false
   private player: HTMLAudioElement | null = null
   private objectUrl: string | null = null
+  private playbackPaused = false
+  private playbackOperation = 0
 
   public constructor(
     private readonly client: SessionClient,
@@ -156,6 +158,7 @@ export class BrowserAudio {
     let activePart = -1
     const playPart = async (index: number): Promise<void> => {
       activePart = index
+      const operation = ++this.playbackOperation
       const current = () => this.player === player && activePart === index
       player.onended = () => {
         if (!current()) return
@@ -178,9 +181,9 @@ export class BrowserAudio {
         }
         this.objectUrl = URL.createObjectURL(sequence[index])
         player.src = this.objectUrl
-        await player.play()
+        if (!this.playbackPaused) await player.play()
       } catch (error) {
-        if (!current()) return
+        if (!current() || operation !== this.playbackOperation) return
         this.stopPlayback()
         onEnded(error instanceof Error ? error : new Error('Audio playback failed'))
       }
@@ -188,7 +191,31 @@ export class BrowserAudio {
     await playPart(0)
   }
 
+  public pausePlayback(): void {
+    if (this.player === null) return
+    this.playbackOperation++
+    this.playbackPaused = true
+    this.player.pause()
+  }
+
+  public async resumePlayback(): Promise<void> {
+    if (this.destroyed) throw new DOMException('Audio destroyed', 'AbortError')
+    const player = this.player
+    if (player === null || !this.playbackPaused) return
+    this.playbackPaused = false
+    const operation = ++this.playbackOperation
+    try {
+      await player.play()
+    } catch (error) {
+      if (this.player !== player || operation !== this.playbackOperation) return
+      this.stopPlayback()
+      throw error
+    }
+  }
+
   public stopPlayback(): void {
+    this.playbackOperation++
+    this.playbackPaused = false
     if (this.player !== null) {
       const player = this.player
       this.player = null

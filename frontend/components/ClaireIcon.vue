@@ -23,6 +23,7 @@ type IconName =
   | 'check'
   | 'chevron-down'
   | 'play'
+  | 'pause'
   | 'stop'
   | 'refresh'
 
@@ -33,6 +34,7 @@ const paths: Record<IconName, string> = {
   check: 'M5 12l4 4L19 6',
   'chevron-down': 'M8 10l4 4 4-4',
   play: 'M8 5v14l11-7z',
+  pause: 'M8 5v14M16 5v14',
   stop: 'M7 7h10v10H7z',
   refresh: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',

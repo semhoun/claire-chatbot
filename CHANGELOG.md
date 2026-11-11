@@ -8,6 +8,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ## [Unreleased]
 
 ### Added
+- **Lecture vocale** : commande pause/reprise distincte de l'arrêt, conservant la position du segment courant et les segments suivants dans les interfaces normale et embarquée
 - **Sessions HTTP** : consultation de l'état via `GET /auth/status` et renouvellement via `POST /auth/refresh`, sans prolonger l'inactivité ; échéances d'expiration et date de renouvellement transmises par le serveur
 - **Configuration** : fenêtre de renouvellement configurable via `SESSION_REFRESH_BEFORE_EXPIRE` (3 600 secondes par défaut) et intervalle minimal via `SESSION_REFRESH_MIN_INTERVAL` (30 secondes par défaut)
 
