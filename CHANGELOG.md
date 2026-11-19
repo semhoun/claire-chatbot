@@ -7,6 +7,16 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [2.2.4] - 2026-11-19
+
+### Fixed
+- **Démarrage en production** : remplacement de la factory fléchée de configuration des sessions par une closure classique pour éviter que PHP-DI interprète l'argument nommé `namespace:` comme une déclaration de namespace et perde les imports des factories suivantes ; correction de l'erreur fatale lors de la résolution de l'EntityManager Doctrine
+- **Tests** : ajout d'un test du conteneur DI compilé couvrant les configurations de session et HTTP ainsi que les dépendances Doctrine
+
+### Migration
+- Déployer l'image corrigée en recréant le conteneur ; le cache DI est généré au démarrage, pas pendant le build Docker. Si le cache est conservé par un montage personnalisé, supprimer `var/cache/container/CompiledContainer.php` avant de redémarrer les processus
+- Aucune nouvelle migration SQL
+
 ## [2.2.3] - 2026-11-11
 
 ### Added
@@ -779,7 +789,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ---
 
-[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.2.3...HEAD
+[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.2.4...HEAD
+[2.2.4]: https://github.com/semhoun/claire-chatbot/compare/2.2.3...2.2.4
 [2.2.3]: https://github.com/semhoun/claire-chatbot/compare/2.2.2...2.2.3
 [2.2.2]: https://github.com/semhoun/claire-chatbot/compare/2.2.1...2.2.2
 [2.2.1]: https://github.com/semhoun/claire-chatbot/compare/2.2.0...2.2.1

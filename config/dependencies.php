@@ -41,12 +41,14 @@ use Symfony\Component\Cache\Adapter\PhpFilesAdapter;
 
 return [
     \Psr\Clock\ClockInterface::class => DI\get(\Semhoun\SlimSession\Clock\SystemClock::class),
-    \Semhoun\SlimSession\SessionConfig::class => static fn (Settings $settings): \Semhoun\SlimSession\SessionConfig
-        => new \Semhoun\SlimSession\SessionConfig(
+    // Keep a regular closure: the compiler misreads namespace: in arrow functions.
+    \Semhoun\SlimSession\SessionConfig::class => static function (Settings $settings): \Semhoun\SlimSession\SessionConfig {
+        return new \Semhoun\SlimSession\SessionConfig(
             namespace: $settings->get('session.namespace'),
             idleLifetime: $settings->get('session.idle_lifetime'),
             absoluteLifetime: $settings->get('session.absolute_lifetime'),
-        ),
+        );
+    },
     \Semhoun\SlimSession\Http\HttpConfig::class => static fn (Settings $settings): \Semhoun\SlimSession\Http\HttpConfig
         => new \Semhoun\SlimSession\Http\HttpConfig(
             transport: 'header', canonicalOrigin: $settings->get('session.canonical_origin'),
