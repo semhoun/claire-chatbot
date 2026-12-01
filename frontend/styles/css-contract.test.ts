@@ -276,10 +276,12 @@ describe('common CSS contract', () => {
     }
     const pairs = [
       ['text-primary', 'surface-chat'], ['text-secondary', 'surface-chat'],
-      ['text-primary', 'panel-background'], ['text-secondary', 'field-background'],
+      ['text-primary', 'panel-background'], ['text-secondary', 'field-background'], ['placeholder', 'field-background'],
       ['bubble-received-text', 'bubble-received-background'], ['bubble-received-meta', 'bubble-received-background'],
       ['bubble-sent-text', 'bubble-sent-background'], ['bubble-sent-meta', 'bubble-sent-background'],
       ['control-primary-text', 'control-primary-background'], ['control-send-text', 'control-send-background'],
+      ['control-text', 'control-background'], ['text-primary', 'control-background'],
+      ['control-text', 'control-hover'], ['text-primary', 'control-hover'],
       ['danger-on', 'danger'], ['danger-text', 'panel-background'], ['success-text', 'panel-background'],
       ['text-primary', 'surface-code'], ['text-secondary', 'surface-code'],
       ['accent-light', 'surface-code'], ['success-text', 'surface-code'], ['danger-text', 'surface-code'],
@@ -294,6 +296,12 @@ describe('common CSS contract', () => {
         const b = luminance(stop)
         expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), `${name}: ${foreground} on ${background} (${stop})`).toBeGreaterThanOrEqual(4.5)
       }
+    }
+  })
+
+  it.each(Object.keys(presets))('%s defines its own secondary control and received metadata colors', name => {
+    for (const token of ['control-background', 'control-hover', 'control-text', 'bubble-received-meta']) {
+      expect(presets[name]!.tokens).toHaveProperty(`--claire-${token}`)
     }
   })
 

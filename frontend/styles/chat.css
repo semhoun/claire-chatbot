@@ -431,6 +431,7 @@
 }
 .claire-chat-input__field::placeholder {
     color: var(--claire-placeholder);
+    opacity: 1;
     white-space: nowrap;
     text-overflow: ellipsis;
 }

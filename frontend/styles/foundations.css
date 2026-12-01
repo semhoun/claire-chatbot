@@ -19,7 +19,7 @@
     --claire-background: #000000;
     --claire-header-bg: #301949;
     --claire-input-bar-bg: #29143c;
-    --claire-placeholder: #eadff2;
+    --claire-placeholder: var(--claire-text-secondary);
     --claire-focus-ring: #ffb5ef;
     --claire-public-auth-accent-light: #65dcff;
     --claire-public-auth-accent-text: #08202a;

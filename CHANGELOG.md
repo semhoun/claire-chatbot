@@ -18,6 +18,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Navigation au clavier** : le focus entre dans le menu en pleine page à l'ouverture et revient à son bouton à la fermeture. Les panneaux indiquent leur état ouvert ou fermé.
 - **Brouillons et dictée** : une confirmation protège la saisie et les pièces jointes avant leur abandon ou leur remplacement. La dictée n'écrase plus le texte saisi et la touche Entrée n'envoie pas de message pendant une composition IME.
 - **Appels d'outils** : les points de chargement restent dans la bulle de réponse, même avant l'arrivée du texte.
+- **Thèmes du chat web et du widget** : le bouton de menu, les autres commandes secondaires et les horodatages des réponses suivent désormais la palette des thèmes `dark`, `neon` et `romantic`. Les voiles des panneaux et des dialogues sont aussi adaptés à `neon`.
+- **Contraste de la saisie** : le texte indicatif « Votre message… » utilise la couleur de texte secondaire du thème actif, sans atténuation par le navigateur.
 
 ## [2.2.4] - 2026-11-19
 
