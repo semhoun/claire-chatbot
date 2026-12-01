@@ -119,7 +119,32 @@
     margin-inline: auto;
 }
 
-/* The current component has no scroll-position toggle; retain its hidden hook. */
+/* Only the sibling lives outside the scrollport; visibility is driven by markup. */
 .claire-scroll-down-button {
-    display: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: flex-end;
+    flex-shrink: 0;
+    gap: var(--claire-space-2);
+    max-width: calc(100% - var(--claire-chat-gutter) - var(--claire-chat-gutter));
+    min-height: var(--claire-control-size);
+    margin-block: var(--claire-space-1) var(--claire-space-2);
+    margin-inline-end: max(var(--claire-chat-gutter), calc((100% - var(--claire-reading-width)) / 2));
+    padding: var(--claire-space-1) var(--claire-space-3);
+    border: var(--claire-border-width) solid var(--claire-border-strong);
+    border-radius: var(--claire-radius-pill);
+    background: var(--claire-control-background);
+    color: var(--claire-control-text);
+    font-size: var(--claire-text-sm);
+    cursor: pointer;
+}
+.claire-scroll-down-button:not(:disabled):hover {
+    background: var(--claire-control-hover);
+    border-color: var(--claire-accent-border-strong);
+}
+.claire-scroll-down-button svg {
+    flex-shrink: 0;
+    width: var(--claire-icon-size);
+    height: var(--claire-icon-size);
 }

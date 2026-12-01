@@ -7,6 +7,18 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+### Added
+- **Chargement du chat** : une bulle « Chargement de la conversation… » s'affiche dans le fil en attendant les premières données. Le message d'accueil de l'assistant apparaît ensuite directement dans la conversation, sans écran intermédiaire.
+
+### Changed
+- **Chat web et widget** : sur les petits écrans, le champ de saisie occupe sa propre ligne et les commandes restent visibles pendant la frappe. Les réponses longues sont plus aérées et les titres Markdown plus faciles à distinguer, dans les six thèmes.
+- **Lecture du fil** : le défilement automatique ne ramène plus en bas pendant la relecture. Le bouton « Revenir au dernier message » permet de reprendre le suivi.
+
+### Fixed
+- **Navigation au clavier** : le focus entre dans le menu en pleine page à l'ouverture et revient à son bouton à la fermeture. Les panneaux indiquent leur état ouvert ou fermé.
+- **Brouillons et dictée** : une confirmation protège la saisie et les pièces jointes avant leur abandon ou leur remplacement. La dictée n'écrase plus le texte saisi et la touche Entrée n'envoie pas de message pendant une composition IME.
+- **Appels d'outils** : les points de chargement restent dans la bulle de réponse, même avant l'arrivée du texte.
+
 ## [2.2.4] - 2026-11-19
 
 ### Fixed

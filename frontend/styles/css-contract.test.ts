@@ -77,23 +77,28 @@ describe('common CSS contract', () => {
     expect(declarations('embed.css', '.claire-app[data-mode="embed"]')).toMatchObject({ background: 'transparent', 'pointer-events': 'none' })
   })
 
-  it('keeps empty-composer upload and undo controls available at narrow widths', () => {
-    const responsive = roots.find(root => root.source?.input.file?.endsWith('/responsive.css'))!
-    responsive.walkRules(rule => {
+  it('keeps composer commands visible while typing and puts the field on its own row in narrow chats', () => {
+    for (const root of roots) root.walkRules(rule => {
       if (!/\.claire-chat-(?:input|icon-btn)/.test(rule.selector)) return
+      expect(rule.selector).not.toContain('.claire-chat-input__form--typing')
       rule.walkDecls(declaration => {
         expect(`${declaration.prop}: ${declaration.value}`).not.toMatch(/^(?:display: none|visibility: hidden|opacity: 0)$/)
       })
     })
-    const chat = roots.find(root => root.source?.input.file?.endsWith('/chat.css'))!
-    chat.walkRules(rule => {
-      if (!rule.selector.includes('.claire-chat-input__toggleable')) return
-      rule.walkDecls('display', declaration => {
-        if (declaration.value !== 'none') return
-        expect(rule.selector).toContain('.claire-chat-input__form--typing')
-        expect(rule.selector).toContain(':not(.claire-chat-icon-btn--upload)')
+    const responsive = roots.find(root => root.source?.input.file?.endsWith('/responsive.css'))!
+    const layouts: string[][] = []
+    responsive.walkAtRules('container', container => {
+      if (!container.params.startsWith('claire-chat ')) return
+      container.walkRules(/^\.claire-chat-input__form(?:$|:has\()/, rule => {
+        rule.walkDecls('grid-template-areas', declaration => {
+          layouts.push([...declaration.value.matchAll(/"([^"]+)"/g)].map(row => row[1]!))
+        })
       })
     })
+    expect(layouts).toEqual([
+      ['field field field field', 'upload mic . actions'],
+      ['files files files files', 'field field field field', 'upload mic . actions'],
+    ])
   })
 
   it('truncates empty composer placeholders without disabling multiline input', () => {

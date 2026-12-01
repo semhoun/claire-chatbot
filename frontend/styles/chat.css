@@ -30,7 +30,15 @@
     background: var(--claire-bubble-sent-background);
     color: var(--claire-bubble-sent-text);
 }
-.claire-message--tools-only .claire-message__bubble {
+.claire-message--received:not(.claire-message--tools-only, [role="alert"]) {
+    max-width: min(100%, 70ch);
+}
+.claire-message--received:not(.claire-message--tools-only, [role="alert"]) .claire-message__bubble {
+    padding-block: var(--claire-space-3);
+    border-inline-start: 3px solid var(--claire-accent-border-strong);
+    box-shadow: none;
+}
+.claire-message--tools-only .claire-message__bubble:not(:has(> [data-role="claire-assistant-loader"])) {
     padding: 0;
     border: 0;
     border-radius: 0;
@@ -94,6 +102,34 @@
 .claire-message__text :where(h1, h2, h3, h4) {
     font-size: var(--claire-text-lg);
     margin-block: var(--claire-space-3) var(--claire-space-2);
+}
+.claire-message--received .claire-message__text {
+    line-height: max(1.6, var(--claire-line-height));
+}
+.claire-message--received .claire-message__text > :where(p, ul, ol) {
+    margin-block: 0 var(--claire-space-3);
+}
+.claire-message--received .claire-message__text :where(h1, h2, h3, h4, h5, h6) {
+    margin-block: var(--claire-space-5) var(--claire-space-2);
+    font-family: var(--claire-font-heading);
+    font-size: var(--claire-text-base);
+    font-weight: var(--claire-weight-semibold);
+    line-height: 1.3;
+}
+.claire-message--received .claire-message__text :where(h1, h2) {
+    font-size: var(--claire-text-lg);
+}
+.claire-message--received .claire-message__text :where(h1) {
+    font-size: calc(1.2 * var(--claire-text-lg));
+}
+.claire-message--received .claire-message__text :where(h5, h6) {
+    font-size: var(--claire-text-md);
+}
+.claire-message--received .claire-message__text > :first-child {
+    margin-block-start: 0;
+}
+.claire-message--received .claire-message__text > :last-child {
+    margin-block-end: 0;
 }
 .claire-message__text blockquote {
     margin-inline: 0;
@@ -253,6 +289,10 @@
 .claire-message__subbubble--toolcall:has(.claire-toolcall[open]) {
     display: block;
 }
+.claire-toolcall[open] .claire-toolscall-data {
+    padding-block-start: var(--claire-space-1);
+    border-block-start: var(--claire-border-width) solid var(--claire-border);
+}
 .claire-toolcall {
     min-width: 0;
     width: 100%;
@@ -325,6 +365,19 @@
 .claire-typing-indicator__dot:nth-child(3) {
     animation-delay: 400ms;
 }
+.claire-stream-status {
+    align-self: flex-start;
+}
+.claire-stream-status .claire-message__bubble {
+    display: flex;
+    align-items: center;
+    gap: var(--claire-space-2);
+    font-size: var(--claire-text-sm);
+}
+.claire-stream-status .claire-typing-indicator {
+    flex-shrink: 0;
+    padding: 0;
+}
 
 .claire-chat-input {
     flex-shrink: 0;
@@ -390,9 +443,6 @@
     display: flex;
     gap: var(--claire-space-1);
 }
-.claire-chat-input__form--typing .claire-chat-input__toggleable:not(.claire-chat-icon-btn--upload) {
-    display: none;
-}
 .claire-chat-icon-btn {
     display: inline-flex;
     align-items: center;
@@ -413,12 +463,13 @@
 .claire-chat-icon-btn:not(:disabled):not([aria-disabled="true"]):hover {
     background: var(--claire-control-hover);
 }
-.claire-chat-icon-btn[type="submit"] {
+/* Send and stop alternate in the same primary action slot. */
+.claire-chat-input__actions > .claire-chat-icon-btn:last-child {
     background: var(--claire-control-send-background);
     color: var(--claire-control-send-text);
     box-shadow: var(--claire-control-shadow);
 }
-.claire-chat-icon-btn[type="submit"]:not(:disabled):hover {
+.claire-chat-input__actions > .claire-chat-icon-btn:last-child:not(:disabled):hover {
     background: var(--claire-control-send-background);
     filter: brightness(1.08);
 }
@@ -442,6 +493,7 @@
     min-width: 0;
     max-width: 100%;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     gap: var(--claire-space-2);
     padding: var(--claire-space-1);
 }
@@ -474,6 +526,9 @@
     background: transparent;
     color: inherit;
     cursor: pointer;
+}
+.claire-chat-chip > button:not(:disabled):hover {
+    background: var(--claire-control-hover);
 }
 .claire-chat-chip > button svg {
     width: var(--claire-icon-small);

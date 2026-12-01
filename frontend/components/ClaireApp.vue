@@ -30,6 +30,9 @@ const browserAudio = new BrowserAudio(client, props.config.audioMaxRecordingSeco
 const rootElement = ref<HTMLElement | null>(null)
 const messagesElement = ref<HTMLElement | null>(null)
 const chatBodyElement = ref<HTMLElement | null>(null)
+const optionsPanel = ref<HTMLElement | null>(null)
+const followingConversation = ref(true)
+const replyAnnouncement = ref('')
 const messageInput = ref<HTMLTextAreaElement | null>(null)
 const chatFileInput = ref<HTMLInputElement | null>(null)
 const threadId = ref(props.config.threadId)
@@ -110,6 +113,8 @@ let audioThreadId = threadId.value
 const localFiles = ref<File[]>([])
 const storedFiles = ref<Array<{ id: string; name: string }>>([])
 watch([message, localFiles, storedFiles], () => { composerRevision++ }, { deep: true, flush: 'sync' })
+const hasComposerDraft = computed(() => message.value !== '' || localFiles.value.length > 0 || storedFiles.value.length > 0)
+let afterComposition: (() => void) | null = null
 const notification = ref<{ text: string; variant: string } | null>(null)
 type OptionModal = {
   title: string
@@ -156,9 +161,10 @@ function manageDialogFocus(open: () => boolean, dialog: Ref<HTMLElement | null>)
     if (visible && dialog.value) {
       (focusableElements(dialog.value)[0] ?? dialog.value).focus()
     } else if (ownedFocus || active === null || active === document.body) {
-      const fallback = rootElement.value?.querySelector<HTMLElement>('.claire-embed-toolbar__left')
+      const fallback = (optionsOpen.value ? optionsPanel.value?.querySelector<HTMLElement>('.claire-options-close') : null)
+        ?? rootElement.value?.querySelector<HTMLElement>('.claire-embed-toolbar__left')
         ?? messageInput.value
-      const target = opener?.isConnected && !opener.matches(':disabled') ? opener : fallback
+      const target = opener?.isConnected && !opener.matches(':disabled') && !opener.closest('[inert]') ? opener : fallback
       target?.focus()
       opener = null
     }
@@ -168,8 +174,24 @@ function manageDialogFocus(open: () => boolean, dialog: Ref<HTMLElement | null>)
 manageDialogFocus(() => modal.value !== null, modalElement)
 manageDialogFocus(() => lightboxUrl.value !== null, lightboxElement)
 
+watch(optionsOpen, async (open) => {
+  await nextTick()
+  if (open && optionsOpen.value && !modal.value && !lightboxUrl.value) {
+    optionsPanel.value?.querySelector<HTMLElement>('.claire-options-close')?.focus()
+  }
+})
+
+watch(threadId, () => {
+  followingConversation.value = true
+  replyAnnouncement.value = ''
+}, { flush: 'sync' })
+
+watch(collapsed, (closed) => {
+  if (!closed && followingConversation.value) scrollToBottom()
+})
+
 let eventSource: EventSource | null = null
-let streamReady = false
+const streamState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 let reconnectTimer: number | null = null
 let notificationTimer: number | null = null
 let destroyed = false
@@ -206,6 +228,7 @@ function resetAudio(): void {
   audioGeneration++
   playbackGeneration++
   browserAudio.cancelRecording()
+  afterComposition = null
   browserAudio.stopPlayback()
   recording.value = false
   transcribing.value = false
@@ -224,10 +247,7 @@ function beginNavigation(): void {
   rolledBackSubmissions.clear()
   terminalMessages.clear()
   obsoleteMessages.clear()
-  failedDrafts.value = []
-  generationError.value = false
-  generationStopped.value = false
-  streamReady = false
+  streamState.value = 'loading'
   contextGeneration++
   connectionGeneration++
   eventSource?.close()
@@ -312,7 +332,11 @@ function closeMenus(): void {
     && rootElement.value?.querySelector('.claire-options-panel')?.contains(activeElement())
   openMenu.value = null
   optionsOpen.value = false
-  if (restoreFocus) rootElement.value?.querySelector<HTMLElement>('.claire-options-toggle')?.focus()
+  if (restoreFocus) void nextTick(() => {
+    if (!optionsOpen.value && !modal.value && !lightboxUrl.value) {
+      rootElement.value?.querySelector<HTMLElement>('.claire-options-toggle')?.focus()
+    }
+  })
 }
 
 function toggleMenu(name: string): void {
@@ -378,7 +402,7 @@ async function loadRag(): Promise<void> {
 
 async function connectStream(): Promise<void> {
   if (destroyed) return
-  streamReady = false
+  streamState.value = 'loading'
   const connection = ++connectionGeneration
   const context = captureContext()
   const current = () => context() && connection === connectionGeneration
@@ -388,7 +412,7 @@ async function connectStream(): Promise<void> {
   reconnectTimer = null
   const retry = () => {
     if (!current()) return
-    streamReady = false
+    streamState.value = 'loading'
     eventSource?.close()
     eventSource = null
     resyncAudio = true
@@ -448,6 +472,7 @@ async function connectStream(): Promise<void> {
   } catch (error) {
     if (error instanceof SessionHttpError && [401, 403, 409, 503].includes(error.status)) {
       if (current()) {
+        streamState.value = 'unavailable'
         playbackGeneration++
         browserAudio.stopPlayback()
         playingMessageId.value = null
@@ -494,6 +519,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     && activeMessageId.value !== null && update.messageId && update.messageId !== activeMessageId.value) return
 
   if (type === 'chat.error') {
+    if (streamState.value === 'loading') streamState.value = 'unavailable'
     finishResponse()
     showGenerationError()
   } else if (type === 'chat.snapshot') {
@@ -556,7 +582,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
       expectAutoAudio(messageId, requestId, false)
     }
     resyncAudio = false
-    streamReady = true
+    streamState.value = 'ready'
     if (typeof update.responding === 'boolean') {
       if (activeMessageId.value !== update.activeMessageId) setTextTransmitting(false)
       responding.value = update.responding
@@ -603,7 +629,10 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     }
     settleTurn(update)
     finishResponse()
-    if (type === 'chat.assistant.done') expectAutoAudio(update.messageId, update.audioRequestId)
+    if (type === 'chat.assistant.done') {
+      replyAnnouncement.value = 'La réponse est prête.'
+      expectAutoAudio(update.messageId, update.audioRequestId)
+    }
   } else if (type === 'chat.audio.ready') {
     receiveReadyAudio(update)
   } else if (type === 'chat.audio.error' && update.messageId && audioEnabled.value
@@ -612,7 +641,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     if (update.code === 'input_too_long') notify(audioTooLongMessage, 'error')
   }
   void nextTick(() => enhanceRenderedMessages())
-  scrollToBottom()
+  if (followingConversation.value) scrollToBottom()
 }
 
 function findMessage(messageId?: string): ChatMessage | null {
@@ -657,9 +686,22 @@ function showGenerationError(): void {
 }
 
 function restoreDraft(draft: PendingSubmission): void {
+  if (busy.value || composerIsComposing()) return
+  const restore = async () => {
+    if (!busy.value && !composerIsComposing()
+      && failedDrafts.value.some(entry => entry.entry.id === draft.entry.id)) applyDraft(draft)
+  }
+  if (hasComposerDraft.value) {
+    confirmComposerChange('Restaurer le message ?',
+      'Le brouillon actuel et ses pièces jointes seront remplacés.', 'Remplacer le brouillon', restore)
+  } else void restore()
+}
+
+function applyDraft(draft: PendingSubmission): void {
   message.value = draft.text
   localFiles.value = [...draft.files]
   storedFiles.value = [...draft.stored]
+  if (chatFileInput.value !== null) chatFileInput.value.value = ''
   failedDrafts.value = failedDrafts.value.filter(entry => entry.entry.id !== draft.entry.id)
 }
 
@@ -697,7 +739,7 @@ function settleTurn(result: SseUpdate): boolean {
   }
   showGenerationError()
   if (draft) {
-    if (composerRevision === draft.revision) restoreDraft(draft)
+    if (composerRevision === draft.revision && !composerIsComposing()) applyDraft(draft)
     else failedDrafts.value.push(draft)
   }
   return true
@@ -865,10 +907,19 @@ function failAudio(messageId: string): void {
   }
 }
 
-function scrollToBottom(): void {
+function updateScrollPosition(): void {
+  const body = chatBodyElement.value
+  if (body?.clientHeight) {
+    followingConversation.value = body.scrollHeight - body.scrollTop - body.clientHeight <= 48
+  }
+}
+
+function scrollToBottom(event?: MouseEvent): void {
+  if (event) chatBodyElement.value?.focus({ preventScroll: true })
+  followingConversation.value = true
   void nextTick(() => {
     const body = chatBodyElement.value
-    if (body !== null) body.scrollTop = body.scrollHeight
+    if (body && followingConversation.value) body.scrollTop = body.scrollHeight
   })
 }
 
@@ -880,6 +931,7 @@ function randomRequestId(): string {
 }
 
 function optimisticMessage(text: string): string {
+  replyAnnouncement.value = ''
   const id = `submission-${randomRequestId()}`
   const entry = { id, submissionId: id, message: text, sent: true, time: new Date().toISOString(), toolsCall: [], files: [] }
   pendingMessages.set(id, { entry, text: message.value, files: [...localFiles.value],
@@ -893,7 +945,7 @@ function optimisticMessage(text: string): string {
 async function submitMessage(): Promise<void> {
   const current = captureContext()
   const text = message.value.trim()
-  if (text === '' || composerDisabled.value) return
+  if (text === '' || composerDisabled.value || composerIsComposing() || modal.value !== null) return
   const optimisticId = optimisticMessage(text)
   responding.value = true
   activeMessageId.value = null
@@ -930,7 +982,7 @@ async function submitMessage(): Promise<void> {
         responding.value = true
       }
     }
-    if (composerRevision !== draft.revision) return
+    if (composerRevision !== draft.revision || composerIsComposing()) return
     message.value = ''
     localFiles.value = []
     storedFiles.value = []
@@ -955,11 +1007,14 @@ async function toggleRecording(): Promise<void> {
     browserAudio.stopRecording()
     return
   }
+  if (transcribing.value || afterComposition !== null || composerDisabled.value || modal.value !== null) return
   if (!browserAudio.supported()) {
     notify('L’enregistrement audio n’est pas pris en charge par ce navigateur.', 'error')
     return
   }
 
+  const revision = composerRevision
+  const startedWithDraft = hasComposerDraft.value || composerIsComposing()
   try {
     recording.value = true
     await browserAudio.startRecording(async (audio, mediaType) => {
@@ -973,11 +1028,17 @@ async function toggleRecording(): Promise<void> {
           props.config.audioTranscriptionModel,
         )
         if (!current()) return
-        message.value = transcription
+        if (composerIsComposing()) {
+          afterComposition = () => { if (current()) appendComposerText(transcription) }
+          return
+        }
+        const autoSend = !startedWithDraft && composerRevision === revision && !modal.value
+          && !composerDisabled.value && audioDictationMode.value === 'auto_send'
+        appendComposerText(transcription)
+        const appliedRevision = composerRevision
         await nextTick()
-        if (!current()) return
-        messageInput.value?.focus()
-        if (audioDictationMode.value === 'auto_send') await submitMessage()
+        if (current() && !modal.value) messageInput.value?.focus()
+        if (current() && autoSend && composerRevision === appliedRevision) await submitMessage()
       } catch (error) {
         if (!current()) return
         console.error(error)
@@ -1073,7 +1134,7 @@ const audioTooLongMessage = 'Ce message dépasse la taille maximale autorisée p
 
 async function requestSpeech(messageId: string, text: string): Promise<void> {
   // Only the initial snapshot confirms that the replacement subscription is ready.
-  if (!streamReady || !audioEnabled.value || !findMessage(messageId)) return
+  if (streamState.value !== 'ready' || !audioEnabled.value || !findMessage(messageId)) return
   const context = captureContext()
   const generation = audioGeneration
   const audioRequestId = randomRequestId()
@@ -1117,7 +1178,37 @@ async function requestSpeech(messageId: string, text: string): Promise<void> {
   }
 }
 
+function composerIsComposing(): boolean {
+  // Vue's textarea v-model keeps the composition in the DOM until commit.
+  return !!(messageInput.value as (HTMLTextAreaElement & { composing?: boolean }) | null)?.composing
+}
+
+watch(messageInput, (input, _, onCleanup) => {
+  if (input === null) return
+  const start = () => { composerRevision++ }
+  const finish = () => {
+    // Vue commits the composition before these listeners run (including its change fallback).
+    const apply = afterComposition
+    afterComposition = null
+    apply?.()
+  }
+  input.addEventListener('compositionstart', start)
+  input.addEventListener('compositionend', finish)
+  input.addEventListener('change', finish)
+  onCleanup(() => {
+    input.removeEventListener('compositionstart', start)
+    input.removeEventListener('compositionend', finish)
+    input.removeEventListener('change', finish)
+  })
+}, { flush: 'post' })
+
+function appendComposerText(text: string): void {
+  if (text.trim() === '') return
+  message.value = message.value === '' ? text : `${message.value}\n${text}`
+}
+
 function handleComposerKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229 || composerIsComposing()) return
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
     void submitMessage()
@@ -1146,7 +1237,39 @@ function removeStoredFile(id: string): void {
   storedFiles.value = storedFiles.value.filter((file) => file.id !== id)
 }
 
-async function createConversation(): Promise<void> {
+function confirmComposerChange(title: string, body: string, label: string, action: () => Promise<void>): void {
+  const revision = composerRevision
+  confirmAction(title, body, label, async () => {
+    if (composerRevision !== revision || composerIsComposing()) {
+      notify('Le brouillon a changé. Relancez l’action pour confirmer.', 'error')
+      return
+    }
+    await action()
+  })
+}
+
+function navigateConversation(action: () => Promise<void>): void {
+  if (hasComposerDraft.value || failedDrafts.value.length > 0 || composerIsComposing()) {
+    confirmComposerChange('Quitter la conversation ?',
+      'Les brouillons non envoyés et leurs pièces jointes seront abandonnés.', 'Quitter sans conserver', action)
+  } else void action()
+}
+
+function clearConversationDrafts(): void {
+  message.value = ''
+  localFiles.value = []
+  storedFiles.value = []
+  if (chatFileInput.value !== null) chatFileInput.value.value = ''
+  failedDrafts.value = []
+  generationError.value = false
+  generationStopped.value = false
+}
+
+function createConversation(): void {
+  navigateConversation(startNewConversation)
+}
+
+async function startNewConversation(): Promise<void> {
   beginNavigation()
   const current = captureContext()
   await withBusy(async () => {
@@ -1158,9 +1281,7 @@ async function createConversation(): Promise<void> {
     busy.value = false
     threadId.value = payload.threadId
     sessionId.value = payload.sessionId
-    message.value = ''
-    localFiles.value = []
-    storedFiles.value = []
+    clearConversationDrafts()
     chatMessages.value = []
     connectStream()
     closeMenus()
@@ -1169,8 +1290,17 @@ async function createConversation(): Promise<void> {
   if (current()) void connectStream()
 }
 
-async function deleteLastExchange(): Promise<void> {
+function deleteLastExchange(): void {
+  if (composerDisabled.value || composerIsComposing()) return
+  if (message.value !== '') {
+    confirmComposerChange('Annuler le dernier échange ?',
+      'Le message restauré remplacera le texte du brouillon actuel.', 'Annuler et restaurer', undoLastExchange)
+  } else void undoLastExchange()
+}
+
+async function undoLastExchange(): Promise<void> {
   const current = captureContext()
+  const revision = composerRevision
   await withBusy(async () => {
     const data = new URLSearchParams({ threadId: threadId.value, sessionId: sessionId.value })
     const response = await checkedRequest('/history/exchange/last', { method: 'DELETE', body: data })
@@ -1180,14 +1310,23 @@ async function deleteLastExchange(): Promise<void> {
     resetAudio()
     pendingMessages.clear()
     chatMessages.value = payload.messages ?? []
-    if (typeof payload.removedMessage === 'string') message.value = payload.removedMessage
+    if (typeof payload.removedMessage === 'string') {
+      const restored = payload.removedMessage
+      if (composerIsComposing()) afterComposition = () => { if (current()) appendComposerText(restored) }
+      else if (composerRevision !== revision) appendComposerText(restored)
+      else message.value = restored
+    }
     await nextTick()
     enhanceRenderedMessages()
     scrollToBottom()
   })
 }
 
-async function openHistory(history: HistoryItem): Promise<void> {
+function openHistory(history: HistoryItem): void {
+  navigateConversation(() => switchHistory(history))
+}
+
+async function switchHistory(history: HistoryItem): Promise<void> {
   beginNavigation()
   const current = captureContext()
   const path = `/history/open/${encodeURIComponent(history.threadId)}`
@@ -1199,9 +1338,7 @@ async function openHistory(history: HistoryItem): Promise<void> {
     busy.value = false
     threadId.value = payload.threadId
     chatMessages.value = []
-    message.value = ''
-    localFiles.value = []
-    storedFiles.value = []
+    clearConversationDrafts()
     connectStream()
     histories.value = []
     closeMenus()
@@ -1469,6 +1606,7 @@ async function logout(): Promise<void> {
     }
   }
   beginNavigation()
+  clearConversationDrafts()
   destroyed = true
   client.clear()
   if (props.config.mode === 'normal') sessionStorage.removeItem('claireStreamSessionId')
@@ -1508,7 +1646,7 @@ function openImage(image: HTMLImageElement): void {
 }
 
 function onRootKeydown(event: KeyboardEvent): void {
-  const dialog = lightboxElement.value ?? modalElement.value
+  const dialog = lightboxElement.value ?? modalElement.value ?? (optionsOpen.value ? optionsPanel.value : null)
   if (event.key === 'Tab' && dialog) {
     const elements = focusableElements(dialog)
     const first = elements[0] ?? dialog
@@ -1521,7 +1659,7 @@ function onRootKeydown(event: KeyboardEvent): void {
       target.focus()
     }
   }
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && (lightboxUrl.value || modal.value || optionsOpen.value || openMenu.value)) {
     event.stopPropagation()
     handleEscape(event)
     return
@@ -1538,7 +1676,13 @@ function handleEscape(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return
   if (lightboxUrl.value !== null) lightboxUrl.value = null
   else if (modal.value !== null) closeModal()
-  else closeMenus()
+  else {
+    const trigger = !optionsOpen.value && openMenu.value
+      ? rootElement.value?.querySelector<HTMLElement>(`[data-panel="${openMenu.value}"]`)
+      : null
+    closeMenus()
+    trigger?.focus()
+  }
 }
 
 onMounted(() => {
@@ -1578,7 +1722,7 @@ onBeforeUnmount(() => {
     @click="onRootClick"
     @keydown="onRootKeydown"
   >
-    <div v-if="config.mode === 'embed'" class="claire-embed-wrapper">
+    <div v-if="config.mode === 'embed'" class="claire-embed-wrapper" :inert.attr="modal || lightboxUrl ? true : undefined">
       <div class="claire-embed" :class="{ 'is-collapsed': collapsed }">
         <nav class="claire-embed-toolbar" aria-label="Menu embed" @click.self="collapsed = !collapsed">
           <button class="claire-embed-toolbar__left" type="button" :aria-label="`${collapsed ? 'Ouvrir' : 'Réduire'} la conversation avec ${brainName}`" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
@@ -1587,35 +1731,38 @@ onBeforeUnmount(() => {
           </button>
           <div class="claire-embed-toolbar__right">
             <button class="claire-embed-toolbar__item" type="button" title="Nouvelle conversation" aria-label="Nouvelle conversation" @click="createConversation"><ClaireIcon name="plus" /></button>
-                <button v-if="config.user" class="claire-embed-toolbar__item" type="button" title="Compte" aria-label="Compte" @click="toggleMenu('account')"><ClaireIcon name="user" /></button>
+                <button v-if="config.user" class="claire-embed-toolbar__item" type="button" title="Compte" aria-label="Compte" data-panel="account" :aria-expanded="openMenu === 'account'" @click="toggleMenu('account')"><ClaireIcon name="user" /></button>
                 <div class="claire-embed-toolbar__dropdown">
-                  <button id="claire-rag-toggle" class="claire-embed-toolbar__item" type="button" title="Documents RAG" aria-label="Documents RAG" @click="toggleMenu('rag')"><ClaireIcon name="rag" /><span id="claire-rag-count-badge" class="claire-embed-toolbar__badge">{{ ragCount }}</span></button>
+                  <button id="claire-rag-toggle" class="claire-embed-toolbar__item" type="button" title="Documents RAG" aria-label="Documents RAG" data-panel="rag" :aria-expanded="openMenu === 'rag'" @click="toggleMenu('rag')"><ClaireIcon name="rag" /><span id="claire-rag-count-badge" class="claire-embed-toolbar__badge">{{ ragCount }}</span></button>
                   <div v-if="openMenu === 'rag'" id="claire-rag-list" class="claire-embed-toolbar__subpanel is-visible claire-rag-root"><RagList :data="rag" :busy="busy" :upload="file => uploadFile(file, 'rag')" @segments="openRagSegmentsModal" @toggle="toggleRag" @delete="deleteRag" @text="openRagForm('text')" @url="openRagForm('url')" /></div>
                 </div>
                 <div class="claire-embed-toolbar__dropdown">
-              <button id="claire-files-toggle" class="claire-embed-toolbar__item" type="button" title="Fichiers" aria-label="Fichiers" @click="toggleMenu('files')"><ClaireIcon name="file" /><span id="claire-files-count-badge" class="claire-embed-toolbar__badge">{{ filesCount }}</span></button>
+              <button id="claire-files-toggle" class="claire-embed-toolbar__item" type="button" title="Fichiers" aria-label="Fichiers" data-panel="files" :aria-expanded="openMenu === 'files'" @click="toggleMenu('files')"><ClaireIcon name="file" /><span id="claire-files-count-badge" class="claire-embed-toolbar__badge">{{ filesCount }}</span></button>
               <div v-if="openMenu === 'files'" id="claire-files-list" class="claire-embed-toolbar__subpanel is-visible claire-files-root"><FilesList :data="files" :busy="busy" :upload="file => uploadFile(file, 'files')" @add="addStoredFile" @delete="deleteFile" /></div>
             </div>
             <div class="claire-embed-toolbar__dropdown">
-              <button id="claire-history-toggle" class="claire-embed-toolbar__item" type="button" title="Historique" aria-label="Historique" @click="toggleMenu('history')"><ClaireIcon name="history" /><span id="claire-history-count-badge" class="claire-embed-toolbar__badge">{{ historyCount }}</span></button>
+              <button id="claire-history-toggle" class="claire-embed-toolbar__item" type="button" title="Historique" aria-label="Historique" data-panel="history" :aria-expanded="openMenu === 'history'" @click="toggleMenu('history')"><ClaireIcon name="history" /><span id="claire-history-count-badge" class="claire-embed-toolbar__badge">{{ historyCount }}</span></button>
               <div v-if="openMenu === 'history'" id="claire-history-list" class="claire-embed-toolbar__subpanel is-visible"><HistoryList :histories="histories" :busy="busy" @open="openHistory" @delete="deleteHistory" /></div>
             </div>
             <div class="claire-embed-toolbar__dropdown">
-              <button class="claire-embed-toolbar__item" type="button" title="Préférences" aria-label="Préférences" @click="toggleMenu('preferences')"><ClaireIcon name="settings" /></button>
+              <button class="claire-embed-toolbar__item" type="button" title="Préférences" aria-label="Préférences" data-panel="preferences" :aria-expanded="openMenu === 'preferences'" @click="toggleMenu('preferences')"><ClaireIcon name="settings" /></button>
               <div v-if="openMenu === 'preferences'" class="claire-embed-toolbar__subpanel claire-embed-toolbar__subpanel--prefs is-visible">
-                <label class="claire-embed-toolbar__subpanel-section">Assistant
+                 <h2 class="claire-options__heading">Assistant</h2>
+                <label class="claire-embed-toolbar__subpanel-section">Profil
                   <select id="claire-brain-selector" v-model="currentBrain" @change="changeBrain"><option v-for="brain in config.brains" :key="brain.slug" :value="brain.slug">{{ brain.name }}</option></select>
                 </label>
                 <label v-if="config.comfyuiEnabled" class="claire-embed-toolbar__subpanel-section">Workflow
                   <select id="claire-comfyui-workflow-selector" v-model="currentWorkflow" @change="changeWorkflow"><option v-for="workflow in config.workflows" :key="workflow.slug" :value="workflow.slug">{{ workflow.label }}</option></select>
                 </label>
-                <label class="claire-embed-toolbar__subpanel-section">Mémoire longue durée <input id="claire-long-term-memory" v-model="longTermMemory" type="checkbox" role="switch" @change="changeMemory"></label>
+                 <h2 class="claire-options__heading">Mémoire</h2>
+                 <label class="claire-embed-toolbar__subpanel-section">Mémoire longue durée <input id="claire-long-term-memory" v-model="longTermMemory" type="checkbox" role="switch" @change="changeMemory"></label>
                 <button id="claire-rebuild-long-term-memory" class="claire-embed-toolbar__subpanel-section claire-memory-rebuild" type="button" @click="rebuildMemory">Reconstruire depuis l’historique</button>
                 <template v-if="config.semanticMemoryAvailable === true">
                   <label class="claire-embed-toolbar__subpanel-section">Mémoire sémantique <input id="claire-semantic-memory" :checked="semanticMemory" type="checkbox" role="switch" aria-describedby="claire-semantic-memory-help" :disabled="semanticMemoryBusy || modalBusy" @change="changeSemanticMemory"></label>
                   <p id="claire-semantic-memory-help" class="claire-semantic-memory-help">{{ semanticMemoryHelp }}</p>
                   <button class="claire-embed-toolbar__subpanel-section" type="button" :disabled="semanticMemoryBusy || modalBusy" @click="clearSemanticMemory">Effacer la mémoire sémantique</button>
                 </template>
+                 <h2 v-if="config.audioAvailable" class="claire-options__heading">Audio</h2>
                 <label v-if="config.audioAvailable" class="claire-embed-toolbar__subpanel-section">Audio <input v-model="audioEnabled" type="checkbox" role="switch" @change="changeAudioEnabled"></label>
                 <label v-if="config.audioAvailable && audioEnabled" class="claire-embed-toolbar__subpanel-section">Voix
                   <select v-model="audioVoice" @change="changeAudioVoice"><option v-for="voice in config.audioVoices" :key="voice.id" :value="voice.id">{{ voice.label }}</option></select>
@@ -1634,14 +1781,17 @@ onBeforeUnmount(() => {
           </div>
         </nav>
         <section class="claire-chat-panel"><div class="claire-chat-shell">
-          <main ref="chatBodyElement" class="claire-chat-body"><div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :audio-enabled="audioEnabled" :playing="playingMessageId" :paused="playbackPaused" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div><button id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" aria-label="Descendre au dernier message" @click="scrollToBottom"><ClaireIcon name="arrow-down" /></button></main>
+          <main ref="chatBodyElement" class="claire-chat-body" tabindex="-1" aria-label="Conversation" @scroll.passive="updateScrollPosition">
+            <div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :syncing="streamState === 'loading' && !responding && !generationError" :audio-enabled="audioEnabled" :playing="playingMessageId" :paused="playbackPaused" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div>
+          </main>
+          <button v-if="!followingConversation && chatMessages.length" id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" @click="scrollToBottom"><ClaireIcon name="arrow-down" /> Revenir au dernier message</button>
           <footer class="claire-chat-input">
             <p v-if="stopRequested || generationStopped" class="claire-turn-notice" role="status">{{ stopRequested ? 'Arrêt demandé. Un outil en cours peut encore se terminer ; ses effets ne sont pas annulés.' : 'Génération arrêtée. Le texte partiel a été conservé.' }}</p>
             <div v-if="generationError || failedDraft" class="claire-is-visible claire-turn-notice" id="claire-history-tooltip-banner" data-variant="error" role="alert"><span v-if="generationError">Désolé, une erreur est survenue lors du traitement de votre message.</span><span v-else>Un message échoué et ses pièces jointes peuvent être restaurés.</span>
               <div class="claire-turn-notice__actions"><button v-if="failedDraft" class="claire-btn claire-btn--secondary" type="button" @click="restoreDraft(failedDraft)">Restaurer le message et ses pièces jointes</button>
                 <button v-if="generationError" class="claire-btn claire-btn--secondary" type="button" aria-label="Fermer la notification" @click="generationError = false">Fermer</button></div>
             </div>
-            <form id="claire-brain-chat" class="claire-chat-input__form" :class="{ 'claire-chat-input__form--typing': message.trim() !== '' }" @submit.prevent="submitMessage">
+             <form id="claire-brain-chat" class="claire-chat-input__form" @submit.prevent="submitMessage">
             <label class="claire-chat-icon-btn claire-chat-icon-btn--upload claire-chat-input__toggleable" for="claire-chat-upload" aria-label="Joindre un fichier" :aria-disabled="composerDisabled">
               <ClaireIcon name="paperclip" />
             </label>
@@ -1649,7 +1799,7 @@ onBeforeUnmount(() => {
             <input id="claire-session-id-input" type="hidden" :value="sessionId">
             <input id="claire-chat-upload" ref="chatFileInput" class="claire-chat-input__file" type="file" multiple :accept="config.acceptedExt" :disabled="composerDisabled" @change="selectLocalFiles">
             <span id="claire-chat-attached-files-chat" class="claire-chat-attached"><span v-for="(file, index) in localFiles" :key="`${file.name}-${file.lastModified}`" class="claire-chat-chip">{{ file.name }}<button type="button" aria-label="Retirer le fichier" :disabled="composerDisabled" @click="removeLocalFile(index)"><ClaireIcon name="close" /></button></span><span v-for="file in storedFiles" :key="file.id" class="claire-chat-chip">{{ file.name }}<button type="button" aria-label="Retirer le fichier" :disabled="composerDisabled" @click="removeStoredFile(file.id)"><ClaireIcon name="close" /></button></span></span>
-            <textarea ref="messageInput" v-model="message" class="claire-chat-input__field claire-chat-input__field--multiline" aria-label="Votre message" :placeholder="responding ? '' : 'Message...'" rows="1" required :disabled="composerDisabled" @keydown="handleComposerKeydown"></textarea>
+             <textarea ref="messageInput" v-model="message" class="claire-chat-input__field claire-chat-input__field--multiline" aria-label="Votre message" :placeholder="responding ? '' : 'Votre message…'" rows="1" required :disabled="composerDisabled" @keydown="handleComposerKeydown"></textarea>
             <button v-if="config.audioAvailable && audioEnabled" class="claire-chat-icon-btn claire-chat-input__toggleable" :class="{ 'claire-is-recording': recording }" type="button" :aria-label="recording ? 'Arrêter l’enregistrement' : 'Dicter un message'" :disabled="composerDisabled || transcribing" @click="toggleRecording"><ClaireIcon name="microphone" /></button>
             <div class="claire-chat-input__actions">
               <button class="claire-chat-icon-btn claire-chat-input__toggleable" type="button" aria-label="Annuler le dernier échange" :disabled="composerDisabled" @click="deleteLastExchange"><ClaireIcon name="undo" /></button>
@@ -1662,7 +1812,7 @@ onBeforeUnmount(() => {
     </div>
 
     <section v-else class="claire-chat-panel">
-        <div class="claire-chat-shell">
+        <div class="claire-chat-shell" :inert.attr="optionsOpen || modal || lightboxUrl ? true : undefined">
           <header class="claire-chat-header">
             <div class="claire-chat-header__main">
               <img class="claire-chat-header__avatar" :src="brainInfo.avatar" alt="">
@@ -1674,14 +1824,17 @@ onBeforeUnmount(() => {
               </svg>
             </button>
           </header>
-          <main ref="chatBodyElement" class="claire-chat-body"><div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :audio-enabled="audioEnabled" :playing="playingMessageId" :paused="playbackPaused" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div><button id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" aria-label="Descendre au dernier message" @click="scrollToBottom"><ClaireIcon name="arrow-down" /></button></main>
+          <main ref="chatBodyElement" class="claire-chat-body" tabindex="-1" aria-label="Conversation" @scroll.passive="updateScrollPosition">
+            <div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :syncing="streamState === 'loading' && !responding && !generationError" :audio-enabled="audioEnabled" :playing="playingMessageId" :paused="playbackPaused" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div>
+          </main>
+          <button v-if="!followingConversation && chatMessages.length" id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" @click="scrollToBottom"><ClaireIcon name="arrow-down" /> Revenir au dernier message</button>
           <footer class="claire-chat-input">
             <p v-if="stopRequested || generationStopped" class="claire-turn-notice" role="status">{{ stopRequested ? 'Arrêt demandé. Un outil en cours peut encore se terminer ; ses effets ne sont pas annulés.' : 'Génération arrêtée. Le texte partiel a été conservé.' }}</p>
             <div v-if="generationError || failedDraft" class="claire-is-visible claire-turn-notice" id="claire-history-tooltip-banner" data-variant="error" role="alert"><span v-if="generationError">Désolé, une erreur est survenue lors du traitement de votre message.</span><span v-else>Un message échoué et ses pièces jointes peuvent être restaurés.</span>
               <div class="claire-turn-notice__actions"><button v-if="failedDraft" class="claire-btn claire-btn--secondary" type="button" @click="restoreDraft(failedDraft)">Restaurer le message et ses pièces jointes</button>
                 <button v-if="generationError" class="claire-btn claire-btn--secondary" type="button" aria-label="Fermer la notification" @click="generationError = false">Fermer</button></div>
             </div>
-            <form id="claire-brain-chat" class="claire-chat-input__form" :class="{ 'claire-chat-input__form--typing': message.trim() !== '' }" @submit.prevent="submitMessage">
+             <form id="claire-brain-chat" class="claire-chat-input__form" @submit.prevent="submitMessage">
             <label class="claire-chat-icon-btn claire-chat-icon-btn--upload claire-chat-input__toggleable" for="claire-chat-upload" aria-label="Joindre un fichier" :aria-disabled="composerDisabled">
               <ClaireIcon name="paperclip" />
             </label>
@@ -1689,7 +1842,7 @@ onBeforeUnmount(() => {
             <input id="claire-session-id-input" type="hidden" :value="sessionId">
             <input id="claire-chat-upload" ref="chatFileInput" class="claire-chat-input__file" type="file" multiple :accept="config.acceptedExt" :disabled="composerDisabled" @change="selectLocalFiles">
             <span id="claire-chat-attached-files-chat" class="claire-chat-attached"><span v-for="(file, index) in localFiles" :key="`${file.name}-${file.lastModified}`" class="claire-chat-chip">{{ file.name }}<button type="button" aria-label="Retirer le fichier" :disabled="composerDisabled" @click="removeLocalFile(index)"><ClaireIcon name="close" /></button></span><span v-for="file in storedFiles" :key="file.id" class="claire-chat-chip">{{ file.name }}<button type="button" aria-label="Retirer le fichier" :disabled="composerDisabled" @click="removeStoredFile(file.id)"><ClaireIcon name="close" /></button></span></span>
-            <textarea ref="messageInput" v-model="message" class="claire-chat-input__field claire-chat-input__field--multiline" aria-label="Votre message" :placeholder="responding ? '' : 'Message...'" rows="1" required :disabled="composerDisabled" @keydown="handleComposerKeydown"></textarea>
+             <textarea ref="messageInput" v-model="message" class="claire-chat-input__field claire-chat-input__field--multiline" aria-label="Votre message" :placeholder="responding ? '' : 'Votre message…'" rows="1" required :disabled="composerDisabled" @keydown="handleComposerKeydown"></textarea>
             <button v-if="config.audioAvailable && audioEnabled" class="claire-chat-icon-btn claire-chat-input__toggleable" :class="{ 'claire-is-recording': recording }" type="button" :aria-label="recording ? 'Arrêter l’enregistrement' : 'Dicter un message'" :disabled="composerDisabled || transcribing" @click="toggleRecording"><ClaireIcon name="microphone" /></button>
             <div class="claire-chat-input__actions">
               <button class="claire-chat-icon-btn claire-chat-input__toggleable" type="button" aria-label="Annuler le dernier échange" :disabled="composerDisabled" @click="deleteLastExchange"><ClaireIcon name="undo" /></button>
@@ -1699,20 +1852,20 @@ onBeforeUnmount(() => {
           </form></footer>
         </div>
       <div class="claire-options-backdrop" :class="{ 'claire-is-visible': optionsOpen }" @click="closeMenus"></div>
-      <aside class="claire-options-panel" :class="{ 'claire-is-open': optionsOpen }">
+       <aside ref="optionsPanel" class="claire-options-panel" :class="{ 'claire-is-open': optionsOpen }" :inert.attr="!optionsOpen || modal || lightboxUrl ? true : undefined" :role="optionsOpen && !modal && !lightboxUrl ? 'dialog' : undefined" :aria-modal="optionsOpen && !modal && !lightboxUrl ? 'true' : undefined" :aria-label="`Menu de ${brainName}`" tabindex="-1">
         <button class="claire-options-close" type="button" aria-label="Fermer" @click="closeMenus"><ClaireIcon name="close" /></button>
-        <section class="claire-options-panel__section"><span class="claire-options-panel__title">Conversations</span>
+         <section class="claire-options-panel__section"><h2 class="claire-options-panel__title">Conversations</h2>
           <button class="claire-options-item" type="button" @click="createConversation"><span class="claire-options-item__label">Nouvelle conversation</span></button>
-          <button id="claire-history-toggle" class="claire-options-item" type="button" @click="toggleMenu('history')"><span class="claire-options-item__label">Historique des conversations</span><span id="claire-history-count-badge" class="claire-options-item__badge">{{ historyCount }}</span></button>
+           <button id="claire-history-toggle" class="claire-options-item" type="button" :aria-expanded="openMenu === 'history'" @click="toggleMenu('history')"><span class="claire-options-item__label">Historique des conversations</span><span id="claire-history-count-badge" class="claire-options-item__badge">{{ historyCount }}</span></button>
           <div v-if="openMenu === 'history'" id="claire-history-list" class="claire-options-subpanel"><HistoryList :histories="histories" :busy="busy" @open="openHistory" @delete="deleteHistory" /></div>
         </section>
-        <section class="claire-options-panel__section"><span class="claire-options-panel__title">Données</span>
-          <button id="claire-files-toggle" class="claire-options-item" type="button" @click="toggleMenu('files')"><span class="claire-options-item__label">Fichiers</span><span id="claire-files-count-badge" class="claire-options-item__badge">{{ filesCount }}</span></button>
+         <section class="claire-options-panel__section"><h2 class="claire-options-panel__title">Données</h2>
+           <button id="claire-files-toggle" class="claire-options-item" type="button" :aria-expanded="openMenu === 'files'" @click="toggleMenu('files')"><span class="claire-options-item__label">Fichiers</span><span id="claire-files-count-badge" class="claire-options-item__badge">{{ filesCount }}</span></button>
           <div v-if="openMenu === 'files'" id="claire-files-list" class="claire-options-subpanel claire-files-root"><FilesList :data="files" :busy="busy" :upload="file => uploadFile(file, 'files')" @add="addStoredFile" @delete="deleteFile" /></div>
-          <button id="claire-rag-toggle" class="claire-options-item" type="button" @click="toggleMenu('rag')"><span class="claire-options-item__label">Documents RAG</span><span id="claire-rag-count-badge" class="claire-options-item__badge">{{ ragCount }}</span></button>
+           <button id="claire-rag-toggle" class="claire-options-item" type="button" :aria-expanded="openMenu === 'rag'" @click="toggleMenu('rag')"><span class="claire-options-item__label">Documents RAG</span><span id="claire-rag-count-badge" class="claire-options-item__badge">{{ ragCount }}</span></button>
           <div v-if="openMenu === 'rag'" id="claire-rag-list" class="claire-options-subpanel claire-rag-root"><RagList :data="rag" :busy="busy" :upload="file => uploadFile(file, 'rag')" @segments="openRagSegmentsModal" @toggle="toggleRag" @delete="deleteRag" @text="openRagForm('text')" @url="openRagForm('url')" /></div>
         </section>
-        <section class="claire-options-panel__section"><span class="claire-options-panel__title">Préférences</span>
+         <section class="claire-options-panel__section"><h2 class="claire-options-panel__title">Préférences</h2>
           <label class="claire-options-item"><span class="claire-options-item__label">Assistant</span><select id="claire-brain-selector" v-model="currentBrain" @change="changeBrain"><option v-for="brain in config.brains" :key="brain.slug" :value="brain.slug">{{ brain.name }}</option></select></label>
           <label v-if="config.comfyuiEnabled" class="claire-options-item"><span class="claire-options-item__label">Workflow ComfyUI</span><select id="claire-comfyui-workflow-selector" v-model="currentWorkflow" @change="changeWorkflow"><option v-for="workflow in config.workflows" :key="workflow.slug" :value="workflow.slug">{{ workflow.label }}</option></select></label>
           <label class="claire-options-item"><span class="claire-options-item__label">Mémoire longue durée</span><input id="claire-long-term-memory" v-model="longTermMemory" type="checkbox" role="switch" @change="changeMemory"></label>
@@ -1728,7 +1881,7 @@ onBeforeUnmount(() => {
           <label v-if="config.audioAvailable && audioEnabled" class="claire-options-item"><span class="claire-options-item__label">Après dictée</span><select v-model="audioDictationMode" @change="changeAudioDictationMode"><option value="review">Relire avant envoi</option><option value="auto_send">Envoyer automatiquement</option></select></label>
           <button id="claire-toggle-layout-mode" class="claire-options-item" type="button" @click="toggleLayout"><span class="claire-options-item__label">Mode largeur</span><span class="claire-options-item__badge">{{ layoutLabel }}</span></button>
         </section>
-        <section v-if="config.user" class="claire-options-panel__section"><span class="claire-options-panel__title">Compte</span>
+         <section v-if="config.user" class="claire-options-panel__section"><h2 class="claire-options-panel__title">Compte</h2>
           <div class="claire-options-item"><span class="claire-options-item__label">{{ config.user.displayName }}</span></div>
           <button class="claire-options-item" type="button" @click="openTelegram"><span class="claire-options-item__label">Configuration Telegram</span></button>
           <button class="claire-options-item" type="button" @click="logout"><span class="claire-options-item__label">Se déconnecter</span></button>
@@ -1736,6 +1889,7 @@ onBeforeUnmount(() => {
       </aside>
     </section>
 
+    <span class="claire-visually-hidden" role="status">{{ replyAnnouncement }}</span>
     <div v-if="modal" class="claire-modal-backdrop claire-is-visible" @click="closeModal"></div>
     <div v-if="modal" ref="modalElement" class="claire-modal claire-is-open" role="dialog" aria-modal="true" aria-labelledby="claire-modal-title" tabindex="-1" :aria-busy="modalBusy" :data-variant="modal.variant">
       <div class="claire-modal__container">

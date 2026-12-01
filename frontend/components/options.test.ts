@@ -70,6 +70,8 @@ describe.each<DisplayMode>(['normal', 'embed'])('Vue option flows (%s)', mode =>
   })
 
   async function menu(name: string): Promise<void> {
+    const toggle = wrapper.find('.claire-options-toggle[aria-expanded="false"]')
+    if (toggle.exists()) await toggle.trigger('click')
     await wrapper.get(`#claire-${name}-toggle`).trigger('click')
     await flushPromises()
   }
@@ -136,6 +138,19 @@ describe.each<DisplayMode>(['normal', 'embed'])('Vue option flows (%s)', mode =>
   }
 
   if (mode === 'normal') {
+    it('moves focus into the menu and keeps the background inert', async () => {
+      await wrapper.get('.claire-options-toggle').trigger('click')
+      await flushPromises()
+      const close = wrapper.get('.claire-options-close')
+      const panel = wrapper.get('.claire-options-panel[role="dialog"]')
+      expect(panel.attributes('aria-modal')).toBe('true')
+      expect(wrapper.get('.claire-chat-shell').element.hasAttribute('inert')).toBe(true)
+      expect(globalThis.document.activeElement).toBe(close.element)
+      await close.trigger('keydown', { key: 'Tab', shiftKey: true })
+      expect(panel.element.contains(globalThis.document.activeElement)).toBe(true)
+      expect(globalThis.document.activeElement).not.toBe(close.element)
+    })
+
     it.each(['Escape', 'close', 'new conversation'])('returns focus to the menu toggle after %s', async exit => {
       const toggle = wrapper.get<HTMLButtonElement>('.claire-options-toggle')
       await toggle.trigger('click')
@@ -200,6 +215,7 @@ describe.each<DisplayMode>(['normal', 'embed'])('Vue option flows (%s)', mode =>
     let trigger
     if (kind === 'telegram') {
       if (mode === 'embed') await wrapper.get('[aria-label="Compte"]').trigger('click')
+      else await wrapper.get('.claire-options-toggle').trigger('click')
       trigger = wrapper.findAll('button').find(button => button.text() === 'Configuration Telegram')!
     } else {
       await menu('rag')
@@ -264,7 +280,7 @@ describe.each<DisplayMode>(['normal', 'embed'])('Vue option flows (%s)', mode =>
     await wrapper.get('.claire-modal__footer .claire-btn--primary').trigger('click')
     await flushPromises()
     expect(globalThis.document.activeElement).toBe(wrapper.get(mode === 'embed'
-      ? '.claire-embed-toolbar__left' : '[aria-label="Votre message"]').element)
+      ? '.claire-embed-toolbar__left' : '.claire-options-close').element)
   })
 
   it('keeps dialog keyboard handling inside its own Shadow DOM instance', async () => {

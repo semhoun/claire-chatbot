@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { nextTick, reactive } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import ClaireApp from './ClaireApp.vue'
 import ChatMessages from './ChatMessages.vue'
 import MarkdownContent from './MarkdownContent'
 import * as markdown from '../markdown'
-import type { ChatMessage } from '../types'
+import { BrowserAudio } from '../services/browser-audio'
+import { SessionClient } from '../services/session-client'
+import type { ChatMessage, ClaireBootstrap, DisplayMode } from '../types'
 
 describe('safe Vue chat rendering', () => {
   const malformed = '@@GENERATED@@5829b4de-0ffe-45be-9883-c80d5f8d0a69@'
@@ -231,5 +234,227 @@ describe('safe Vue chat rendering', () => {
     expect(wrapper.get('a[download]').attributes('download')).toBe('result.pdf')
     expect(wrapper.find('.claire-typing-indicator').exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+describe.each<DisplayMode>(['normal', 'embed'])('draft protection (%s)', mode => {
+  let wrapper: ReturnType<typeof mount<typeof ClaireApp>>
+  let request: MockInstance<SessionClient['request']>
+  let stream: EventTarget
+  let sessionSwitchStatus: number
+
+  beforeEach(async () => {
+    const config: ClaireBootstrap = {
+      mode, baseUrl: 'https://claire.test', acceptedExt: '.txt', threadId: 'original', sessionId: 'session',
+      brainInfo: { name: 'Claire', description: '', avatar: '', theme: { preset: 'cyberpunk', tokens: {}, variants: {} } },
+      currentBrain: 'claire', brains: [], comfyuiEnabled: false, workflows: [], currentWorkflow: '',
+      longTermMemoryEnabled: false, layoutMode: 'full', audioAvailable: true, audioEnabled: true,
+      audioAutoGenerate: false, audioDictationMode: 'auto_send', audioVoice: '', audioVoices: [],
+      audioTranscriptionModel: '', audioSpeechModel: '', audioMaxRecordingSeconds: 60,
+      user: { id: 'user', displayName: 'User' }, refreshBeforeExpire: 120, refreshMinInterval: 30,
+    }
+    const date = '2026-09-12T12:00:00Z'
+    sessionSwitchStatus = 200
+    vi.stubGlobal('EventSource', class extends EventTarget {
+      constructor() { super(); stream = this }
+      close() {}
+    })
+    vi.spyOn(SessionClient.prototype, 'initialize').mockImplementation(() => {})
+    vi.spyOn(SessionClient.prototype, 'resourceToken').mockImplementation(async scope => ({
+      token: 'stream', expiresAt: Date.now() + 60_000, renewAt: Date.now() + 30_000,
+      resources: Array.isArray(scope) ? scope : [scope],
+    }))
+    request = vi.spyOn(SessionClient.prototype, 'request').mockImplementation(async (path, init) => {
+      if (path === '/history/list') return Response.json({ histories: [{ threadId: 'saved', title: 'Saved', summary: '', updatedAt: date }] })
+      if (path === '/files/list') return Response.json({ acceptedExt: '.txt', files: [
+        { fileId: 'stored', filename: 'stored.txt', mimeType: 'text/plain', sizeBytes: 1, createdAt: date },
+      ] })
+      if (path === '/history/new' || path.startsWith('/history/open/')) {
+        return Response.json({ threadId: 'saved', sessionId: 'session' }, { status: sessionSwitchStatus })
+      }
+      if (path === '/history/exchange/last') return Response.json({ messages: [], removedMessage: 'Dernier message' })
+      if (path === '/brain/messages') return Response.json({
+        submissionId: (init?.body as FormData).get('submissionId'), messageId: 'generation',
+      }, { status: 202 })
+      return new Response('0')
+    })
+    wrapper = mount(ClaireApp, { attachTo: document.body, props: { config } })
+    await flushPromises()
+    if (mode === 'embed') await wrapper.get('.claire-embed-toolbar__left').trigger('click')
+    else await wrapper.get('.claire-options-toggle').trigger('click')
+  })
+
+  afterEach(() => {
+    wrapper.unmount()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const input = () => wrapper.get<HTMLTextAreaElement>('[aria-label="Votre message"]')
+  const confirm = () => wrapper.get('.claire-modal .claire-btn--primary').trigger('click')
+  const cancel = () => wrapper.get('.claire-modal .claire-btn--secondary').trigger('click')
+  const chips = () => wrapper.findAll('.claire-chat-chip').map(element => element.text())
+  const submitted = () => request.mock.calls.filter(([path]) => path === '/brain/messages')
+
+  async function attachLocal(name: string): Promise<void> {
+    const upload = wrapper.get<HTMLInputElement>('#claire-chat-upload')
+    Object.defineProperty(upload.element, 'files', { configurable: true, value: [new File(['test'], name)] })
+    await upload.trigger('change')
+  }
+
+  async function attachStored(): Promise<void> {
+    await wrapper.get('#claire-files-toggle').trigger('click')
+    await flushPromises()
+    await wrapper.get('[aria-label="Ajouter ce fichier à la conversation"]').trigger('click')
+  }
+
+  function newConversationButton() {
+    return wrapper.findAll<HTMLButtonElement>('button').find(button =>
+      button.attributes('aria-label') === 'Nouvelle conversation' || button.text() === 'Nouvelle conversation')!
+  }
+
+  it.each(['new', 'history'])('confirms %s before discarding drafts, including attachment-only drafts', async destination => {
+    await attachLocal('local.txt')
+    await attachStored()
+    if (destination === 'history') {
+      await input().setValue('Brouillon')
+      await wrapper.get('#claire-history-toggle').trigger('click')
+      await flushPromises()
+    }
+    const button = destination === 'new' ? newConversationButton() : wrapper.get<HTMLButtonElement>('[aria-label="Afficher la conversation"]')
+    const path = destination === 'new' ? '/history/new' : '/history/open/saved?sessionId=session'
+    button.element.focus()
+    await button.trigger('click')
+    const dialog = wrapper.get('.claire-modal[role="dialog"]')
+    expect(dialog.attributes('aria-modal')).toBe('true')
+    expect(dialog.text()).toContain('pièces jointes')
+    expect(request.mock.calls.some(([called]) => called === path)).toBe(false)
+    await dialog.get('.claire-modal__close').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('.claire-modal[role="dialog"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(button.element)
+    expect(chips()).toEqual(['local.txt', 'stored.txt'])
+    expect(input().element.value).toBe(destination === 'history' ? 'Brouillon' : '')
+    await button.trigger('click')
+    await confirm()
+    await flushPromises()
+    expect(request.mock.calls.filter(([called]) => called === path)).toHaveLength(1)
+    expect(input().element.value).toBe('')
+    expect(chips()).toEqual([])
+  })
+
+  it('retains the composer when confirmed navigation fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    sessionSwitchStatus = 500
+    await input().setValue('Brouillon')
+    await attachLocal('local.txt')
+    await newConversationButton().trigger('click')
+    await confirm()
+    await flushPromises()
+    expect(input().element.value).toBe('Brouillon')
+    expect(chips()).toEqual(['local.txt'])
+    expect(wrapper.text()).toContain('Une erreur est survenue.')
+  })
+
+  it('does not discard a revision that changed while the navigation confirmation was open', async () => {
+    await input().setValue('Brouillon initial')
+    await newConversationButton().trigger('click')
+    await input().setValue('Brouillon modifié')
+    await confirm()
+    expect(request.mock.calls.some(([path]) => path === '/history/new')).toBe(false)
+    expect(input().element.value).toBe('Brouillon modifié')
+  })
+
+  it('confirms undo before restoring over draft text and keeps its attachments', async () => {
+    await input().setValue('Brouillon')
+    await attachLocal('local.txt')
+    const undo = wrapper.get('[aria-label="Annuler le dernier échange"]')
+    await undo.trigger('click')
+    await cancel()
+    expect(request.mock.calls.some(([path]) => path === '/history/exchange/last')).toBe(false)
+    expect(input().element.value).toBe('Brouillon')
+    await undo.trigger('click')
+    await confirm()
+    await flushPromises()
+    expect(input().element.value).toBe('Dernier message')
+    expect(chips()).toEqual(['local.txt'])
+  })
+
+  it('does not replace a newer draft when restoring a rolled-back message without consent', async () => {
+    await input().setValue('Original')
+    await attachLocal('original.txt')
+    await wrapper.get('#claire-brain-chat').trigger('submit')
+    await flushPromises()
+    const submissionId = (submitted()[0][1]?.body as FormData).get('submissionId')
+    stream.dispatchEvent(new MessageEvent('chat.snapshot', { data: JSON.stringify({ responding: false, messages: [] }) }))
+    await flushPromises()
+    await input().setValue('Nouveau brouillon')
+    await attachLocal('nouveau.txt')
+    stream.dispatchEvent(new MessageEvent('chat.error', { data: JSON.stringify({
+      submissionId, messageId: 'generation', turnStatus: 'rolled_back', rollbackConfirmed: true,
+    }) }))
+    await flushPromises()
+    const restore = wrapper.findAll('button').find(button => button.text() === 'Restaurer le message et ses pièces jointes')!
+    await restore.trigger('click')
+    await cancel()
+    expect(input().element.value).toBe('Nouveau brouillon')
+    expect(chips()).toEqual(['nouveau.txt'])
+    await restore.trigger('click')
+    await confirm()
+    expect(input().element.value).toBe('Original')
+    expect(chips()).toEqual(['original.txt'])
+  })
+
+  it('does not send Enter used to confirm IME, including Safari keyCode 229', async () => {
+    await input().setValue('Texte')
+    for (const options of [{ isComposing: true }, { keyCode: 229 }]) {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options })
+      input().element.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+    }
+    await input().trigger('compositionstart')
+    await wrapper.get('#claire-brain-chat').trigger('submit')
+    await input().trigger('compositionend')
+    expect(submitted()).toHaveLength(0)
+    await input().trigger('keydown', { key: 'Enter', shiftKey: true })
+    expect(submitted()).toHaveLength(0)
+    await input().trigger('keydown', { key: 'Enter' })
+    expect(submitted()).toHaveLength(1)
+  })
+
+  it.each(['empty', 'existing', 'edited', 'composing'])('keeps auto-send safe when dictation meets an %s composer', async scenario => {
+    let finish!: (audio: Blob, type: string) => void | Promise<void>
+    let resolve!: (text: string) => void
+    vi.spyOn(BrowserAudio.prototype, 'supported').mockReturnValue(true)
+    vi.spyOn(BrowserAudio.prototype, 'startRecording').mockImplementation(async callback => { finish = callback })
+    vi.spyOn(BrowserAudio.prototype, 'transcribe').mockImplementation(() => new Promise(done => { resolve = done }))
+    if (scenario === 'existing') {
+      await input().setValue('Brouillon')
+      await attachLocal('local.txt')
+    }
+    await wrapper.get('[aria-label="Dicter un message"]').trigger('click')
+    const pending = finish(new Blob(['audio']), 'audio/webm')
+    if (scenario === 'edited') await input().setValue('Brouillon')
+    if (scenario === 'composing') {
+      await input().trigger('compositionstart')
+      input().element.value = '変換'
+      await input().trigger('input')
+    }
+    resolve('Dictée')
+    await pending
+    await flushPromises()
+
+    if (scenario === 'empty') {
+      expect(submitted()).toHaveLength(1)
+      expect((submitted()[0][1]?.body as FormData).get('message')).toBe('Dictée')
+      return
+    }
+    expect(submitted()).toHaveLength(0)
+    if (scenario === 'composing') {
+      expect(input().element.value).toBe('変換')
+      await input().trigger('compositionend')
+      expect(input().element.value).toBe('変換\nDictée')
+    } else expect(input().element.value).toBe('Brouillon\nDictée')
+    if (scenario === 'existing') expect(chips()).toEqual(['local.txt'])
   })
 })

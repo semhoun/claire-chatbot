@@ -106,6 +106,31 @@ function bootstrap(): ClaireBootstrap {
 }
 
 describe('embed public API', () => {
+  it.each(['normal', 'embed'] as const)('shows initial stream loading until the first snapshot in %s mode', async mode => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
+      new URL(input).pathname === '/auth/resource-token' ? capability() : '0',
+    )))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), mode, baseUrl: 'https://claire.test' } } })
+    try {
+      await flushPromises()
+      const source = FakeEventSource.instances[0]!
+      const status = () => wrapper.find('.claire-stream-status')
+      expect(status().text()).toBe('Chargement de la conversation…')
+      source.onopen?.()
+      source.emit('chat.snapshot', { threadId: 'stale-thread', messages: [], responding: false })
+      await flushPromises()
+      expect(status().exists()).toBe(true)
+      source.emit('chat.snapshot', { messages: [], responding: true, activeMessageId: 'welcome' })
+      await flushPromises()
+      expect(status().exists()).toBe(false)
+      expect(wrapper.find('[data-role="claire-assistant-loader"]').exists()).toBe(true)
+      source.emit('chat.assistant.update', { messageId: 'welcome', message: 'Bonjour !' })
+      source.emit('chat.assistant.done', { messageId: 'welcome' })
+      await flushPromises()
+      expect(wrapper.get('#claire-message-welcome').text()).toBe('Bonjour !')
+    } finally { wrapper.unmount() }
+  })
+
   describe.each(['normal', 'embed'] as const)('cooperative stop in %s', mode => {
     it('waits for a terminal event, keeps partial text and never stops welcome or on collapse/disconnect', async () => {
       let release!: (response: Response) => void
@@ -602,6 +627,7 @@ describe('embed public API', () => {
         expect(wrapper.find('#claire-old-generation').exists()).toBe(false)
         expect(wrapper.find('[data-role="claire-assistant-loader"]').exists()).toBe(true)
         await wrapper.get('[role="alert"] button').trigger('click')
+        await wrapper.get('.claire-modal .claire-btn--primary').trigger('click')
         expect(input.element.value).toBe('  Original\n')
         source.emit('chat.snapshot', newer)
         await flushPromises()
@@ -747,7 +773,7 @@ describe('embed public API', () => {
       await flushPromises()
       expect(wrapper.get(avatarSelector).attributes('src')).toBe('/avatar.png')
       expect(wrapper.get('textarea.claire-chat-input__field').attributes()).toMatchObject({
-        'aria-label': 'Votre message', placeholder: 'Message...',
+        'aria-label': 'Votre message', placeholder: 'Votre message…',
       })
       if (mode === 'embed') expect(wrapper.get('.claire-embed').classes()).toContain('is-collapsed')
       FakeEventSource.instances[0].emit('chat.snapshot', { messages: [entry('a'), entry('b')] })
@@ -1727,6 +1753,7 @@ describe('embed public API', () => {
       await wrapper.get('textarea').setValue('old message')
       await wrapper.get('form#claire-brain-chat').trigger('submit')
       await wrapper.get(mode === 'normal' ? '.claire-options-item' : '[aria-label="Nouvelle conversation"]').trigger('click')
+      await wrapper.get('.claire-modal .claire-btn--primary').trigger('click')
       await flushPromises()
       await wrapper.get('textarea').setValue('new draft')
       FakeEventSource.instances.at(-1)!.emit('chat.assistant.start', { threadId: 'new', messageId: 'new' })
@@ -2862,7 +2889,7 @@ describe('embed public API', () => {
     await Promise.resolve()
 
     expect(input?.disabled).toBe(false)
-    expect(input?.placeholder).toBe('Message...')
+    expect(input?.placeholder).toBe('Votre message…')
     expect(input?.getAttribute('aria-label')).toBe('Votre message')
     expect(upload?.disabled).toBe(false)
     expect(uploadButton?.getAttribute('aria-disabled')).toBe('false')

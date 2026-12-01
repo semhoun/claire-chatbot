@@ -17,8 +17,37 @@
 }
 
 @container claire-chat (max-width: 480px) {
-    .claire-chat-input__toggleable:not(.claire-chat-icon-btn--upload) {
-        width: var(--claire-control-small);
+    .claire-chat-input__form {
+        display: grid;
+        grid-template-columns: auto auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            "field field field field"
+            "upload mic . actions";
+    }
+    .claire-chat-input__form:has(> .claire-chat-attached:not(:empty)) {
+        grid-template-areas:
+            "files files files files"
+            "field field field field"
+            "upload mic . actions";
+    }
+    .claire-chat-input__form > .claire-chat-attached {
+        grid-area: files;
+    }
+    .claire-chat-input__form > .claire-chat-input__field {
+        grid-area: field;
+        width: 100%;
+        border-block-end: var(--claire-border-width) solid var(--claire-field-border);
+        border-end-start-radius: 0;
+        border-end-end-radius: 0;
+    }
+    .claire-chat-input__form > .claire-chat-icon-btn--upload {
+        grid-area: upload;
+    }
+    .claire-chat-input__form > button.claire-chat-icon-btn {
+        grid-area: mic;
+    }
+    .claire-chat-input__actions {
+        grid-area: actions;
     }
 }
 

@@ -17,6 +17,7 @@ tokens:
   --claire-border: '#c9cec6'
   --claire-border-strong: '#84938f'
   --claire-focus-ring: '#006a76'
+  --claire-placeholder: 'var(--claire-text-secondary)'
   --claire-radius: '16px'
   --claire-radius-sm: '3px'
   --claire-radius-md: '6px'
