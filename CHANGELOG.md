@@ -13,6 +13,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ### Changed
 - **Chat web et widget** : sur les petits écrans, le champ de saisie occupe sa propre ligne et les commandes restent visibles pendant la frappe. Les réponses longues sont plus aérées et les titres Markdown plus faciles à distinguer, dans les six thèmes.
 - **Lecture du fil** : le défilement automatique ne ramène plus en bas pendant la relecture. Le bouton « Revenir au dernier message » permet de reprendre le suivi.
+- **Mini-app Telegram** : les réglages suivent le thème du client Telegram, même lorsqu'il change pendant l'utilisation. Les sélecteurs sont accessibles au clavier, affichent le nombre de choix et signalent les options à faire défiler. Le panneau est arrondi sur les quatre coins.
 
 ### Fixed
 - **Navigation au clavier** : le focus entre dans le menu en pleine page à l'ouverture et revient à son bouton à la fermeture. Les panneaux indiquent leur état ouvert ou fermé.
@@ -20,6 +21,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Appels d'outils** : les points de chargement restent dans la bulle de réponse, même avant l'arrivée du texte.
 - **Thèmes du chat web et du widget** : le bouton de menu, les autres commandes secondaires et les horodatages des réponses suivent désormais la palette des thèmes `dark`, `neon` et `romantic`. Les voiles des panneaux et des dialogues sont aussi adaptés à `neon`.
 - **Contraste de la saisie** : le texte indicatif « Votre message… » utilise la couleur de texte secondaire du thème actif, sans atténuation par le navigateur.
+- **Réglages Telegram** : une indication s'affiche pendant le chargement et l'enregistrement. Si le chargement échoue, un bouton permet de réessayer. Un réglage n'est mis à jour qu'après confirmation de son enregistrement.
+- **Avatars Telegram** : l'avatar SVG de Thanos s'affiche correctement dans la liste des assistants et après sélection. Une icône par défaut remplace les images qui ne se chargent pas.
 
 ## [2.2.4] - 2026-11-19
 

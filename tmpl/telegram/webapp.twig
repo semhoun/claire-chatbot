@@ -2,538 +2,492 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Claire - Paramètres</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
+        /* Telegram supplies colors and scheme independently of the OS preference. */
         :root {
-            --claire-bg-gradient-start: #667eea;
-            --claire-bg-gradient-end: #764ba2;
-            --claire-glass-bg: rgba(255, 255, 255, 0.15);
-            --claire-glass-border: rgba(255, 255, 255, 0.2);
-            --claire-glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
-            --claire-text-primary: #ffffff;
-            --claire-text-secondary: rgba(255, 255, 255, 0.8);
-            --claire-accent: #ffd700;
-            --claire-danger: #ff4757;
-            --claire-success: #2ed573;
+            color-scheme: var(--tg-color-scheme, light dark);
+            --page: var(--tg-theme-secondary-bg-color, var(--page-fallback));
+            --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, Canvas));
+            --text: var(--tg-theme-text-color, CanvasText);
+            --muted: var(--muted-fallback);
+            --accent: var(--tg-theme-button-color, var(--accent-fallback));
+            --on-accent: var(--tg-theme-button-text-color, var(--on-accent-fallback));
+            --danger: var(--tg-theme-destructive-text-color, var(--danger-fallback));
+            --line: var(--tg-theme-section-separator-color, var(--line-fallback));
+            --selected: var(--selected-fallback);
+            --focus: var(--text);
+            --page-fallback: #eef2f6;
+            --muted-fallback: #485968;
+            --accent-fallback: #1769a5;
+            --on-accent-fallback: #fff;
+            --danger-fallback: #a22636;
+            --line-fallback: #c4cfd9;
+            --selected-fallback: #dcebf7;
+            --column: 36rem;
+            --gutter: clamp(0.75rem, 4vw, 1.5rem);
+            --gap: 0.75rem;
+            --target: max(44px, 2.75rem);
+            --safe-top: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
+            --safe-bottom: max(env(safe-area-inset-bottom, 0px), calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)));
+            --safe-left: max(env(safe-area-inset-left, 0px), calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)));
+            --safe-right: max(env(safe-area-inset-right, 0px), calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px)));
         }
 
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
+        :root[data-telegram-scheme="light"] { color-scheme: light; }
+        :root[data-telegram-scheme="dark"] {
+            color-scheme: dark;
+            --page-fallback: #161f28;
+            --muted-fallback: #b6c4d2;
+            --accent-fallback: #78b9ee;
+            --on-accent-fallback: #112233;
+            --danger-fallback: #ff9a9f;
+            --line-fallback: #435260;
+            --selected-fallback: #314b61;
         }
+
+        @media (prefers-color-scheme: dark) {
+            :root:not([data-telegram-scheme]) {
+                --page-fallback: #161f28;
+                --muted-fallback: #b6c4d2;
+                --accent-fallback: #78b9ee;
+                --on-accent-fallback: #112233;
+                --danger-fallback: #ff9a9f;
+                --line-fallback: #435260;
+                --selected-fallback: #314b61;
+            }
+        }
+
+        @supports (color: light-dark(white, black)) {
+            :root,
+            :root[data-telegram-scheme],
+            :root:not([data-telegram-scheme]) {
+                --page-fallback: light-dark(#eef2f6, #161f28);
+                --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, light-dark(#fff, #202c38)));
+                --text: var(--tg-theme-text-color, light-dark(#182635, #edf4fa));
+                --muted-fallback: light-dark(#485968, #b6c4d2);
+                --accent-fallback: light-dark(#1769a5, #78b9ee);
+                --on-accent-fallback: light-dark(#fff, #112233);
+                --danger-fallback: light-dark(#a22636, #ff9a9f);
+                --line-fallback: light-dark(#c4cfd9, #435260);
+                --selected-fallback: light-dark(#dcebf7, #314b61);
+            }
+        }
+
+        @supports (color: color-mix(in srgb, white, black)) {
+            :root {
+                /* Mix toward the readable foreground rather than relying on faint hint colors. */
+                --muted: color-mix(in srgb, var(--text) 78%, var(--surface));
+                --selected: color-mix(in srgb, var(--surface) 87%, var(--accent));
+            }
+        }
+
+        *, *::before, *::after { box-sizing: border-box; }
+        [hidden] { display: none !important; }
+        :root { background: var(--page); }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
-            background: linear-gradient(135deg, var(--claire-bg-gradient-start) 0%, var(--claire-bg-gradient-end) 100%);
-            background-attachment: fixed;
-            color: var(--claire-text-primary);
-            min-height: 100vh;
-            padding: 20px 16px;
-            -webkit-font-smoothing: antialiased;
+            margin: 0;
+            padding: 1rem var(--gutter) 1.5rem;
+            padding: calc(1rem + var(--safe-top)) calc(var(--gutter) + var(--safe-right))
+                calc(1.5rem + var(--safe-bottom)) calc(var(--gutter) + var(--safe-left));
+            color: var(--text);
+            font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+            overflow-wrap: anywhere;
         }
 
-        /* Floating Header */
+        .claire-header,
+        .claire-glass-card,
+        .claire-action-grid,
+        .claire-loading-overlay,
+        .view-status,
+        .claire-toast {
+            max-inline-size: var(--column);
+            margin-inline: auto;
+        }
+
         .claire-header {
+            display: grid;
+            grid-template-columns: var(--target) minmax(0, 1fr) var(--target);
+            align-items: start;
+            gap: 0.125rem 0.5rem;
+            margin-block-end: 1.25rem;
             text-align: center;
-            margin-bottom: 20px;
-            padding: 10px;
-            position: relative;
         }
 
-        .claire-header-close {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            background: rgba(255, 255, 255, 0.2);
-            border: 1px solid rgba(255, 255, 255, 0.3);
-            color: white;
-            font-size: 20px;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: all 0.2s ease;
-            z-index: 10;
-        }
+        .claire-header-close { grid-area: 1 / 1 / span 2; }
+        .claire-header-title, .claire-header-subtitle { grid-column: 2; margin: 0; }
+        .claire-header-title { font-size: 1.5rem; font-weight: 700; line-height: 1.25; }
+        .claire-header-subtitle { color: var(--muted); font-size: 0.875rem; }
 
-        .claire-header-close:active {
-            transform: scale(0.9);
-            background: rgba(255, 255, 255, 0.3);
-        }
-
-        .claire-header-close svg,
-        .claire-modal-close svg,
-        .claire-selection-check svg,
-        .claire-option-check svg,
-        .claire-action-btn svg {
-            width: 18px;
-            height: 18px;
-        }
-
-        .claire-selection-avatar > svg,
-        .claire-option-avatar > svg {
-            width: 28px;
-            height: 28px;
-        }
-
-        .claire-user-avatar {
-            width: 160px;
-            height: 160px;
-            border-radius: 50%;
-            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 72px;
-            margin: 0 auto 12px;
-            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
-            border: 4px solid rgba(255, 255, 255, 0.3);
-            overflow: hidden;
-            transition: transform 0.3s ease;
-        }
-
-        .claire-user-avatar:active {
-            transform: scale(0.95);
-        }
-
-        .claire-user-avatar img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-
-        .claire-header-title {
-            font-size: 28px;
-            font-weight: 700;
-            margin-bottom: 8px;
-            margin-top: 20px;
-            text-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
-        }
-
-        .claire-header-subtitle {
-            font-size: 14px;
-            color: var(--claire-text-secondary);
-            font-weight: 400;
-        }
-
-        .claire-user-avatar {
-            width: 60px;
-            height: 60px;
-            border-radius: 50%;
-            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 28px;
-            margin: 0 auto 10px;
-            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
-            border: 3px solid rgba(255, 255, 255, 0.3);
-            overflow: hidden;
-            transition: transform 0.3s ease;
-        }
-
-        .claire-user-avatar:active {
-            transform: scale(0.95);
-        }
-
-        .claire-user-avatar img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-
-        .claire-header-title {
-            font-size: 20px;
-            font-weight: 700;
-            margin-bottom: 3px;
-            text-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
-        }
-
-        .claire-header-subtitle {
-            font-size: 12px;
-            color: var(--claire-text-secondary);
-            font-weight: 400;
-        }
-
-        /* Glass Cards */
-        .claire-glass-card {
-            background: var(--claire-glass-bg);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
-            border: 1px solid var(--claire-glass-border);
-            border-radius: 20px;
-            padding: 20px;
-            margin-bottom: 16px;
-            box-shadow: var(--claire-glass-shadow);
-            transition: transform 0.2s ease, box-shadow 0.2s ease;
-        }
-
-        .claire-glass-card:active {
-            transform: translateY(2px);
-            box-shadow: 0 4px 16px 0 rgba(31, 38, 135, 0.2);
+        .claire-glass-card,
+        .claire-loading-overlay {
+            margin-block-end: var(--gap);
+            padding: var(--gap);
+            border: 1px solid var(--line);
+            border-radius: 1rem;
+            background: var(--surface);
         }
 
         .claire-card-title {
-            font-size: 12px;
-            text-transform: uppercase;
-            letter-spacing: 1.5px;
-            color: var(--claire-text-secondary);
-            margin-bottom: 15px;
-            font-weight: 600;
+            margin: 0 0 0.5rem;
+            padding-inline: 0.5rem;
+            color: var(--muted);
+            font-size: 0.8125rem;
+            font-weight: 650;
         }
 
-        /* Selection Items */
-        .claire-selection-item {
+        .claire-selection-item,
+        .claire-option-item,
+        .claire-action-btn,
+        .claire-header-close,
+        .claire-modal-close {
             display: flex;
             align-items: center;
-            padding: 15px;
-            background: rgba(255, 255, 255, 0.1);
-            border-radius: 15px;
-            margin-bottom: 10px;
-            cursor: pointer;
-            transition: all 0.2s ease;
+            gap: 0.75rem;
+            min-block-size: var(--target);
             border: 1px solid transparent;
+            border-radius: 0.75rem;
+            background: var(--control-bg, var(--surface));
+            color: var(--control-text, var(--text));
+            font: inherit;
+            cursor: pointer;
+            touch-action: manipulation;
         }
 
-        .claire-selection-item:last-child {
-            margin-bottom: 0;
-        }
-
-        .claire-selection-item:hover {
-            background: rgba(255, 255, 255, 0.2);
-            border-color: rgba(255, 255, 255, 0.3);
-        }
-
-        .claire-selection-item.claire-active {
-            background: rgba(255, 255, 255, 0.25);
-            border-color: var(--claire-accent);
-            box-shadow: 0 0 20px rgba(255, 215, 0, 0.3);
-        }
-
-        .claire-selection-avatar {
-            width: 50px;
-            height: 50px;
-            border-radius: 12px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            display: flex;
-            align-items: center;
+        .claire-header-close,
+        .claire-modal-close {
+            inline-size: var(--target);
             justify-content: center;
-            font-size: 24px;
-            margin-right: 15px;
-            flex-shrink: 0;
-            overflow: hidden;
+            padding: 0;
+            border-color: var(--line);
+            border-radius: 50%;
         }
 
-        .claire-selection-avatar img {
-            width: 100%;
-            height: 100%;
+        .claire-selection-item,
+        .claire-option-item {
+            inline-size: 100%;
+            padding: 0.5rem;
+            text-align: start;
+        }
+
+        .claire-selection-item { --control-bg: var(--page); }
+        .claire-selection-item + .claire-action-btn { margin-block-start: var(--gap); }
+        p.claire-selection-desc { margin: 0 0 var(--gap); padding-inline: 0.5rem; }
+
+        .claire-selection-avatar,
+        .claire-option-avatar,
+        .claire-selection-check,
+        .claire-option-check {
+            display: grid;
+            flex: none;
+            place-items: center;
+        }
+
+        .claire-selection-avatar,
+        .claire-option-avatar {
+            inline-size: 2.5rem;
+            block-size: 2.5rem;
+            overflow: hidden;
+            border-radius: 0.625rem;
+            background: var(--selected);
+        }
+
+        .claire-selection-avatar img, .claire-option-avatar img {
+            inline-size: 100%;
+            block-size: 100%;
             object-fit: cover;
         }
 
-        .claire-selection-info {
-            flex: 1;
+        .claire-selection-avatar > svg, .claire-option-avatar > svg {
+            inline-size: 1.5rem;
+            block-size: 1.5rem;
         }
 
-        .claire-selection-name {
-            font-size: 16px;
-            font-weight: 600;
-            margin-bottom: 3px;
+        .claire-header-close svg, .claire-modal-close svg, .claire-action-btn svg,
+        .claire-selection-check svg, .claire-option-check svg {
+            inline-size: 1.125rem;
+            block-size: 1.125rem;
+            flex: none;
         }
 
-        .claire-selection-desc {
-            font-size: 12px;
-            color: var(--claire-text-secondary);
-        }
+        .claire-selection-info, .claire-option-label { flex: 1; min-inline-size: 0; }
+        .claire-selection-name, .claire-selection-desc { display: block; }
+        .claire-selection-name { font-weight: 650; }
+        .claire-selection-desc { color: var(--muted); font-size: 0.875rem; }
 
-        .claire-selection-check {
-            width: 24px;
-            height: 24px;
+        .claire-selection-check, .claire-option-check {
+            inline-size: 1.5rem;
+            block-size: 1.5rem;
             border-radius: 50%;
-            background: var(--claire-accent);
-            display: none;
-            align-items: center;
-            justify-content: center;
-            color: #000;
-            font-size: 14px;
-            font-weight: bold;
+            visibility: hidden;
+            background: var(--accent);
+            color: var(--on-accent);
         }
 
-        .claire-selection-item.claire-active .claire-selection-check {
-            display: flex;
+        .claire-selection-item.claire-active,
+        .claire-option-item.claire-selected,
+        .claire-option-item[aria-pressed="true"],
+        .claire-option-item[aria-selected="true"] {
+            --control-bg: var(--selected);
+            border-color: var(--accent);
         }
 
-        /* Action Buttons */
-        .claire-action-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 12px;
-            margin-top: 20px;
+        .claire-selection-item.claire-active .claire-selection-check,
+        .claire-option-item.claire-selected .claire-option-check,
+        .claire-option-item[aria-pressed="true"] .claire-option-check,
+        .claire-option-item[aria-selected="true"] .claire-option-check { visibility: visible; }
+
+        input[type="checkbox"] {
+            inline-size: 1.25rem;
+            block-size: 1.25rem;
+            flex: none;
+            margin: 0;
+            accent-color: var(--accent);
         }
 
+        .claire-action-grid { display: grid; gap: var(--gap); margin-block-start: 1rem; }
         .claire-action-btn {
-            padding: 16px 20px;
-            border-radius: 16px;
-            border: none;
-            font-size: 14px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            display: flex;
-            align-items: center;
+            inline-size: 100%;
             justify-content: center;
-            gap: 8px;
-        }
-
-        .claire-action-btn:active {
-            transform: scale(0.96);
+            padding: 0.625rem var(--gap);
+            border-color: var(--line);
+            font-weight: 650;
+            text-align: center;
         }
 
         .claire-btn-primary {
-            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-            color: white;
-            box-shadow: 0 4px 15px rgba(245, 87, 108, 0.4);
+            --control-bg: var(--accent);
+            --control-text: var(--on-accent);
+            border-color: transparent;
         }
 
-        .claire-btn-secondary {
-            background: rgba(255, 255, 255, 0.2);
-            color: white;
-            border: 1px solid rgba(255, 255, 255, 0.3);
+        .claire-btn-danger { --control-text: var(--danger); }
+
+        :is(.claire-selection-item, .claire-option-item, .claire-action-btn,
+            .claire-header-close, .claire-modal-close, input):focus-visible {
+            outline: 2px solid var(--focus);
+            outline-offset: 2px;
         }
 
-        .claire-btn-danger {
-            background: rgba(255, 71, 87, 0.2);
-            color: var(--claire-danger);
-            border: 1px solid rgba(255, 71, 87, 0.3);
-            grid-column: span 2;
+        @media (hover: hover) {
+            :is(.claire-selection-item, .claire-option-item, .claire-action-btn,
+                .claire-header-close, .claire-modal-close):not(:disabled, [aria-disabled="true"]):hover {
+                border-color: currentColor;
+                box-shadow: inset 0 0 0 100vmax rgb(127 127 127 / 8%);
+            }
         }
 
-        /* Modal */
+        :is(.claire-selection-item, .claire-option-item, .claire-action-btn,
+            .claire-header-close, .claire-modal-close):not(:disabled, [aria-disabled="true"]):active {
+            box-shadow: inset 0 0 0 100vmax rgb(127 127 127 / 15%);
+        }
+
+        :is(.claire-selection-item, .claire-option-item, .claire-action-btn,
+            .claire-header-close, .claire-modal-close, input):is(:disabled, [aria-disabled="true"]) {
+            cursor: not-allowed;
+            opacity: 0.62;
+        }
+
         .claire-modal-overlay {
             position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0, 0, 0, 0.5);
-            backdrop-filter: blur(5px);
-            display: none;
-            align-items: flex-end;
-            justify-content: center;
-            z-index: 1000;
-            opacity: 0;
-            transition: opacity 0.3s ease;
+            inset: 0;
+            inline-size: 100%;
+            block-size: 100%;
+            max-inline-size: none;
+            max-block-size: none;
+            margin: 0;
+            padding: var(--gutter);
+            padding: calc(var(--gutter) + var(--safe-top)) max(var(--gutter), var(--safe-right))
+                calc(var(--gutter) + var(--safe-bottom)) max(var(--gutter), var(--safe-left));
+            border: 0;
+            background: transparent;
+            color: var(--text);
         }
 
-        .claire-modal-overlay.claire-active {
-            display: flex;
-            opacity: 1;
-        }
+        .claire-modal-overlay:not([open]) { display: none; }
+        .claire-modal-overlay[open] { display: grid; place-items: end center; }
+        .claire-modal-overlay::backdrop { background: rgb(0 0 0 / 60%); }
 
         .claire-modal-content {
-            background: linear-gradient(180deg, #2d2d3a 0%, #1a1a2e 100%);
-            width: 100%;
-            max-height: 80vh;
-            border-radius: 30px 30px 0 0;
-            overflow: hidden;
-            transform: translateY(100%);
-            transition: transform 0.3s ease;
-        }
-
-        .claire-modal-overlay.claire-active .claire-modal-content {
-            transform: translateY(0);
+            display: flex;
+            flex-direction: column;
+            inline-size: min(100%, var(--column));
+            max-block-size: 100%;
+            min-block-size: 0;
+            overflow: auto;
+            overscroll-behavior: contain;
+            border: 1px solid var(--line);
+            border-radius: 1.125rem;
+            background: var(--surface);
         }
 
         .claire-modal-header {
-            padding: 20px;
-            text-align: center;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-            position: relative;
-        }
-
-        .claire-modal-title {
-            font-size: 18px;
-            font-weight: 600;
-        }
-
-        .claire-modal-close {
-            position: absolute;
-            right: 20px;
-            top: 50%;
-            transform: translateY(-50%);
-            width: 32px;
-            height: 32px;
-            border-radius: 50%;
-            background: rgba(255, 255, 255, 0.1);
-            border: none;
-            color: white;
-            font-size: 18px;
-            cursor: pointer;
             display: flex;
+            flex: none;
             align-items: center;
-            justify-content: center;
+            justify-content: space-between;
+            gap: var(--gap);
+            padding: var(--gap);
+            border-block-end: 1px solid var(--line);
         }
+
+        .claire-modal-title { margin: 0; font-size: 1.125rem; line-height: 1.25; }
+        .claire-modal-count { margin: 0.125rem 0 0; color: var(--muted); font-size: 0.875rem; }
+        .claire-modal-close { flex: none; }
 
         .claire-modal-body {
-            padding: 10px 20px 30px;
-            max-height: 60vh;
+            display: grid;
+            align-content: start;
+            gap: 0.5rem;
+            min-block-size: min(4rem, 20vh);
             overflow-y: auto;
+            overscroll-behavior: contain;
+            padding: var(--gap);
         }
 
-        .claire-option-item {
+        .claire-modal-footer {
+            flex: none;
+            margin: 0;
+            padding: 0.5rem var(--gap);
+            border-block-start: 1px solid var(--line);
+            color: var(--muted);
+            font-size: 0.875rem;
+            text-align: center;
+        }
+        .claire-modal-footer:not(.claire-has-more) { visibility: hidden; }
+
+        @media (min-width: 40rem) and (min-height: 32rem) {
+            .claire-modal-overlay[open] {
+                place-items: center;
+            }
+        }
+
+        .view-status,
+        .claire-toast {
             display: flex;
-            align-items: center;
-            padding: 15px;
-            border-radius: 12px;
-            cursor: pointer;
-            transition: background 0.2s;
-            margin-bottom: 8px;
+            align-items: baseline;
+            gap: 0.5rem;
+            margin-block: 0 var(--gap);
+            padding: 0.625rem var(--gap);
+            border: 1px solid var(--line);
+            border-radius: 0.75rem;
+            background: var(--surface);
+            color: var(--muted);
+            font-size: 0.875rem;
         }
 
-        .claire-option-item:hover {
-            background: rgba(255, 255, 255, 0.05);
-        }
-
-        .claire-option-item.claire-selected {
-            background: rgba(102, 126, 234, 0.3);
-        }
-
-        .claire-option-avatar {
-            width: 40px;
-            height: 40px;
-            border-radius: 10px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 20px;
-            margin-right: 15px;
-            overflow: hidden;
-            flex-shrink: 0;
-        }
-
-        .claire-option-avatar img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-
-        .claire-option-label {
-            flex: 1;
-            font-size: 15px;
-        }
-
-        .claire-option-check {
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            border: 2px solid rgba(255, 255, 255, 0.3);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 12px;
-        }
-
-        .claire-option-item.claire-selected .claire-option-check {
-            background: var(--claire-success);
-            border-color: var(--claire-success);
-        }
-
-        /* Toast */
+        .view-status,
         .claire-toast {
             position: fixed;
-            top: 20px;
-            left: 50%;
-            transform: translateX(-50%) translateY(-100px);
-            background: rgba(0, 0, 0, 0.8);
-            backdrop-filter: blur(10px);
-            color: white;
-            padding: 12px 24px;
-            border-radius: 25px;
-            font-size: 14px;
-            opacity: 0;
-            transition: all 0.3s ease;
-            z-index: 2000;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .claire-toast.claire-show {
-            transform: translateX(-50%) translateY(0);
-            opacity: 1;
-        }
-
-        /* Loading */
-        .claire-loading-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: linear-gradient(135deg, var(--claire-bg-gradient-start) 0%, var(--claire-bg-gradient-end) 100%);
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            z-index: 3000;
-            transition: opacity 0.3s ease;
-        }
-
-        .claire-loading-overlay.hidden {
-            opacity: 0;
+            inset-inline: var(--gutter);
+            inset-inline: calc(var(--gutter) + var(--safe-left)) calc(var(--gutter) + var(--safe-right));
+            inset-block-end: 1rem;
+            inset-block-end: calc(1rem + var(--safe-bottom));
+            inline-size: max-content;
+            max-inline-size: min(var(--column), calc(100% - 2 * var(--gutter) - var(--safe-left) - var(--safe-right)));
+            margin-block: 0;
+            z-index: 1;
+            box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 16%);
+            color: var(--text);
             pointer-events: none;
         }
 
-        .claire-loader {
-            width: 50px;
-            height: 50px;
-            border: 3px solid rgba(255, 255, 255, 0.3);
-            border-top-color: white;
+        .view-status {
+            inset-block-start: calc(1rem + var(--safe-top));
+            inset-block-end: auto;
+        }
+
+        /* Retain the live region before its first update without reserving space. */
+        .view-status:empty,
+        .claire-toast:not(.claire-show) {
+            inline-size: 1px;
+            block-size: 1px;
+            padding: 0;
+            border: 0;
+            clip-path: inset(50%);
+            overflow: hidden;
+        }
+
+        .view-status__dots {
+            display: inline-block;
+            position: relative;
+            flex: 0 0 1.25em;
+            inline-size: 1.25em;
+            block-size: 0.55em;
+            color: var(--accent);
+        }
+
+        .view-status__dots::before {
+            content: "";
+            position: absolute;
+            inset: 50% auto auto 50%;
+            inline-size: 0.22em;
+            block-size: 0.22em;
+            transform: translate(-50%, -50%);
             border-radius: 50%;
-            animation: spin 0.8s linear infinite;
+            background: currentColor;
+            box-shadow: -0.4em 0 currentColor, 0.4em 0 currentColor;
         }
 
-        @keyframes spin {
-            to { transform: rotate(360deg); }
+        .claire-loading-overlay {
+            display: grid;
+            justify-items: center;
+            gap: var(--gap);
+            padding: 1.5rem;
+            text-align: center;
         }
 
-        .claire-loading-text {
-            margin-top: 20px;
-            font-size: 16px;
-            color: var(--claire-text-secondary);
+        .claire-loading-text { margin: 0; color: var(--muted); }
+        .claire-loader {
+            inline-size: 1.75rem;
+            block-size: 1.75rem;
+            border: 2px solid var(--line);
+            border-block-start-color: var(--accent);
+            border-radius: 50%;
+            animation: claire-spin 0.8s linear infinite;
         }
 
-        ::-webkit-scrollbar {
-            width: 0;
-            height: 0;
+        @keyframes claire-spin { to { transform: rotate(360deg); } }
+
+        @media (prefers-reduced-motion: reduce) {
+            .claire-loader { animation: none; }
+        }
+
+        @media (forced-colors: active) {
+            .claire-selection-item, .claire-option-item, .claire-btn-primary { border-color: ButtonText; }
+            .claire-selection-check, .claire-option-check { color: ButtonText; }
+            .claire-loader { border-block-start-color: Highlight; }
+            .view-status__dots::before { forced-color-adjust: none; color: CanvasText; }
         }
     </style>
 </head>
 <body>
-    <!-- Loading -->
-    <div id="claire-loading-overlay" class="claire-loading-overlay">
-        <div class="claire-loader"></div>
-        <div class="claire-loading-text">Chargement...</div>
-    </div>
-
     <!-- Header -->
-    <div class="claire-header">
+    <header class="claire-header">
         <button class="claire-header-close" id="claire-close-btn" aria-label="Fermer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-        <div class="claire-header-title">Claire</div>
-        <div class="claire-header-subtitle">Personnalisez votre expérience</div>
+        <h1 class="claire-header-title">Réglages de Claire</h1>
+        <p class="claire-header-subtitle">Ces réglages s’appliquent à votre conversation Telegram.</p>
+    </header>
+
+    <div id="claire-loading-overlay" class="claire-loading-overlay">
+        <div class="claire-loader" aria-hidden="true"></div>
+        <div class="claire-loading-text" role="status">Chargement des réglages…</div>
+        <button type="button" class="claire-action-btn" id="claire-retry" hidden>Réessayer</button>
     </div>
+    <div class="view-status" role="status" id="claire-view-status"></div>
+
+    <main id="claire-settings" hidden>
 
     <!-- Brain Selection -->
     <div class="claire-glass-card">
-        <div class="claire-card-title">Assistant</div>
-        <div class="claire-selection-item" id="claire-brain-selector">
+        <h2 class="claire-card-title">Assistant</h2>
+        <div class="claire-selection-item" id="claire-brain-selector" role="button" tabindex="0" aria-haspopup="dialog">
             <div class="claire-selection-avatar" id="claire-brain-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M12 2v2M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zm2 5h.01M16 13h.01M8 17h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
             <div class="claire-selection-info">
-                <div class="claire-selection-name" id="claire-brain-name">Chargement...</div>
+                <div class="claire-selection-name" id="claire-brain-name">Aucun assistant sélectionné</div>
                 <div class="claire-selection-desc" id="claire-brain-desc">Sélectionnez un assistant</div>
             </div>
             <div class="claire-selection-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4L19 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
@@ -543,11 +497,11 @@
     {% if comfyui_enabled and workflows is not empty %}
     <!-- Workflow Selection -->
     <div class="claire-glass-card">
-        <div class="claire-card-title">Workflow ComfyUI</div>
-        <div class="claire-selection-item" id="claire-workflow-selector">
-            <div class="claire-selection-avatar" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 0-4h-1a2 2 0 0 1 0-4h5a3 3 0 0 0 3-3c0-4-4-7-9-7zM7.5 10h.01M9 6.5h.01M14 6h.01M17 9h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h2 class="claire-card-title">Workflow ComfyUI</h2>
+        <div class="claire-selection-item" id="claire-workflow-selector" role="button" tabindex="0" aria-haspopup="dialog">
+            <div class="claire-selection-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 0-4h-1a2 2 0 0 1 0-4h5a3 3 0 0 0 3-3c0-4-4-7-9-7zM7.5 10h.01M9 6.5h.01M14 6h.01M17 9h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
             <div class="claire-selection-info">
-                <div class="claire-selection-name" id="claire-workflow-name">Chargement...</div>
+                <div class="claire-selection-name" id="claire-workflow-name">Non défini</div>
                 <div class="claire-selection-desc">Style de génération d'images</div>
             </div>
             <div class="claire-selection-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4L19 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
@@ -557,11 +511,11 @@
 
     <!-- Long-term memory -->
     <div class="claire-glass-card">
-        <div class="claire-card-title">Mémoire</div>
-        <div class="claire-selection-item" id="claire-memory-selector">
+        <h2 class="claire-card-title">Mémoire longue durée</h2>
+        <div class="claire-selection-item" id="claire-memory-selector" role="button" tabindex="0" aria-haspopup="dialog">
             <div class="claire-selection-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4a3 3 0 0 0-3 3v1a3 3 0 0 0-1 5v1a3 3 0 0 0 3 3h1v3m6-16a3 3 0 0 1 3 3v1a3 3 0 0 1 1 5v1a3 3 0 0 1-3 3h-1v3M9 4a3 3 0 0 1 3 3v13M15 4a3 3 0 0 0-3 3M8 10h4m4 3h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
             <div class="claire-selection-info">
-                <div class="claire-selection-name" id="claire-memory-name">Chargement...</div>
+                <div class="claire-selection-name" id="claire-memory-name">Désactivée</div>
                 <div class="claire-selection-desc">Conserver les informations utiles entre les conversations</div>
             </div>
             <div class="claire-selection-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4L19 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
@@ -583,11 +537,11 @@
     {% if audio_available and audio_voices is not empty %}
     <!-- Audio voice -->
     <div class="claire-glass-card">
-        <div class="claire-card-title">Voix</div>
-        <div class="claire-selection-item" id="claire-voice-selector">
+        <h2 class="claire-card-title">Voix</h2>
+        <div class="claire-selection-item" id="claire-voice-selector" role="button" tabindex="0" aria-haspopup="dialog">
             <div class="claire-selection-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 4V6L8 10zm10-1a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
             <div class="claire-selection-info">
-                <div class="claire-selection-name" id="claire-voice-name">Chargement...</div>
+                <div class="claire-selection-name" id="claire-voice-name">Voix par défaut</div>
                 <div class="claire-selection-desc">Voix des réponses aux notes vocales</div>
             </div>
             <div class="claire-selection-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4L19 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
@@ -597,27 +551,33 @@
 
     <!-- Actions -->
     <div class="claire-action-grid">
-        <button class="claire-action-btn claire-btn-primary" id="claire-new-chat-btn" style="grid-column: span 2;">
+        <button type="button" class="claire-action-btn claire-btn-primary" id="claire-new-chat-btn">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H8l-4 4zM8 9h8M8 13h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg> Nouvelle conversation
         </button>
-        <button class="claire-action-btn" id="claire-rebuild-memory-btn" style="grid-column: span 2;">
+        <button type="button" class="claire-action-btn" id="claire-rebuild-memory-btn">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4a3 3 0 0 0-3 3v1a3 3 0 0 0-1 5v1a3 3 0 0 0 3 3h1v3m6-16a3 3 0 0 1 3 3v1a3 3 0 0 1 1 5v1a3 3 0 0 1-3 3h-1v3M9 4a3 3 0 0 1 3 3v13M15 4a3 3 0 0 0-3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg> Reconstruire la mémoire depuis l'historique
         </button>
     </div>
 
+    </main>
+
     <!-- Modal -->
-    <div class="claire-modal-overlay" id="claire-modal-overlay">
+    <dialog class="claire-modal-overlay" id="claire-modal-overlay" aria-labelledby="claire-modal-title" aria-describedby="claire-modal-count">
         <div class="claire-modal-content">
             <div class="claire-modal-header">
-                <div class="claire-modal-title" id="claire-modal-title">Sélectionner</div>
+                <div>
+                    <h2 class="claire-modal-title" id="claire-modal-title">Sélectionner</h2>
+                    <p class="claire-modal-count" id="claire-modal-count"></p>
+                </div>
                 <button class="claire-modal-close" id="claire-modal-close" aria-label="Fermer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
             </div>
             <div class="claire-modal-body" id="claire-modal-body"></div>
+            <p class="claire-modal-footer" id="claire-modal-footer" hidden>D’autres choix plus bas ↓</p>
         </div>
-    </div>
+    </dialog>
 
     <!-- Toast -->
-    <div class="claire-toast" id="claire-toast"></div>
+    <div class="claire-toast" id="claire-toast" role="status"></div>
 
     <script>
         const baseUrl = {{ base_url|json_encode|raw }};
@@ -635,14 +595,26 @@
             robot: svgIcon('M9 4h6M12 2v2M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zm2 5h.01M16 13h.01M8 17h8')
         };
 
-        const tg = window.Telegram.WebApp;
-        tg.ready();
-        tg.expand();
+        const tg = window.Telegram?.WebApp;
+        function syncTheme() {
+            document.documentElement.dataset.telegramScheme = tg?.colorScheme === 'dark' ? 'dark' : 'light';
+        }
+        if (tg) {
+            syncTheme();
+            tg.onEvent('themeChanged', syncTheme);
+            tg.ready();
+            tg.expand();
+        }
 
-        const initData = tg.initData;
+        const initData = tg?.initData;
 
         // DOM elements
         const loadingOverlay = document.getElementById('claire-loading-overlay');
+        const loader = loadingOverlay.querySelector('.claire-loader');
+        const loadingText = loadingOverlay.querySelector('.claire-loading-text');
+        const retryBtn = document.getElementById('claire-retry');
+        const settingsPanel = document.getElementById('claire-settings');
+        const viewStatus = document.getElementById('claire-view-status');
         const brainSelector = document.getElementById('claire-brain-selector');
         const brainAvatar = document.getElementById('claire-brain-avatar');
         const brainName = document.getElementById('claire-brain-name');
@@ -660,19 +632,35 @@
         const rebuildMemoryBtn = document.getElementById('claire-rebuild-memory-btn');
         const modalOverlay = document.getElementById('claire-modal-overlay');
         const modalTitle = document.getElementById('claire-modal-title');
+        const modalCount = document.getElementById('claire-modal-count');
         const modalBody = document.getElementById('claire-modal-body');
+        const modalFooter = document.getElementById('claire-modal-footer');
         const modalClose = document.getElementById('claire-modal-close');
         const toast = document.getElementById('claire-toast');
 
         let currentSettings = {};
+        let toastTimer;
+        let pendingOperation = false;
 
-        // Load settings
+        for (const selector of [brainSelector, workflowSelector, memorySelector, voiceSelector]) {
+            selector?.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                if (!event.repeat) selector.click();
+            });
+        }
+
         async function loadSettings() {
             if (!initData) {
-                showToast('Erreur: Ouvrir via Telegram');
+                loader.hidden = true;
+                loadingText.textContent = 'Ouvrez les réglages depuis la conversation avec Claire dans Telegram.';
                 return;
             }
 
+            const retrying = !retryBtn.hidden;
+            retryBtn.disabled = true;
+            loader.hidden = false;
+            loadingText.textContent = 'Chargement des réglages…';
             try {
                 const response = await fetch(`${baseUrl}/telegram/webapp/api`, {
                     method: 'POST',
@@ -682,18 +670,25 @@
 
                 const data = await response.json();
 
-                if (data.success) {
+                if (response.ok && data.success) {
                     currentSettings = data.settings;
                     updateUI(data.settings);
-                    loadingOverlay.classList.add('hidden');
-                } else {
-                    showToast(data.error || 'Erreur');
+                    settingsPanel.hidden = false;
+                    loadingOverlay.hidden = true;
+                    if (retrying) brainSelector.focus();
+                    return;
                 }
+                loadingText.textContent = data.error || 'Impossible de charger les réglages.';
             } catch (error) {
-                showToast('Erreur de connexion');
+                loadingText.textContent = 'Impossible de charger les réglages. Vérifiez votre connexion, puis réessayez.';
                 console.error(error);
             }
+            loader.hidden = true;
+            retryBtn.hidden = false;
+            retryBtn.disabled = false;
+            if (retrying) retryBtn.focus();
         }
+        retryBtn.addEventListener('click', loadSettings);
 
         function updateUI(settings) {
             const brain = brains.find(b => b.slug === settings.brain_avatar);
@@ -701,21 +696,15 @@
                 brainName.textContent = brain.name;
                 brainDesc.textContent = brain.description || 'Assistant personnel';
                 
-                // Update avatars
-                if (brain.avatar) {
-                    const avatarHtml = getAvatarHtml(brain.avatar);
-                    brainAvatar.innerHTML = avatarHtml;
-                } else {
-                    brainAvatar.innerHTML = icons.robot;
-                }
-                
-                brainSelector.classList.add('claire-active');
             }
+            renderAvatar(brainAvatar, brain?.avatar);
+            brainSelector.classList.toggle('claire-active', Boolean(brain));
+            if (!brain) brainName.textContent = 'Aucun assistant sélectionné';
 
             if (comfyuiEnabled && workflows.length > 0) {
                 const workflow = workflows.find(w => w.slug === settings.comfyui_workflow);
                 workflowName.textContent = workflow ? workflow.label : 'Non défini';
-                if (workflow) workflowSelector.classList.add('claire-active');
+                workflowSelector.classList.toggle('claire-active', Boolean(workflow));
             }
 
             const memoryEnabled = settings.long_term_memory_enabled === true;
@@ -730,45 +719,96 @@
             }
         }
 
-        function getAvatarHtml(avatar) {
-            if (avatar.startsWith('http') || avatar.startsWith('/') || avatar.startsWith('data:')) {
-                return `<img src="${avatar}" alt="">`;
+        function renderAvatar(container, avatar) {
+            const source = avatar?.trim() ?? '';
+            const url = /^<svg\b/i.test(source)
+                ? `data:image/svg+xml,${encodeURIComponent(source)}`
+                : source;
+            if (!/^(?:https?:\/\/|\/|data:image\/)/i.test(url)) {
+                container.innerHTML = icons.robot;
+                return;
             }
-            return avatar.startsWith('<svg') ? avatar : icons.robot;
+            const image = document.createElement('img');
+            image.alt = '';
+            image.addEventListener('error', () => {
+                if (image.parentNode === container) container.innerHTML = icons.robot;
+            }, { once: true });
+            image.src = url;
+            container.replaceChildren(image);
         }
 
         // Modal functions
+        function updateListEnd() {
+            if (!modalOverlay.open) return;
+            const overflow = modalBody.scrollHeight - modalBody.clientHeight;
+            // Exclude the footer's own height when deciding whether the list needs it.
+            modalFooter.hidden = overflow <= modalFooter.offsetHeight + 1;
+            const remaining = modalBody.scrollHeight - modalBody.clientHeight - modalBody.scrollTop;
+            modalFooter.classList.toggle('claire-has-more', remaining > 1);
+        }
+        modalBody.addEventListener('scroll', updateListEnd, { passive: true });
+        new ResizeObserver(updateListEnd).observe(modalBody);
+
         function openModal(title, options, selectedValue, onSelect) {
+            if (pendingOperation) return;
             modalTitle.textContent = title;
-            modalBody.innerHTML = '';
+            modalCount.textContent = options.length === 0 ? 'Aucun choix disponible' : `${options.length} choix`;
+            modalFooter.hidden = true;
+            modalBody.replaceChildren();
 
             options.forEach(opt => {
-                const div = document.createElement('div');
-                div.className = 'claire-option-item' + (opt.value === selectedValue ? ' claire-selected' : '');
-                
-                let avatarHtml = '';
-                if (opt.avatar) {
-                    avatarHtml = `<div class="claire-option-avatar">${getAvatarHtml(opt.avatar)}</div>`;
+                const option = document.createElement('button');
+                option.type = 'button';
+                option.className = 'claire-option-item';
+                option.classList.toggle('claire-selected', opt.value === selectedValue);
+                option.setAttribute('aria-pressed', String(opt.value === selectedValue));
+                if (opt.avatar || opt.icon) {
+                    const avatar = document.createElement('span');
+                    avatar.className = 'claire-option-avatar';
+                    if (opt.icon) avatar.innerHTML = opt.icon;
+                    else renderAvatar(avatar, opt.avatar);
+                    option.append(avatar);
                 }
-
-                div.innerHTML = `
-                    ${avatarHtml}
-                    <div class="claire-option-label">${opt.label}</div>
-                    <div class="claire-option-check">${icons.check}</div>
-                `;
-                
-                div.onclick = () => {
-                    onSelect(opt.value);
+                const label = document.createElement('span');
+                label.className = 'claire-option-label';
+                label.textContent = opt.label;
+                const check = document.createElement('span');
+                check.className = 'claire-option-check';
+                check.setAttribute('aria-hidden', 'true');
+                check.innerHTML = icons.check;
+                option.append(label, check);
+                option.onclick = () => {
                     closeModal();
+                    if (opt.value !== selectedValue) onSelect(opt.value);
                 };
-                modalBody.appendChild(div);
+                modalBody.append(option);
             });
 
-            modalOverlay.classList.add('claire-active');
+            modalOverlay.showModal();
+            modalBody.scrollTop = 0;
+            (modalBody.querySelector('.claire-selected') ?? modalClose).focus();
+            updateListEnd();
         }
 
         function closeModal() {
-            modalOverlay.classList.remove('claire-active');
+            modalOverlay.close();
+        }
+
+        function setPending(message) {
+            pendingOperation = Boolean(message);
+            if (pendingOperation) {
+                const dots = document.createElement('span');
+                dots.className = 'view-status__dots';
+                dots.setAttribute('aria-hidden', 'true');
+                viewStatus.replaceChildren(dots, document.createTextNode(message));
+            } else {
+                viewStatus.replaceChildren();
+            }
+            for (const control of [brainSelector, workflowSelector, memorySelector, voiceSelector,
+                semanticEnabled, semanticErase, newChatBtn, rebuildMemoryBtn]) {
+                if (!control) continue;
+                control.setAttribute('aria-disabled', String(pendingOperation));
+            }
         }
 
         // Brain selection
@@ -785,7 +825,7 @@
                 const options = workflows.map(w => ({ 
                     value: w.slug, 
                     label: w.label,
-                    avatar: icons.palette
+                    icon: icons.palette
                 }));
                 openModal('Choisir un workflow', options, currentSettings.comfyui_workflow || '', async (value) => {
                     await saveSetting('comfyui_workflow', value);
@@ -795,8 +835,8 @@
 
         memorySelector.addEventListener('click', () => {
             const options = [
-                { value: true, label: 'Activée', avatar: icons.brain },
-                { value: false, label: 'Désactivée', avatar: icons.pause }
+                { value: true, label: 'Activée', icon: icons.brain },
+                { value: false, label: 'Désactivée', icon: icons.pause }
             ];
             openModal(
                 'Mémoire longue durée',
@@ -819,6 +859,10 @@
 
         if (semanticEnabled) {
             semanticEnabled.addEventListener('change', async () => {
+                if (pendingOperation) {
+                    updateUI(currentSettings);
+                    return;
+                }
                 semanticEnabled.disabled = true;
                 try {
                     await saveSetting('semantic_memory_enabled', semanticEnabled.checked);
@@ -828,9 +872,10 @@
                 }
             });
             semanticErase.addEventListener('click', () => {
+                if (pendingOperation) return;
                 tg.showConfirm('Effacer les souvenirs sémantiques ? Le profil textuel et les conversations seront conservés.', async (confirmed) => {
-                    if (!confirmed) return;
-                    semanticErase.disabled = true;
+                    if (!confirmed || pendingOperation) return;
+                    setPending('Effacement des souvenirs…');
                     try {
                         const response = await fetch(`${baseUrl}/telegram/webapp/api`, {
                             method: 'POST',
@@ -842,7 +887,7 @@
                     } catch (error) {
                         showToast('Erreur de connexion');
                     } finally {
-                        semanticErase.disabled = false;
+                        setPending('');
                     }
                 });
             });
@@ -850,6 +895,8 @@
 
         // Save setting
         async function saveSetting(key, value) {
+            if (pendingOperation) return;
+            setPending('Enregistrement du réglage…');
             try {
                 const response = await fetch(`${baseUrl}/telegram/webapp/api`, {
                     method: 'POST',
@@ -859,7 +906,7 @@
 
                 const data = await response.json();
 
-                if (data.success) {
+                if (response.ok && data.success) {
                     currentSettings[key] = value;
                     updateUI(currentSettings);
                     showToast('Enregistré');
@@ -870,11 +917,14 @@
             } catch (error) {
                 showToast('Erreur de connexion');
                 console.error(error);
+            } finally {
+                setPending('');
             }
         }
 
         // New chat
         rebuildMemoryBtn.addEventListener('click', () => {
+            if (pendingOperation) return;
             if (currentSettings.long_term_memory_enabled !== true) {
                 showToast('Activez d’abord la mémoire longue durée');
                 return;
@@ -883,9 +933,8 @@
             tg.showConfirm(
                 'Remplacer la mémoire actuelle à partir de tout votre historique ?',
                 async (confirmed) => {
-                    if (!confirmed) return;
-                    rebuildMemoryBtn.disabled = true;
-                    showToast('Reconstruction en cours…');
+                    if (!confirmed || pendingOperation) return;
+                    setPending('Reconstruction de la mémoire…');
                     try {
                         const response = await fetch(`${baseUrl}/telegram/webapp/api`, {
                             method: 'POST',
@@ -898,7 +947,7 @@
                         showToast('Erreur de connexion');
                         console.error(error);
                     } finally {
-                        rebuildMemoryBtn.disabled = false;
+                        setPending('');
                     }
                 }
             );
@@ -906,6 +955,9 @@
 
         // New chat
         newChatBtn.addEventListener('click', async () => {
+            if (pendingOperation) return;
+            setPending('Création de la conversation…');
+            let created = false;
             try {
                 const response = await fetch(`${baseUrl}/telegram/webapp/api`, {
                     method: 'POST',
@@ -915,7 +967,9 @@
 
                 const data = await response.json();
 
-                if (data.success) {
+                if (response.ok && data.success) {
+                    created = true;
+                    setPending('Retour à la conversation Telegram…');
                     showToast('Nouvelle conversation !');
                     tg.HapticFeedback.notificationOccurred('success');
                     setTimeout(() => tg.close(), 800);
@@ -925,11 +979,14 @@
             } catch (error) {
                 showToast('Erreur de connexion');
                 console.error(error);
+            } finally {
+                if (!created) setPending('');
             }
         });
 
         // Close
-        closeBtn.addEventListener('click', () => tg.close());
+        closeBtn.hidden = !initData;
+        closeBtn.addEventListener('click', () => tg?.close());
         modalClose.addEventListener('click', closeModal);
         modalOverlay.addEventListener('click', (e) => {
             if (e.target === modalOverlay) closeModal();
@@ -937,9 +994,13 @@
 
         // Toast
         function showToast(message) {
+            clearTimeout(toastTimer);
             toast.textContent = message;
             toast.classList.add('claire-show');
-            setTimeout(() => toast.classList.remove('claire-show'), 3000);
+            toastTimer = setTimeout(() => {
+                toast.classList.remove('claire-show');
+                toast.textContent = '';
+            }, 4000);
         }
 
         // Initialize
