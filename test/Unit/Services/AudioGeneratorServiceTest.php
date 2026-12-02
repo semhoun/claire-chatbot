@@ -21,6 +21,7 @@ final class AudioGeneratorServiceTest extends TestCase
 {
     public function testGeneratesAndPersistsAnMp3File(): void
     {
+        $text = '[emotion=sad] Bonjour';
         $session = $this->createStub(SessionInterface::class);
         $user = new User();
         $user->setId('user-1');
@@ -35,7 +36,7 @@ final class AudioGeneratorServiceTest extends TestCase
         $audioService->expects(self::once())->method('isAllowedVoice')->with('voice-1')->willReturn(true);
         $audioService->method('speechModel')->willReturn('tts-model');
         $audioService->expects(self::once())->method('speech')
-            ->with('Bonjour', 'voice-1', 'mp3')
+            ->with($text, 'voice-1', 'mp3', null)
             ->willReturn(new SpeechResult('mp3-content', 'audio/mpeg', 'mp3'));
 
         $userRepository = $this->createMock(UserRepository::class);
@@ -69,7 +70,7 @@ final class AudioGeneratorServiceTest extends TestCase
             $audioService,
             $filesystem,
             $entityManager,
-        )->generate($session, 'thread-1', 'Bonjour', filename: 'lecture');
+        )->generate($session, 'thread-1', $text, filename: 'lecture');
 
         self::assertMatchesRegularExpression(
             '/^@@GENERATED@@[a-f0-9-]+@@$/',

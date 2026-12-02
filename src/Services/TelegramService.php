@@ -430,14 +430,16 @@ class TelegramService implements QueueDoer
             );
         }
 
-        $voice = (string) $this->telegramSession->get(
-            AudioServiceInterface::VOICE_SESSION_KEY,
-            $this->audioService->defaultVoice(),
-        );
-        $settings[AudioServiceInterface::VOICE_SESSION_KEY] = $this->audioService
-            ->isAllowedVoice($voice) ? $voice : $this->audioService->defaultVoice();
+        $settings[AudioServiceInterface::VOICE_SESSION_KEY] = $this->audioService->resolveVoice($this->storedAudioVoice());
 
         return $settings;
+    }
+
+    private function storedAudioVoice(): ?string
+    {
+        $voice = $this->telegramSession->get(AudioServiceInterface::VOICE_SESSION_KEY);
+
+        return is_string($voice) ? $voice : null;
     }
 
     /**
@@ -784,7 +786,13 @@ class TelegramService implements QueueDoer
                     $turn,
                 );
             },
-            function (string $responseText, callable $checkpoint, bool $stopped = false, array $notification = []) use (
+            function (
+                string $responseText,
+                callable $checkpoint,
+                bool $stopped,
+                array $notification,
+                callable $voicePlan,
+            ) use (
                 $telegramChatId,
                 $voiceResponse,
             ): void {
@@ -796,7 +804,8 @@ class TelegramService implements QueueDoer
                         $responseText,
                         $checkpoint,
                         $voiceResponse && ! $stopped,
-                        $stopped
+                        $stopped,
+                        $voicePlan,
                     );
                 } finally {
                     $this->deliveryTopicId = null;
@@ -1008,6 +1017,7 @@ class TelegramService implements QueueDoer
         callable $checkpoint,
         bool $voiceResponse = false,
         bool $stopped = false,
+        ?callable $voicePlan = null,
     ): void {
         $this->deliveryCheckpoint = \Closure::fromCallable($checkpoint);
         try {
@@ -1022,15 +1032,13 @@ class TelegramService implements QueueDoer
 
             $checkpoint('text', fn () => $this->sendChatResponse($telegramChatId, $responseText));
             if ($voiceResponse) {
-                $voice = (string) $this->telegramSession->get(
-                    AudioServiceInterface::VOICE_SESSION_KEY,
-                    $this->audioService->defaultVoice(),
+                $this->telegramAudioService->sendResponse(
+                    $telegramChatId,
+                    $responseText,
+                    $this->storedAudioVoice(),
+                    $checkpoint,
+                    $voicePlan,
                 );
-                if (! $this->audioService->isAllowedVoice($voice)) {
-                    $voice = $this->audioService->defaultVoice();
-                }
-
-                $this->telegramAudioService->sendResponse($telegramChatId, $responseText, $voice, $checkpoint);
             }
         } finally {
             $this->deliveryCheckpoint = null;

@@ -546,7 +546,7 @@ final class AgentV4Test extends TestCase
     {
         return new Settings([
             'llm' => [
-                'openai' => ['baseUri' => 'https://unused.test', 'key' => 'test', 'modelSummary' => 'summary', 'contextWindow' => 50000],
+                'openai' => ['baseUri' => 'https://unused.test', 'key' => 'test', 'modelMini' => 'mini', 'contextWindow' => 50000],
                 'rawMimeTypes' => ['text/plain'],
                 'httpClient' => ['timeout' => 1.0, 'connectTimeout' => 1.0],
                 'shortMemory' => ['maxTokens' => 0, 'messageToKeep' => 5],

@@ -10,6 +10,8 @@ use Doctrine\DBAL\Connection;
 /** Durable per-update response journal. No TTL: ambiguous tool attempts must never become replayable. */
 final readonly class TelegramGeneration
 {
+    private const string VOICE_PLAN_KEY = '_voice_plan';
+
     public function __construct(
         private Settings $settings,
         private Connection $connection,
@@ -19,7 +21,7 @@ final readonly class TelegramGeneration
 
     /**
      * @param callable(string, callable(): void, mixed, ?callable): string $generate
-     * @param callable(string, callable(string, callable(): void): void, bool, array): void $deliver
+     * @param callable(string, callable(string, callable(): void): void, bool, array, callable): void $deliver
      * @param array<string, string|int|null> $notification
      * @param (callable(?callable): mixed)|null $prepare Retryable media preparation, never agent/history entry.
      * @param (callable(string, mixed): void)|null $preserveStoppedInput User text only, never inference/transcription.
@@ -265,7 +267,23 @@ final readonly class TelegramGeneration
                 $record['deliveries'][$step]['status'] = 'confirmed';
                 $telegramJournal->save($id, $record);
             };
-            $deliver($record['response'], $checkpoint, $record['stopped'] ?? false, $notification);
+            // Only the voice delivery path asks for this metadata, after delivering the text.
+            $voicePlan = static function (callable $prepare) use ($id, $telegramJournal, &$record): array {
+                if (isset($record['deliveries'][self::VOICE_PLAN_KEY])) {
+                    return $record['deliveries'][self::VOICE_PLAN_KEY];
+                }
+
+                $historical = array_any(
+                    array_keys($record['deliveries'] ?? []),
+                    static fn (string|int $step): bool => is_string($step) && str_starts_with($step, 'voice:')
+                );
+                $plan = $prepare($historical);
+                $record['deliveries'][self::VOICE_PLAN_KEY] = $plan;
+                $telegramJournal->save($id, $record);
+
+                return $plan;
+            };
+            $deliver($record['response'], $checkpoint, $record['stopped'] ?? false, $notification, $voicePlan);
             $record['delivered'] = true;
             $telegramJournal->save($id, $record);
         } finally {

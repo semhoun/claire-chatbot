@@ -49,15 +49,16 @@ final class AudioControllerTest extends TestCase
 
     public function testSpeechReturnsOpenAiCompatibleBinaryResponse(): void
     {
+        $text = '[emotion=sad] Bonjour';
         $service = $this->availableService();
         $service->expects(self::once())
             ->method('speech')
-            ->with('Bonjour', 'voice-1', 'mp3')
+            ->with($text, 'voice-1', 'mp3', null)
             ->willReturn(new SpeechResult('mp3 bytes', 'audio/mpeg', 'mp3'));
         $controller = new AudioController($service, $this->createStub(LoggerInterface::class));
         $request = (new ServerRequestFactory())->createServerRequest('POST', '/v1/audio/speech')
             ->withParsedBody([
-                'input' => 'Bonjour',
+                'input' => $text,
                 'model' => 'client-model',
                 'voice' => 'voice-1',
                 'response_format' => 'mp3',

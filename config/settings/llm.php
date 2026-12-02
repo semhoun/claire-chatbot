@@ -27,7 +27,7 @@ return [
         'key' => Env::get('OPENAPI_KEY'),
         'baseUri' => Env::get('OPENAPI_URL'),
         'model' => Env::get('OPENAPI_MODEL'),
-        'modelSummary' => Env::get('OPENAPI_MODEL_SUMMARY') ?? Env::get('OPENAPI_MODEL'),
+        'modelMini' => Env::get('OPENAPI_MODEL_MINI') ?: Env::get('OPENAPI_MODEL'),
         'modelEmbed' => Env::get('OPENAPI_MODEL_EMBED'),
         'contextWindow' => (int) Env::get('OPENAPI_CONTEXT_WINDOW', 50000),
     ],

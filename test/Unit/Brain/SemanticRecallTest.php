@@ -332,7 +332,7 @@ final class SemanticRecallTest extends TestCase
         int $budget = 6000,
     ): Agent {
         $settings = new Settings(['llm' => [
-            'openai' => ['baseUri' => 'https://unused.test', 'key' => 'test', 'modelSummary' => 'summary', 'contextWindow' => 50000],
+            'openai' => ['baseUri' => 'https://unused.test', 'key' => 'test', 'modelMini' => 'mini', 'contextWindow' => 50000],
             'rawMimeTypes' => [], 'httpClient' => ['timeout' => 1.0, 'connectTimeout' => 1.0],
             'shortMemory' => ['maxTokens' => 0, 'messageToKeep' => 5],
             'longTermMemory' => ['maxCharacters' => 4000],

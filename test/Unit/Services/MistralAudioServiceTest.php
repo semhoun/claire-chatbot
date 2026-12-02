@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services;
 
 use App\Services\Audio\MistralAudioService;
+use App\Services\Audio\SpeechEmotion;
 use App\Services\Settings;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -15,6 +16,7 @@ use NeuronAI\HttpClient\Guzzle\GuzzleHttpClient;
 use NeuronAI\HttpClient\HttpClientInterface;
 use NeuronAI\HttpClient\HttpRequest;
 use NeuronAI\HttpClient\HttpResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class MistralAudioServiceTest extends TestCase
@@ -77,7 +79,8 @@ final class MistralAudioServiceTest extends TestCase
                     && is_array($body)
                     && $body['model'] === 'fixed-tts-model'
                     && $body['voice_id'] === 'voice-1'
-                    && $body['response_format'] === 'opus';
+                    && $body['response_format'] === 'opus'
+                    && $body['input'] === 'Bonjour';
             }))
             ->willReturn(new HttpResponse(200, json_encode([
                 'audio_data' => base64_encode('opus bytes'),
@@ -112,6 +115,62 @@ final class MistralAudioServiceTest extends TestCase
             ->transcribe('audio bytes', 'voice.webm', 'audio/webm');
 
         self::assertSame('Flux déjà fermé', $result['text']);
+    }
+
+    public static function emotionCases(): iterable
+    {
+        yield 'valid' => [SpeechEmotion::Warm, true, 'voxtral-mini-tts-3-0', '[emotion=warm] Bonjour'];
+        yield 'neutral' => [SpeechEmotion::Neutral, true, 'voxtral-mini-tts-3', 'Bonjour'];
+        yield 'disabled' => [SpeechEmotion::Warm, false, 'voxtral-mini-tts-3', 'Bonjour'];
+        yield 'unsupported model' => [SpeechEmotion::Warm, true, 'voxtral-mini-tts-latest', 'Bonjour'];
+        yield 'raw text unchanged' => [null, true, 'voxtral-mini-tts-3', '[emotion=sad] Bonjour'];
+    }
+
+    #[DataProvider('emotionCases')]
+    public function testEmotionOnlyChangesInputForEligibleChatSynthesis(
+        ?SpeechEmotion $emotion, bool $enabled, string $model, string $expectedInput,
+    ): void {
+        $http = $this->createMock(HttpClientInterface::class);
+        $http->expects(self::once())->method('request')->with(self::callback(
+            static fn (HttpRequest $request): bool => $request->body === [
+                'model' => $model, 'input' => $expectedInput, 'voice_id' => 'voice_3137',
+                'response_format' => 'mp3', 'stream' => false,
+            ],
+        ))->willReturn(new HttpResponse(200, '{"audio_data":"bXAz"}'));
+        $audio = new MistralAudioService($this->settings([
+            'speechModel' => $model, 'chatEmotionEnabled' => $enabled,
+            'voices' => [['id' => 'voice_3137', 'label' => 'Manon']],
+        ]), $http);
+
+        self::assertSame('mp3', $audio->speech(
+            $emotion === null ? '[emotion=sad] Bonjour' : 'Bonjour', 'voice_3137', emotion: $emotion,
+        )->content);
+    }
+
+    public function testLegacyVoiceResolutionDoesNotRelaxExplicitValidation(): void
+    {
+        $http = $this->createMock(HttpClientInterface::class);
+        $http->expects(self::never())->method('request');
+        $audio = new MistralAudioService($this->settings([
+            'voices' => [
+                ['id' => 'voice_592', 'label' => 'Marie'],
+                ['id' => 'voice_3137', 'label' => 'Manon'],
+                ['id' => 'fr_marie_angry', 'label' => 'Historical preset'],
+            ],
+            'defaultVoice' => 'voice_3137',
+        ]), $http);
+
+        foreach (['neutral', 'happy', 'excited', 'curious', 'sad'] as $variant) {
+            self::assertSame('voice_592', $audio->resolveVoice('fr_marie_' . $variant));
+        }
+        self::assertSame('fr_marie_angry', $audio->resolveVoice('fr_marie_angry'));
+        self::assertSame('voice_3137', $audio->resolveVoice('unknown'));
+        self::assertSame('voice_3137', $audio->resolveVoice(null));
+        self::assertSame('voice-1', (new MistralAudioService($this->settings(), $http))
+            ->resolveVoice('fr_marie_neutral'));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $audio->speech('Bonjour', 'fr_marie_neutral');
     }
 
     public function testGuzzleEncodesMultipartFilenameAndRepeatedParametersWithoutNetwork(): void
@@ -176,10 +235,11 @@ final class MistralAudioServiceTest extends TestCase
         (new MistralAudioService($this->settings(), $http))->transcribe('bytes', 'voice.webm', 'audio/webm');
     }
 
-    private function settings(): Settings
+    /** @param array<string, mixed> $audioOverrides */
+    private function settings(array $audioOverrides = []): Settings
     {
         return new Settings([
-            'audio' => [
+            'audio' => $audioOverrides + [
                 'enabled' => true,
                 'baseUri' => 'https://audio.test/v1',
                 'key' => 'secret',

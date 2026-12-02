@@ -12,6 +12,7 @@ use App\Job\Web\StartThreadJob;
 use App\Renderer\VueShell;
 use App\Repository\ChatHistoryRepository;
 use App\Services\Audio\AudioServiceInterface;
+use App\Services\Audio\MistralAudioService;
 use App\Services\Auth;
 use App\Services\ComfyUIWorkflowRegistry;
 use App\Services\FrontendConfigFactory;
@@ -20,6 +21,7 @@ use App\Services\Session\InMemorySession;
 use App\Services\Settings;
 use App\Services\ThemeRegistry;
 use Doctrine\ORM\EntityManagerInterface;
+use NeuronAI\HttpClient\HttpClientInterface;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
@@ -121,6 +123,50 @@ final class WebBootstrapControllerTest extends TestCase
 
         self::assertSame('test', $payload['currentBrain']);
         self::assertSame('test', $session->get('brain_avatar'));
+    }
+
+    #[TestWith(['normal'])]
+    #[TestWith(['embed'])]
+    public function testVoiceCatalogAndStoredPreferencesAreResolvedWithoutRewritingTheSession(string $mode): void
+    {
+        $voices = [
+            ['id' => 'voice_592', 'label' => 'Marie'],
+            ['id' => 'voice_3137', 'label' => 'Manon'],
+            ['id' => 'voice_589', 'label' => 'Lea'],
+            ['id' => 'voice_3141', 'label' => 'Camille'],
+        ];
+        $settings = new Settings([
+            'audio' => [
+                'enabled' => true, 'key' => 'test-key', 'voices' => $voices, 'defaultVoice' => 'voice_592',
+                'speechModel' => 'voxtral-mini-tts-3-0', 'transcriptionModel' => 'voxtral-mini-latest',
+                'maxRecordingSeconds' => 60,
+            ],
+            'llm' => [
+                'brains' => ['test' => BootstrapTestBrain::class], 'yamlBrains' => ['path' => '/tmp/kilo/no-brains'],
+            ],
+            'tools' => ['comfyui' => ['enabled' => false]],
+            'files' => ['upload' => ['acceptedExt' => '.txt']],
+            'session' => ['refresh_before_expire' => 120, 'refresh_min_interval' => 30],
+        ]);
+        $factory = new FrontendConfigFactory(
+            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings)),
+            new ComfyUIWorkflowRegistry($settings),
+            $settings,
+            new MistralAudioService($settings, $this->createStub(HttpClientInterface::class)),
+        );
+
+        foreach ([null, 'fr_marie_neutral', 'fr_marie_happy', 'fr_marie_excited', 'fr_marie_curious',
+            'fr_marie_sad', 'fr_marie_angry', 'retired-voice', 'voice_3137'] as $voice) {
+            $session = new InMemorySession([
+                'brain_avatar' => 'test', AudioServiceInterface::VOICE_SESSION_KEY => $voice,
+            ]);
+            $payload = $factory->create($session, $mode, 'thread', 'tab');
+
+            self::assertTrue($payload['audioAvailable']);
+            self::assertSame($voices, $payload['audioVoices']);
+            self::assertSame($voice === 'voice_3137' ? $voice : 'voice_592', $payload['audioVoice']);
+            self::assertSame($voice, $session->get(AudioServiceInterface::VOICE_SESSION_KEY));
+        }
     }
 
     #[TestWith(['normal'])]

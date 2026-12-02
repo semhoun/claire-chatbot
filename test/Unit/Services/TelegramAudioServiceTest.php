@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services;
 
 use App\Services\Audio\AudioServiceInterface;
+use App\Services\Audio\SpeechEmotionResolver;
 use App\Services\Audio\SpeechResult;
 use App\Services\TelegramAudioService;
 use Phptg\BotApi\TelegramBotApi;
@@ -36,6 +37,7 @@ final class TelegramAudioServiceTest extends TestCase
             new TelegramBotApi('token', transport: $transport),
             $audioService,
             $this->createStub(LoggerInterface::class),
+            $this->createStub(SpeechEmotionResolver::class),
         );
 
         self::assertSame('Bonjour Claire', $telegramAudioService->transcribe($voice));
@@ -65,6 +67,7 @@ final class TelegramAudioServiceTest extends TestCase
             new TelegramBotApi('token', transport: $transport),
             $audioService,
             $this->createStub(LoggerInterface::class),
+            $this->createStub(SpeechEmotionResolver::class),
         );
 
         self::assertSame('Une question', $telegramAudioService->transcribe($audio));
@@ -83,6 +86,7 @@ final class TelegramAudioServiceTest extends TestCase
             new TelegramBotApi('token', transport: $transport),
             $audioService,
             $this->createStub(LoggerInterface::class),
+            $this->createStub(SpeechEmotionResolver::class),
         );
 
         $this->expectException(RuntimeException::class);
@@ -94,6 +98,7 @@ final class TelegramAudioServiceTest extends TestCase
     {
         $transport = $this->createMock(TransportInterface::class);
         $audioService = $this->createMock(AudioServiceInterface::class);
+        $audioService->expects(self::once())->method('resolveVoice')->with('voice-1')->willReturn('voice-1');
         $transport->expects(self::once())
             ->method('post')
             ->with(
@@ -108,7 +113,7 @@ final class TelegramAudioServiceTest extends TestCase
             ->willReturn(new ApiResponse(200, '{"ok":true,"result":true}'));
         $audioService->expects(self::once())
             ->method('speech')
-            ->with('Bonjour Claire', 'voice-1', 'opus')
+            ->with('Bonjour Claire', 'voice-1', 'opus', null)
             ->willReturn(new SpeechResult('opus bytes', 'audio/opus', 'opus'));
         $transport->expects(self::once())
             ->method('postWithFiles')
@@ -136,15 +141,19 @@ final class TelegramAudioServiceTest extends TestCase
                 ],
             ], JSON_THROW_ON_ERROR)));
 
+        $emotionResolver = $this->createMock(SpeechEmotionResolver::class);
+        $emotionResolver->expects(self::never())->method('isEnabledFor');
+        $emotionResolver->expects(self::never())->method('resolve');
         $telegramAudioService = new TelegramAudioService(
             new TelegramBotApi('token', transport: $transport),
             $audioService,
             $this->createStub(LoggerInterface::class),
+            $emotionResolver,
         );
 
         $telegramAudioService->sendResponse(
             42,
-            '**Bonjour** [Claire](https://example.com)',
+            '**Bonjour** &#91;emotion=happy&#93; [Claire](https://example.com)',
             'voice-1',
         );
     }
@@ -158,6 +167,7 @@ final class TelegramAudioServiceTest extends TestCase
             ->willReturn(new ApiResponse(200,
                 '{"ok":true,"result":{"message_id":1,"date":1,"chat":{"id":42,"type":"private"}}}'));
         $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('resolveVoice')->willReturn('voice');
         $calls = [];
         $audio->expects(self::exactly(3))->method('speech')->willReturnCallback(
             static function (string $text) use (&$calls): SpeechResult {
@@ -168,8 +178,12 @@ final class TelegramAudioServiceTest extends TestCase
                 return new SpeechResult('opus bytes', 'audio/opus', 'opus');
             },
         );
-        $service = new TelegramAudioService(new TelegramBotApi('test', transport: $transport), $audio,
-            $this->createStub(LoggerInterface::class));
+        $service = new TelegramAudioService(
+            new TelegramBotApi('test', transport: $transport),
+            $audio,
+            $this->createStub(LoggerInterface::class),
+            $this->createStub(SpeechEmotionResolver::class),
+        );
         $confirmed = [];
         $checkpoint = static function (string $step, callable $operation) use (&$confirmed): void {
             if (isset($confirmed[$step])) {

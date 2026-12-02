@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Job\Web;
 
 use App\Brain\ChatHistory\UserChatHistory;
+use App\Services\Audio\SpeechEmotion;
+use App\Services\Audio\SpeechEmotionResolver;
 use App\Services\Audio\SpeechTextSplitter;
 use App\Services\Auth;
 use App\Services\ChatAudioPublisher;
@@ -12,6 +14,7 @@ use App\Services\ChatStreamSubscriber;
 use App\Services\Queue\NonRetryableJobException;
 use App\Services\Queue\QueueDispatcherInterface;
 use App\Services\Queue\QueueDoer;
+use App\Services\Session\InMemorySession;
 use App\Services\Settings;
 use Psr\Container\ContainerInterface;
 
@@ -21,6 +24,7 @@ final readonly class QueueAudioJob implements QueueDoer
         private QueueDispatcherInterface $queueDispatcher,
         private Settings $settings,
         private ChatAudioPublisher $chatAudioPublisher,
+        private SpeechEmotionResolver $speechEmotionResolver,
     ) {
     }
 
@@ -49,18 +53,29 @@ final readonly class QueueAudioJob implements QueueDoer
         $chunkCount = 1;
         $errorCode = 'generation_failed';
         try {
-            $errorCode = mb_check_encoding($payload['text'], 'UTF-8') ? 'input_empty' : 'invalid_input';
             try {
-                $chunks = SpeechTextSplitter::split($payload['text']);
+                $normalizedText = SpeechTextSplitter::normalize($payload['text']);
+            } catch (\InvalidArgumentException $exception) {
+                $errorCode = mb_check_encoding($payload['text'], 'UTF-8') ? 'input_empty' : 'invalid_input';
+                throw $exception;
             } catch (\LengthException $exception) {
                 $errorCode = 'input_too_long';
                 throw $exception;
             }
-            if ($chunks === [] || count($chunks) > SpeechTextSplitter::MAX_CHUNKS) {
-                $errorCode = $chunks === [] ? 'input_empty' : 'input_too_long';
-                throw new \InvalidArgumentException('Speech text cannot be queued');
+
+            $session = new InMemorySession($payload['session']);
+            $voice = $this->chatAudioPublisher->resolveVoice($session);
+            $classify = $this->chatAudioPublisher->isAvailable($session)
+                && $this->speechEmotionResolver->isEnabledFor($voice);
+            $budget = SpeechTextSplitter::MAX_CHARS - ($classify ? SpeechEmotion::MAX_PREFIX_LENGTH : 0);
+            try {
+                $chunks = SpeechTextSplitter::splitNormalized($normalizedText, $budget);
+            } catch (\LengthException $exception) {
+                $errorCode = 'input_too_long';
+                throw $exception;
             }
             $chunkCount = count($chunks);
+            $emotion = $classify ? $this->speechEmotionResolver->resolve($normalizedText) : null;
             $errorCode = 'queue_failed';
             foreach ($chunks as $chunkIndex => $text) {
                 $this->queueDispatcher->dispatch(GenerateAudioJob::class, [
@@ -70,6 +85,8 @@ final readonly class QueueAudioJob implements QueueDoer
                     'audioRequestId' => $payload['audioRequestId'],
                     'session' => $payload['session'],
                     'text' => $text,
+                    'voice' => $voice,
+                    'emotion' => $emotion?->value,
                     'chunkIndex' => $chunkIndex,
                     'chunkCount' => $chunkCount,
                 ], (string) $this->settings->get('queue.defaultQueue'));

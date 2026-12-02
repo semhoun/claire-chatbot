@@ -76,6 +76,46 @@ describe.each<DisplayMode>(['normal', 'embed'])('Vue option flows (%s)', mode =>
     await flushPromises()
   }
 
+  it('renders only the configured voices and restores the saved selection', async () => {
+    const audioVoices = [
+      { id: 'voice_592', label: 'Marie' },
+      { id: 'voice_3137', label: 'Manon' },
+      { id: 'voice_589', label: 'Lea' },
+      { id: 'voice_3141', label: 'Camille' },
+    ]
+    const audioConfig = { ...config(mode), audioAvailable: true, audioEnabled: true, audioVoices }
+    let savedVoice = 'voice_592'
+    const request = vi.spyOn(SessionClient.prototype, 'request')
+    const fallback = request.getMockImplementation()!
+    request.mockImplementation(async (path, init) => {
+      if (path !== '/config/audio') return fallback(path, init)
+      requests.push({ path, init })
+      savedVoice = (init?.body as URLSearchParams).get('voice')!
+      return new Response(null, { status: 204 })
+    })
+    async function openPreferences() {
+      await wrapper.get(mode === 'embed' ? '[aria-label="Préférences"]' : '.claire-options-toggle').trigger('click')
+      return wrapper.findAll<HTMLSelectElement>('label select')
+        .find(select => select.element.labels?.[0]?.textContent?.trim().startsWith('Voix'))!
+    }
+
+    wrapper.unmount()
+    wrapper = mount(ClaireApp, { props: { config: { ...audioConfig, audioVoice: savedVoice } } })
+    const selector = await openPreferences()
+    expect(selector.element.value).toBe('voice_592')
+    expect(Array.from(selector.element.options, option => ({ id: option.value, label: option.text }))).toEqual(audioVoices)
+    await selector.setValue('voice_3137')
+    await flushPromises()
+    const audioRequests = requests.filter(({ path }) => path === '/config/audio')
+    expect(audioRequests).toHaveLength(1)
+    expect(audioRequests[0].init?.method).toBe('POST')
+    expect(Array.from(audioRequests[0].init?.body as URLSearchParams)).toEqual([['voice', 'voice_3137']])
+
+    wrapper.unmount()
+    wrapper = mount(ClaireApp, { props: { config: { ...audioConfig, audioVoice: savedVoice } } })
+    expect((await openPreferences()).element.value).toBe('voice_3137')
+  })
+
   it('gates semantic memory, saves explicit consent and erases independently of the text profile', async () => {
     if (mode === 'embed') await wrapper.get('[aria-label="Préférences"]').trigger('click')
     expect(wrapper.find('#claire-semantic-memory').exists()).toBe(false)

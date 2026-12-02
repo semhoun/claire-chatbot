@@ -415,7 +415,7 @@ describe('BrowserAudio', () => {
     const client = new SessionClient('https://claire.test', 120, 30)
     const audio = new BrowserAudio(client, 300)
 
-    await audio.play('Bonjour', 'voxtral-mini-tts-latest', 'fr_marie_neutral', () => {})
+    await audio.play('Bonjour', 'voxtral-mini-tts-3-0', 'voice_592', () => {})
 
     expect(events.slice(0, 3)).toEqual(['audio:unlock', 'play', 'fetch'])
     expect(play).toHaveBeenCalledTimes(2)

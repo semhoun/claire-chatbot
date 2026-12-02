@@ -55,10 +55,10 @@ final class GenerateAudioJobTest extends TestCase
     {
         $audioService = $this->createMock(AudioServiceInterface::class);
         $audioService->method('isAvailable')->willReturn(true);
-        $audioService->method('isAllowedVoice')->willReturn(true);
+        $audioService->expects(self::exactly(2))->method('resolveVoice')->with('voice-1')->willReturn('voice-1');
         $speech = $audioService->expects(self::exactly(2))
             ->method('speech')
-            ->with('Bonjour', 'voice-1', 'mp3');
+            ->with('Bonjour', 'voice-1', 'mp3', null);
         if ($fails) {
             $speech->willThrowException(new \RuntimeException('TTS failed'));
         } else {
@@ -114,12 +114,17 @@ final class GenerateAudioJobTest extends TestCase
     #[TestWith([false])]
     public function testOnlyPersistedJobsWithoutChunkMetadataAreNormalized(bool $legacy): void
     {
-        $text = $legacy ? "# Bonjour\n```\n" . str_repeat('code ', 1000) . "\n```" : '&lt;b&gt; literal';
+        $text = $legacy ? "# &#91;emotion=happy&#93;Bonjour\n```\n" . str_repeat('code ', 1000) . "\n```"
+            : 'Bonjour[emotion=happy]&lt;b&gt; literal';
         $audio = $this->createMock(AudioServiceInterface::class);
         $audio->method('isAvailable')->willReturn(true);
-        $audio->method('isAllowedVoice')->willReturn(true);
-        $audio->method('defaultVoice')->willReturn('voice');
-        $audio->expects(self::once())->method('speech')->with($legacy ? 'Bonjour' : $text, 'voice', 'mp3')
+        $audio->expects(self::once())->method('resolveVoice')->with(null)->willReturn('voice');
+        $audio->expects(self::once())->method('speech')->with(
+            $legacy ? 'Bonjour' : 'Bonjour &lt;b&gt; literal',
+            'voice',
+            'mp3',
+            null,
+        )
             ->willReturn(new SpeechResult('audio', 'audio/mpeg', 'mp3'));
         $stream = $this->createMock(ChatStreamPublisher::class);
         $stream->expects(self::once())->method('publish')->with(

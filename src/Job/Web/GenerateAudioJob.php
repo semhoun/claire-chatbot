@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Job\Web;
 
 use App\Brain\ChatHistory\UserChatHistory;
+use App\Services\Audio\SpeechEmotion;
 use App\Services\Audio\SpeechTextSplitter;
 use App\Services\Auth;
 use App\Services\ChatAudioPublisher;
@@ -78,6 +79,11 @@ final readonly class GenerateAudioJob implements QueueDoer
             }
         }
 
+        $voice = $payload['voice'] ?? null;
+        $voice = is_string($voice) && $voice !== '' ? $voice : null;
+        $emotion = $payload['emotion'] ?? null;
+        $emotion = $voice !== null && is_string($emotion) ? SpeechEmotion::tryFrom($emotion) : null;
+
         $this->chatAudioPublisher->publish(
             $scope,
             $threadId,
@@ -87,6 +93,8 @@ final readonly class GenerateAudioJob implements QueueDoer
             $audioRequestId,
             $chunkIndex,
             $chunkCount,
+            $voice,
+            $emotion,
         );
     }
 

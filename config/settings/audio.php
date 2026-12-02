@@ -44,8 +44,9 @@ return [
     ),
     'speechModel' => Env::get(
         'MISTRAL_AUDIO_SPEECH_MODEL',
-        'voxtral-mini-tts-2603',
+        'voxtral-mini-tts-3-0',
     ),
+    'chatEmotionEnabled' => filter_var(Env::get('MISTRAL_AUDIO_CHAT_EMOTION_ENABLED', false), FILTER_VALIDATE_BOOL),
     'voices' => $voices,
     'defaultVoice' => $defaultVoice,
     'maxUploadBytes' => 500_000_000,

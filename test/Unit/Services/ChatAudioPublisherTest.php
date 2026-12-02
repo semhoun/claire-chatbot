@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services;
 
 use App\Services\Audio\AudioServiceInterface;
+use App\Services\Audio\SpeechEmotion;
 use App\Services\Audio\SpeechResult;
+use App\Services\Audio\SpeechTextSplitter;
 use App\Services\ChatAudioPublisher;
 use App\Services\ChatStreamPublisher;
 use App\Services\ChatStreamSubscriber;
@@ -109,10 +111,10 @@ final class ChatAudioPublisherTest extends TestCase
     {
         $audioService = $this->createMock(AudioServiceInterface::class);
         $audioService->method('isAvailable')->willReturn(true);
-        $audioService->expects(self::once())->method('isAllowedVoice')->with('fr_marie_neutral')->willReturn(true);
+        $audioService->expects(self::once())->method('resolveVoice')->with('fr_marie_neutral')->willReturn('voice_592');
         $audioService->expects(self::once())
             ->method('speech')
-            ->with('Bonjour Claire', 'fr_marie_neutral', 'mp3')
+            ->with('Bonjour Claire', 'voice_592', 'mp3', null)
             ->willReturn(new SpeechResult('mp3 bytes', 'audio/mpeg', 'mp3'));
 
         $settings = new Settings([
@@ -154,6 +156,34 @@ final class ChatAudioPublisherTest extends TestCase
             $inMemorySession,
             'request-1',
         );
+    }
+
+    public function testProjectedVoiceAndEmotionRespectTheUnicodeInputBudget(): void
+    {
+        $emotion = SpeechEmotion::Apologetic;
+        $text = str_repeat('é', SpeechTextSplitter::MAX_CHARS - SpeechEmotion::MAX_PREFIX_LENGTH);
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        $audio->expects(self::never())->method('resolveVoice');
+        $audio->expects(self::once())->method('speech')->with($text, 'voice_3137', 'mp3', $emotion)
+            ->willReturn(new SpeechResult('mp3', 'audio/mpeg', 'mp3'));
+        $events = [];
+        $stream = $this->createMock(ChatStreamPublisher::class);
+        $stream->expects(self::exactly(2))->method('publish')->willReturnCallback(
+            static function (string $scope, string $event, array $payload) use (&$events): void {
+                $events[] = [$event, $payload];
+            },
+        );
+        $publisher = new ChatAudioPublisher($audio, $stream, $this->createStub(LoggerInterface::class));
+        $session = new InMemorySession([AudioServiceInterface::ENABLED_SESSION_KEY => true]);
+        $publisher->publish('scope', 'thread', 'message', $text, $session, 'request',
+            voice: 'voice_3137', emotion: $emotion);
+        $publisher->publish('scope', 'thread', 'message', $text . 'é', $session, 'request',
+            voice: 'voice_3137', emotion: $emotion);
+
+        self::assertSame('chat.audio.ready', $events[0][0]);
+        self::assertSame('chat.audio.error', $events[1][0]);
+        self::assertSame('input_too_long', $events[1][1]['code']);
     }
 
     public function testErrorPreservesTheRequestIdForEachAttempt(): void

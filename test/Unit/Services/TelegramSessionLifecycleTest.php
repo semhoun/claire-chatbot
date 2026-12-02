@@ -11,16 +11,28 @@ use App\Services\ThemeRegistry;
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Entity\TelegramSession as SessionEntity;
 use App\Repository\TelegramSessionRepository;
+use App\Services\Audio\AudioServiceInterface;
+use App\Services\Audio\MistralAudioService;
+use App\Services\Audio\SpeechEmotion;
+use App\Services\Audio\SpeechEmotionResolver;
+use App\Services\Audio\SpeechResult;
+use App\Services\Audio\SpeechTextSplitter;
 use App\Services\Auth;
 use App\Services\ComfyUIWorkflowRegistry;
 use App\Services\Session\SessionInterface;
 use App\Services\Session\TelegramSession;
 use App\Services\Settings;
+use App\Services\TelegramAudioService;
+use App\Services\TelegramJournal;
 use App\Services\TelegramService;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Testing\FakeAIProvider;
+use Phptg\BotApi\TelegramBotApi;
+use Phptg\BotApi\Transport\ApiResponse;
+use Phptg\BotApi\Transport\TransportInterface;
 use Phptg\BotApi\Type\Update\Update;
 use Doctrine\ORM\EntityManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
@@ -75,6 +87,39 @@ final class TelegramSessionLifecycleTest extends TestCase
         self::assertStringStartsWith(UserChatHistory::CHAT_TELEGRAM, $entity->getSessionData()['threadId']);
     }
 
+    public function testMiniAppResolvesStoredVoiceWithoutRewritingIt(): void
+    {
+        [$service, $entity] = $this->service();
+        $audio = new MistralAudioService(new Settings(['audio' => [
+            'defaultVoice' => 'voice_592',
+            'voices' => [
+                ['id' => 'voice_592', 'label' => 'Marie'],
+                ['id' => 'voice_3137', 'label' => 'Manon'],
+                ['id' => 'voice_589', 'label' => 'Lea'],
+                ['id' => 'voice_3141', 'label' => 'Camille'],
+            ],
+        ]]), $this->createStub(\NeuronAI\HttpClient\HttpClientInterface::class));
+        new ReflectionProperty(TelegramService::class, 'audioService')->setValue($service, $audio);
+        $key = AudioServiceInterface::VOICE_SESSION_KEY;
+        self::assertTrue($service->manageSession('42'));
+        self::assertSame('voice_592', $service->getUserSettings('42')[$key]);
+
+        $session = new ReflectionProperty(TelegramService::class, 'telegramSession')->getValue($service);
+        foreach (['neutral', 'happy', 'excited', 'curious', 'sad', 'angry', 'removed'] as $variant) {
+            $stored = 'fr_marie_' . $variant;
+            $session->set($key, $stored);
+            $session->save();
+            self::assertSame('voice_592', $service->getUserSettings('42')[$key]);
+            self::assertSame($stored, $entity->getSessionData()[$key]);
+        }
+
+        self::assertFalse($service->updateUserSetting($key, 'fr_marie_neutral'));
+        self::assertTrue($service->updateUserSetting($key, 'voice_3137'));
+        self::assertTrue($service->manageSession('42'));
+        self::assertSame('voice_3137', $service->getUserSettings('42')[$key]);
+        self::assertSame('voice_3137', $entity->getSessionData()[$key]);
+    }
+
     public function testTextAndPhotoDeliveryRetriesBypassAgentAndPhotoDownload(): void
     {
         foreach ([['text' => 'Question'], ['photo' => [[
@@ -94,8 +139,7 @@ final class TelegramSessionLifecycleTest extends TestCase
         [$service, $entity] = $this->service('Cached voice answer');
         $audio = $this->createMock(\App\Services\Audio\AudioServiceInterface::class);
         $audio->method('isAvailable')->willReturn(true);
-        $audio->method('defaultVoice')->willReturn('voice');
-        $audio->method('isAllowedVoice')->willReturn(true);
+        $audio->method('resolveVoice')->willReturn('voice');
         $audio->expects(self::never())->method('transcribe');
         $audio->expects(self::exactly(2))->method('speech')->with('Cached voice answer', 'voice', 'opus')
             ->willThrowException(new \RuntimeException('Speech delivery unavailable'));
@@ -106,7 +150,7 @@ final class TelegramSessionLifecycleTest extends TestCase
         $api = new \Phptg\BotApi\TelegramBotApi('test', transport: $transport);
         new ReflectionProperty(TelegramService::class, 'audioService')->setValue($service, $audio);
         new ReflectionProperty(TelegramService::class, 'telegramAudioService')->setValue($service,
-            new \App\Services\TelegramAudioService($api, $audio, new NullLogger()));
+            new TelegramAudioService($api, $audio, new NullLogger(), $this->createStub(SpeechEmotionResolver::class)));
         $update = $this->contentUpdate(['voice' => [
             'file_id' => 'voice', 'file_unique_id' => 'unique', 'duration' => 1,
         ]]);
@@ -124,6 +168,157 @@ final class TelegramSessionLifecycleTest extends TestCase
         self::assertSame(['Cached voice answer'], $service->sent);
         self::assertSame('new-conversation', $entity->getSessionData()['threadId']);
         self::assertNull(new ReflectionProperty(TelegramService::class, 'deliveryCheckpoint')->getValue($service));
+    }
+
+    public static function voiceDecisions(): iterable
+    {
+        yield 'emotion selected' => [true, SpeechEmotion::Warm];
+        yield 'classifier fallback' => [true, null];
+        yield 'disabled' => [false, null];
+    }
+
+    #[DataProvider('voiceDecisions')]
+    public function testVoiceRetryUsesTheStoredDecisionAndChunkBudget(bool $enabled, ?SpeechEmotion $emotion): void
+    {
+        $budget = SpeechTextSplitter::MAX_CHARS - ($enabled ? SpeechEmotion::MAX_PREFIX_LENGTH : 0);
+        $first = str_repeat("\u{00E9}", $budget);
+        $tail = str_repeat('b', 5);
+        $response = $first . $tail . ' &#91;emotion=happy&#93; **fin**';
+        [$service, $entity] = $this->service($response);
+        $key = AudioServiceInterface::VOICE_SESSION_KEY;
+        $entity->setSessionData([...$entity->getSessionData(), $key => 'voice_3137']);
+        $journal = $this->journal($service);
+        $id = TelegramJournal::id('test', 'update:42');
+
+        $resolver = $this->createMock(SpeechEmotionResolver::class);
+        $resolver->expects(self::once())->method('isEnabledFor')->with('voice_3137')->willReturnCallback(
+            static function () use (&$enabled): bool {
+                return $enabled;
+            },
+        );
+        $resolver->expects($enabled ? self::once() : self::never())->method('resolve')
+            ->willReturnCallback(static function (string $text) use (
+                $service, $response, $first, $tail, $emotion,
+            ): ?SpeechEmotion {
+                self::assertSame([$response], $service->sent);
+                self::assertSame($first . $tail . ' fin', $text);
+
+                return $emotion;
+            });
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        $audio->expects(self::once())->method('resolveVoice')->with('voice_3137')->willReturn('voice_3137');
+        $audio->expects(self::never())->method('transcribe');
+        $chunks = [];
+        $plan = ['voice' => 'voice_3137', 'emotion' => $emotion?->value, 'maxChars' => $budget];
+        $audio->expects(self::exactly(3))->method('speech')->willReturnCallback(
+            static function (string $text, string $voice, string $format, ?SpeechEmotion $tone) use (
+                $journal, $id, $plan, $emotion, &$chunks,
+            ): SpeechResult {
+                self::assertSame($plan, $journal->load($id)['deliveries']['_voice_plan']);
+                self::assertSame(['voice_3137', 'opus', $emotion], [$voice, $format, $tone]);
+                self::assertLessThanOrEqual(4096, mb_strlen($text, 'UTF-8') + strlen($tone?->prefix() ?? ''));
+                $chunks[] = $text;
+
+                return new SpeechResult('opus', 'audio/opus', 'opus');
+            },
+        );
+        $this->configureVoiceDelivery($service, $audio, $resolver, failSend: 2);
+        $update = $this->voiceUpdate();
+
+        try {
+            $service->processUpdate($update);
+            self::fail('Voice send failure must propagate');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Voice send timeout', $error->getMessage());
+        }
+        self::assertSame('confirmed', $journal->load($id)['deliveries']['voice:0']['status']);
+        self::assertSame('uncertain', $journal->load($id)['deliveries']['voice:1']['status']);
+
+        $enabled = ! $enabled;
+        $entity->setSessionData([...$entity->getSessionData(), $key => 'voice_3141']);
+        $service->processUpdate($update);
+        $service->processUpdate($update);
+        self::assertTrue($journal->load($id)['delivered']);
+        self::assertSame([$first, $tail . ' fin', $tail . ' fin'], $chunks);
+        self::assertSame([$response], $service->sent);
+    }
+
+    public function testHistoricalPartialKeepsItsVoiceGroupIdsAndSkipsEmotion(): void
+    {
+        $first = implode(' ', array_fill(0, 300, 'already'));
+        $long = str_repeat("\u{00E9}", 4096);
+        $middle = $long . ' ' . implode(' ', array_fill(0, 299, 'suite'));
+        [$service] = $this->service($first . ' ' . $middle . ' confirmed');
+        $journal = $this->journal($service);
+        $id = TelegramJournal::id('test', 'update:42');
+        $record = $journal->load($id);
+        $record['deliveries'] = [
+            'text' => ['status' => 'confirmed'],
+            'voice:0' => ['status' => 'confirmed'],
+            'voice:1' => ['status' => 'uncertain'],
+            'voice:2' => ['status' => 'confirmed'],
+        ];
+        $journal->save($id, $record);
+
+        $resolver = $this->createMock(SpeechEmotionResolver::class);
+        $resolver->expects(self::never())->method('isEnabledFor');
+        $resolver->expects(self::never())->method('resolve');
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        $audio->expects(self::once())->method('resolveVoice')->willReturn('voice_592');
+        $chunks = [];
+        $audio->expects(self::exactly(3))->method('speech')->willReturnCallback(
+            static function (string $text, string $voice, string $format, ?SpeechEmotion $emotion) use (
+                &$chunks,
+            ): SpeechResult {
+                self::assertSame(['voice_592', 'opus', null], [$voice, $format, $emotion]);
+                $chunks[] = $text;
+
+                return new SpeechResult('opus', 'audio/opus', 'opus');
+            },
+        );
+        $this->configureVoiceDelivery($service, $audio, $resolver, failSend: 2);
+
+        try {
+            $service->processUpdate($this->voiceUpdate());
+            self::fail('Voice send failure must propagate');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Voice send timeout', $error->getMessage());
+        }
+        $service->processUpdate($this->voiceUpdate());
+        $tail = substr($middle, strlen($long));
+        self::assertSame([$long, $tail, $tail], $chunks);
+        self::assertSame([], $service->sent);
+        $record = $journal->load($id);
+        self::assertSame(
+            ['voice' => 'voice_592', 'emotion' => null, 'maxChars' => null],
+            $record['deliveries']['_voice_plan'],
+        );
+        self::assertTrue($record['delivered']);
+    }
+
+    public function testStoppedVoiceReplyOnlyDeliversText(): void
+    {
+        [$service] = $this->service('Partial answer');
+        $journal = $this->journal($service);
+        $id = TelegramJournal::id('test', 'update:42');
+        $record = $journal->load($id);
+        $record['stopped'] = true;
+        $journal->save($id, $record);
+
+        $resolver = $this->createMock(SpeechEmotionResolver::class);
+        $resolver->expects(self::never())->method('isEnabledFor');
+        $resolver->expects(self::never())->method('resolve');
+        $audio = $this->createMock(AudioServiceInterface::class);
+        $audio->method('isAvailable')->willReturn(true);
+        $audio->expects(self::never())->method('resolveVoice');
+        $audio->expects(self::never())->method('speech');
+        $this->configureVoiceDelivery($service, $audio, $resolver);
+        $service->processUpdate($this->voiceUpdate());
+
+        self::assertSame(["Partial answer\n\nGénération arrêtée."], $service->sent);
+        self::assertArrayNotHasKey('_voice_plan', $journal->load($id)['deliveries']);
     }
 
     public function testConfirmedTextChunksAreNotResentAfterLaterChunkTimeout(): void
@@ -171,6 +366,46 @@ final class TelegramSessionLifecycleTest extends TestCase
         ], JSON_THROW_ON_ERROR));
     }
 
+    private function voiceUpdate(): Update
+    {
+        return $this->contentUpdate(['voice' => [
+            'file_id' => 'voice', 'file_unique_id' => 'unique', 'duration' => 1,
+        ]]);
+    }
+
+    private function journal(TelegramService $service): TelegramJournal
+    {
+        $manager = new ReflectionProperty(TelegramService::class, 'entityManager')->getValue($service);
+
+        return new TelegramJournal($manager->getConnection());
+    }
+
+    private function configureVoiceDelivery(
+        TelegramService $service,
+        AudioServiceInterface $audio,
+        SpeechEmotionResolver $resolver,
+        ?int $failSend = null,
+    ): void {
+        $transport = $this->createStub(TransportInterface::class);
+        $transport->method('post')->willReturn(new ApiResponse(200, '{"ok":true,"result":true}'));
+        $transport->method('postWithFiles')->willReturnCallback(static function () use ($failSend): ApiResponse {
+            static $attempt = 0;
+            if (++$attempt === $failSend) {
+                throw new \RuntimeException('Voice send timeout');
+            }
+
+            return new ApiResponse(200,
+                '{"ok":true,"result":{"message_id":1,"date":1,"chat":{"id":42,"type":"private"}}}',
+            );
+        });
+        $api = new TelegramBotApi('test', transport: $transport);
+        new ReflectionProperty(TelegramService::class, 'audioService')->setValue($service, $audio);
+        new ReflectionProperty(TelegramService::class, 'telegramAudioService')->setValue(
+            $service,
+            new TelegramAudioService($api, $audio, new NullLogger(), $resolver),
+        );
+    }
+
     public function testMediaPreparationFailuresRemainRetryableBeforeAgentEntry(): void
     {
         foreach (['photo', 'document', 'voice', 'audio'] as $type) {
@@ -215,8 +450,7 @@ final class TelegramSessionLifecycleTest extends TestCase
             $audio = $this->createMock(\App\Services\Audio\AudioServiceInterface::class);
             $audio->method('isAvailable')->willReturn(true);
             $audio->method('maxUploadBytes')->willReturn(1000);
-            $audio->method('defaultVoice')->willReturn('voice');
-            $audio->method('isAllowedVoice')->willReturn(true);
+            $audio->method('resolveVoice')->willReturn('voice');
             $audio->method('speech')->willReturn(new \App\Services\Audio\SpeechResult('voice', 'audio/opus', 'opus'));
             $audio->expects(self::exactly(in_array($type, ['audio', 'voice'], true) ? 2 : 0))->method('transcribe')
                 ->willReturnCallback(static function () use (&$fail, $preparing): array {
@@ -230,7 +464,9 @@ final class TelegramSessionLifecycleTest extends TestCase
             $settings = new ReflectionProperty(TelegramService::class, 'settings')->getValue($service);
             foreach ([
                 'telegramBotApi' => $api, 'audioService' => $audio,
-                'telegramAudioService' => new \App\Services\TelegramAudioService($api, $audio, new NullLogger()),
+                'telegramAudioService' => new TelegramAudioService(
+                    $api, $audio, new NullLogger(), $this->createStub(SpeechEmotionResolver::class),
+                ),
                 'telegramChatActionHeartbeat' => new \App\Services\TelegramChatActionHeartbeat(
                     $settings, new NullLogger(), static function (): void {}),
                 'filesystem' => $this->createStub(\League\Flysystem\Filesystem::class),

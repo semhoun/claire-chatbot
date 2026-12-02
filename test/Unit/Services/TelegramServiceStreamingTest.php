@@ -183,7 +183,9 @@ final class TelegramServiceStreamingTest extends TestCase
         foreach ([
             'logger' => $logger ?? new NullLogger(), 'settings' => $settings, 'brainRegistry' => $registry,
             'entityManager' => $manager, 'telegramSession' => $session, 'telegramBotApi' => $api,
-            'audioService' => $audio, 'telegramAudioService' => new TelegramAudioService($api, $audio, new NullLogger()),
+            'audioService' => $audio, 'telegramAudioService' => new TelegramAudioService(
+                $api, $audio, new NullLogger(), $this->createStub(\App\Services\Audio\SpeechEmotionResolver::class),
+            ),
             'telegramMarkdown' => new TelegramMarkdown(),
             'telegramChatActionHeartbeat' => new TelegramChatActionHeartbeat($settings, new NullLogger(), static function (): void {}),
             'telegramGeneration' => new TelegramGeneration($settings, $this->sql, new ChatGenerationState($redis, $settings)),

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Services\Audio\AudioServiceInterface;
+use App\Services\Audio\SpeechEmotion;
 use App\Services\Audio\SpeechTextSplitter;
 use App\Services\Session\SessionInterface;
 use OpenTelemetry\API\Trace\Span;
@@ -35,6 +36,8 @@ final readonly class ChatAudioPublisher
         string $audioRequestId,
         int $chunkIndex = 0,
         int $chunkCount = 1,
+        ?string $voice = null,
+        ?SpeechEmotion $emotion = null,
     ): void {
         $span = Span::getCurrent();
         $span->setAttributes([
@@ -54,21 +57,25 @@ final readonly class ChatAudioPublisher
                 $errorCode = 'invalid_input';
                 throw new \InvalidArgumentException('Speech input must be valid UTF-8');
             }
-            if (trim($text) === '' || mb_strlen($text, 'UTF-8') > SpeechTextSplitter::MAX_CHARS) {
-                $errorCode = trim($text) === '' ? 'input_empty' : 'input_too_long';
+            // Older multipart jobs were normalized before chat emotion controls were filtered.
+            $text = SpeechTextSplitter::stripEmotionTags($text);
+            $characters = mb_strlen($text, 'UTF-8');
+            $empty = trim($text) === '';
+            if ($empty || $characters + strlen($emotion?->prefix() ?? '') > SpeechTextSplitter::MAX_CHARS) {
+                $errorCode = $empty ? 'input_empty' : 'input_too_long';
                 throw new \InvalidArgumentException('Speech input must contain 1 to 4096 characters');
             }
-            $span->setAttribute('claire.audio.input.characters', mb_strlen($text, 'UTF-8'));
+            $span->setAttribute('claire.audio.input.characters', $characters);
             if (! $this->isAvailable($session)) {
                 $errorCode = 'audio_unavailable';
                 throw new \RuntimeException('Audio is unavailable or disabled');
             }
 
-            $voice = $this->resolveVoice($session);
             $speech = $this->audioService->speech(
                 $text,
-                $voice,
+                $voice ?? $this->resolveVoice($session),
                 'mp3',
+                $emotion,
             );
             $span->setAttributes([
                 'claire.audio.output.bytes' => strlen($speech->content),
@@ -124,15 +131,10 @@ final readonly class ChatAudioPublisher
         ]);
     }
 
-    private function resolveVoice(SessionInterface $session): string
+    public function resolveVoice(SessionInterface $session): string
     {
-        $voice = (string) $session->get(
-            AudioServiceInterface::VOICE_SESSION_KEY,
-            $this->audioService->defaultVoice(),
-        );
+        $voice = $session->get(AudioServiceInterface::VOICE_SESSION_KEY);
 
-        return $this->audioService->isAllowedVoice($voice)
-            ? $voice
-            : $this->audioService->defaultVoice();
+        return $this->audioService->resolveVoice(is_string($voice) ? $voice : null);
     }
 }

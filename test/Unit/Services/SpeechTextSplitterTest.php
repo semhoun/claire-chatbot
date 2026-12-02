@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
+use App\Services\Audio\SpeechEmotion;
 use App\Services\Audio\SpeechTextSplitter;
 use PHPUnit\Framework\TestCase;
 
@@ -63,6 +64,19 @@ final class SpeechTextSplitterTest extends TestCase
     {
         $this->expectException(\InvalidArgumentException::class);
         SpeechTextSplitter::split("```\nonly code\n```");
+    }
+
+    public function testEncodedControlsAreRemovedAndTheFullUtf8TextFitsWithAPrefix(): void
+    {
+        $budget = SpeechTextSplitter::MAX_CHARS - SpeechEmotion::MAX_PREFIX_LENGTH;
+        $text = str_repeat('é', 4096);
+        $chunks = SpeechTextSplitter::split('&#91;emotion&#61;sad&#93; [EMOTION = warm] ' . $text, $budget);
+        self::assertSame($text, implode('', $chunks));
+        self::assertCount(2, $chunks);
+        self::assertSame(4096, mb_strlen(SpeechEmotion::Apologetic->prefix() . $chunks[0], 'UTF-8'));
+        foreach (SpeechEmotion::cases() as $emotion) {
+            self::assertLessThanOrEqual(SpeechEmotion::MAX_PREFIX_LENGTH, strlen($emotion->prefix()));
+        }
     }
 
     public function testInvalidUtf8IsRejected(): void

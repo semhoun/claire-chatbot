@@ -31,6 +31,9 @@ interface AudioServiceInterface
 
     public function isAllowedVoice(string $voice): bool;
 
+    /** Resolve a stored preference. Explicit API inputs must still use strict catalogue validation. */
+    public function resolveVoice(?string $voice): string;
+
     /**
      * @param array<string, mixed> $parameters
      *
@@ -47,5 +50,6 @@ interface AudioServiceInterface
         string $input,
         string $voice,
         string $format = 'mp3',
+        ?SpeechEmotion $emotion = null,
     ): SpeechResult;
 }

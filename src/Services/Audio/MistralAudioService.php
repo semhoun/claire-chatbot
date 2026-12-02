@@ -77,6 +77,22 @@ final readonly class MistralAudioService implements AudioServiceInterface
         );
     }
 
+    public function resolveVoice(?string $voice): string
+    {
+        if ($voice !== null && $this->isAllowedVoice($voice)) {
+            return $voice;
+        }
+
+        if (in_array($voice, [
+            'fr_marie_neutral', 'fr_marie_happy', 'fr_marie_excited',
+            'fr_marie_curious', 'fr_marie_sad', 'fr_marie_angry',
+        ], true) && $this->isAllowedVoice('voice_592')) {
+            return 'voice_592';
+        }
+
+        return $this->defaultVoice();
+    }
+
     /**
      * @param array<string, mixed> $parameters
      *
@@ -142,6 +158,7 @@ final readonly class MistralAudioService implements AudioServiceInterface
         string $input,
         string $voice,
         string $format = 'mp3',
+        ?SpeechEmotion $emotion = null,
     ): SpeechResult {
         if (! $this->isAllowedVoice($voice)) {
             throw new \InvalidArgumentException('Unknown audio voice');
@@ -158,10 +175,20 @@ final readonly class MistralAudioService implements AudioServiceInterface
             throw new \InvalidArgumentException('Unsupported audio response format');
         }
 
+        $model = $this->speechModel();
+        if ($emotion !== null && $this->settings->get('audio.chatEmotionEnabled', false) === true
+            && SpeechEmotion::supports($model, $voice)
+        ) {
+            $input = $emotion->prefix() . $input;
+            if (mb_strlen($input, 'UTF-8') > SpeechTextSplitter::MAX_CHARS) {
+                throw new \LengthException('Speech input exceeds the maximum length including the emotion tag');
+            }
+        }
+
         $httpResponse = $this->httpClient->request(HttpRequest::post(
             uri: rtrim((string) $this->settings->get('audio.baseUri'), '/') . '/audio/speech',
             body: [
-                'model' => $this->speechModel(),
+                'model' => $model,
                 'input' => $input,
                 'voice_id' => $voice,
                 'response_format' => $format,

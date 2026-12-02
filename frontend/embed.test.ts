@@ -2900,8 +2900,8 @@ describe('embed public API', () => {
     config.audioAvailable = true
     config.audioEnabled = true
     config.audioAutoGenerate = false
-    config.audioVoice = 'fr_marie_neutral'
-    config.audioVoices = [{ id: 'fr_marie_neutral', label: 'Marie — Neutre' }]
+    config.audioVoice = 'voice_592'
+    config.audioVoices = [{ id: 'voice_592', label: 'Marie' }]
     const html = JSON.stringify(config)
     const miniToken = jwt('minitoken')
     const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {

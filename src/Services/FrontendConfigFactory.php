@@ -36,13 +36,8 @@ final readonly class FrontendConfigFactory
             && $this->semanticMemoryRegistry instanceof SemanticMemoryRegistry;
         $semanticEnabled = $semanticAvailable
             && ($this->semanticMemoryRegistry->preference((string) $session->get(Auth::USERID))['enabled'] ?? false);
-        $audioVoice = (string) $session->get(
-            AudioServiceInterface::VOICE_SESSION_KEY,
-            $this->audioService->defaultVoice(),
-        );
-        if (! $this->audioService->isAllowedVoice($audioVoice)) {
-            $audioVoice = $this->audioService->defaultVoice();
-        }
+        $storedVoice = $session->get(AudioServiceInterface::VOICE_SESSION_KEY);
+        $audioVoice = $this->audioService->resolveVoice(is_string($storedVoice) ? $storedVoice : null);
 
         return [
             'mode' => $mode,

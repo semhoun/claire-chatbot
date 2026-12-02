@@ -133,7 +133,7 @@ Les fichiers [`config/settings/`](config/settings/) constituent la référence d
 | `OPENAPI_URL` | URL de base de l'API LLM, obligatoire. |
 | `OPENAPI_MODEL` | Modèle de conversation, obligatoire. |
 | `OPENAPI_KEY` | Clé du fournisseur, selon ses exigences. Le préfixe est bien `OPENAPI_`. |
-| `OPENAPI_MODEL_SUMMARY` | Modèle de résumé ; reprend `OPENAPI_MODEL`. |
+| `OPENAPI_MODEL_MINI` | Modèle partagé par les résumés, la consolidation de la mémoire et le choix du ton. Reprend `OPENAPI_MODEL` si absent. |
 | `OPENAPI_MODEL_EMBED` | Modèle d'embeddings nécessaire au RAG. |
 | `OPENAPI_CONTEXT_WINDOW` | Fenêtre de contexte ; `50000`. |
 | `OPENAPI_REQUEST_TIMEOUT` | Timeout HTTP du fournisseur en secondes ; `180`. |
@@ -194,12 +194,17 @@ L'audio est indépendant du fournisseur utilisé pour le chat. Configurez une cl
 | `MISTRAL_AUDIO_API_URL` | `https://api.mistral.ai/v1`. |
 | `MISTRAL_AUDIO_API_KEY` | Clé de l'API audio. |
 | `MISTRAL_AUDIO_TRANSCRIPTION_MODEL` | `voxtral-mini-latest`. |
-| `MISTRAL_AUDIO_SPEECH_MODEL` | `voxtral-mini-tts-2603`. |
+| `MISTRAL_AUDIO_SPEECH_MODEL` | `voxtral-mini-tts-3-0`. |
+| `MISTRAL_AUDIO_CHAT_EMOTION_ENABLED` | `false`. Active le choix automatique du ton pour les nouvelles synthèses du chat sur les voix Voxtral 3 prises en charge. |
 | `MISTRAL_AUDIO_VOICES` | Tableau JSON de voix `{ "id": "...", "label": "..." }` ; `[]`. |
 | `MISTRAL_AUDIO_DEFAULT_VOICE` | Identifiant par défaut ; première voix configurée si absent. |
 | `MISTRAL_AUDIO_MAX_RECORDING_SECONDS` | Durée maximale de dictée web ; `300`. |
 
 Les modèles réellement utilisés sont imposés côté serveur, même pour les routes audio acceptant un champ `model`. Le streaming natif du fournisseur audio n'est pas activé.
+
+Le catalogue Compose propose Marie (`voice_592`, par défaut), Manon (`voice_3137`), Lea (`voice_589`) et Camille (`voice_3141`). Basculez le modèle, le catalogue et le défaut ensemble sur HTTP et les workers. Les anciennes préférences Marie sont résolues à la lecture, mais les clients de l'API TTS et de `generate_speech` doivent envoyer un identifiant présent au catalogue.
+
+N'activez le ton automatique qu'après une recette d'écoute et de latence en préproduction. Le classifieur a au plus deux secondes, connexion comprise ; en cas d'échec, la lecture continue sans balise. Remettez le drapeau à `false` pour désactiver le ton automatique sans couper la synthèse.
 
 ## Utilisation
 
