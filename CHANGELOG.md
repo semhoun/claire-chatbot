@@ -7,6 +7,9 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+### Fixed
+- **Synthèse vocale via LiteLLM** : Claire accepte désormais l’audio renvoyé directement par le proxy, sans modifier la compatibilité avec l’API Mistral utilisée en direct.
+
 ## [2.3.0] - 2026-12-02
 
 ### Added

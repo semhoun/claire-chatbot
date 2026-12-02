@@ -94,6 +94,31 @@ final class MistralAudioServiceTest extends TestCase
         self::assertSame('opus', $speechResult->extension);
     }
 
+    public function testSpeechAcceptsBinaryAudioFromProxy(): void
+    {
+        $bytes = "ID3\x00\xff";
+        $handler = HandlerStack::create(new MockHandler([
+            new Response(200, ['content-type' => 'Audio/MPEG; charset=binary'], $bytes),
+        ]));
+        $service = new MistralAudioService($this->settings(), new GuzzleHttpClient(handler: $handler));
+
+        $result = $service->speech('Bonjour', 'voice-1');
+
+        self::assertSame($bytes, $result->content);
+        self::assertSame('audio/mpeg', $result->mimeType);
+        self::assertSame('mp3', $result->extension);
+    }
+
+    public function testEmptyBinarySpeechIsRejected(): void
+    {
+        $http = $this->createStub(HttpClientInterface::class);
+        $http->method('request')->willReturn(new HttpResponse(200, '', ['Content-Type' => 'audio/mpeg']));
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('invalid audio data');
+        (new MistralAudioService($this->settings(), $http))->speech('Bonjour', 'voice-1');
+    }
+
     public function testTranscriptionToleratesHttpClientClosingUploadStream(): void
     {
         $httpClient = $this->createStub(HttpClientInterface::class);

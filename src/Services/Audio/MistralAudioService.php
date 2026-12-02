@@ -200,8 +200,15 @@ final readonly class MistralAudioService implements AudioServiceInterface
             ],
         ));
 
-        $payload = $this->decodeJson($httpResponse->body);
-        $audio = base64_decode((string) ($payload['audio_data'] ?? ''), true);
+        $contentType = strtolower(trim(explode(';', $httpResponse->header('Content-Type') ?? '', 2)[0]));
+        if (str_starts_with($contentType, 'audio/')
+            || ($format === 'pcm' && $contentType === 'application/octet-stream')
+        ) {
+            $audio = $httpResponse->body;
+        } else {
+            $payload = $this->decodeJson($httpResponse->body);
+            $audio = base64_decode((string) ($payload['audio_data'] ?? ''), true);
+        }
         if ($audio === false || $audio === '') {
             throw new RuntimeException('Mistral returned invalid audio data');
         }
