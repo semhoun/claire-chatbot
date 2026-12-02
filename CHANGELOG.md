@@ -7,9 +7,6 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
-### Fixed
-- **Synthèse vocale via LiteLLM** : Claire accepte désormais l’audio renvoyé directement par le proxy, sans modifier la compatibilité avec l’API Mistral utilisée en direct.
-
 ## [2.3.0] - 2026-12-02
 
 ### Added
@@ -33,6 +30,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Réglages Telegram** : une indication s'affiche pendant le chargement et l'enregistrement. Si le chargement échoue, un bouton permet de réessayer. Un réglage n'est mis à jour qu'après confirmation de son enregistrement.
 - **Avatars Telegram** : l'avatar SVG de Thanos s'affiche correctement dans la liste des assistants et après sélection. Une icône par défaut remplace les images qui ne se chargent pas.
 - **Messages vocaux Telegram** : lorsqu'un envoi reprend, les segments déjà confirmés ne sont pas renvoyés et les segments restants gardent la voix et le ton choisis.
+- **Synthèse vocale via LiteLLM** : Claire accepte désormais l’audio renvoyé directement par le proxy, sans modifier la compatibilité avec l’API Mistral utilisée en direct.
 - **Export PDF** : une taille de page CSS nulle ou négative conserve le message d'erreur sur la zone imprimable après la mise à jour de mPDF.
 
 ### Migration
