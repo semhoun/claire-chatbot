@@ -423,6 +423,8 @@ final class PdfGeneratorServiceTest extends TestCase
                 'PDF page limit of 2 exceeded during rendering'],
             'geometry' => ['<style>@page {size:A4;margin:150mm;}</style><p>ABC DEF</p>',
                 'Invalid PDF printable geometry'],
+            'zero CSS page size' => ['<style>@page {size:0mm 0mm;}</style><p>ABC DEF</p>',
+                'Invalid PDF printable geometry'],
         ];
     }
 

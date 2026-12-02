@@ -7,6 +7,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-02
+
 ### Added
 - **Chargement du chat** : une bulle « Chargement de la conversation… » s'affiche dans le fil en attendant les premières données. Le message d'accueil de l'assistant apparaît ensuite directement dans la conversation, sans écran intermédiaire.
 - **Ton de lecture automatique** : sur le Web, dans le widget et sur Telegram, Claire peut adapter le ton au texte sans changer de voix. Cette option est désactivée par défaut. Si aucun ton ne se dégage ou que le modèle ne répond pas à temps, la lecture continue normalement.
@@ -16,6 +18,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Lecture du fil** : le défilement automatique ne ramène plus en bas pendant la relecture. Le bouton « Revenir au dernier message » permet de reprendre le suivi.
 - **Mini-app Telegram** : les réglages suivent le thème du client Telegram, même lorsqu'il change pendant l'utilisation. Les sélecteurs sont accessibles au clavier, affichent le nombre de choix et signalent les options à faire défiler. Le panneau est arrondi sur les quatre coins.
 - **Voix françaises** : la synthèse passe à Voxtral 3 avec quatre voix au choix : Marie (par défaut), Manon, Lea et Camille. Les anciennes préférences Marie restent reconnues, sans intervention de l'utilisateur.
+- **Environnement Docker** : les images de compilation et d'exécution utilisent FrankenPHP 1.14.0 avec PHP 8.5.13 sur Debian Trixie. La compilation utilise Caddy 2.11.9, Node.js 24.23.0 et Composer 2.11.3.
+- **Dépendances** : mise à jour des paquets Composer et npm, dont Symfony 8.2, Doctrine ORM 3.8 et Vite 8.4. Le modèle Compose utilise Redis 7.4.12, OTel GUI 3.2.0 et, en option, MariaDB 11.8.10.
 
 ### Fixed
 - **Navigation au clavier** : le focus entre dans le menu en pleine page à l'ouverture et revient à son bouton à la fermeture. Les panneaux indiquent leur état ouvert ou fermé.
@@ -26,10 +30,12 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Réglages Telegram** : une indication s'affiche pendant le chargement et l'enregistrement. Si le chargement échoue, un bouton permet de réessayer. Un réglage n'est mis à jour qu'après confirmation de son enregistrement.
 - **Avatars Telegram** : l'avatar SVG de Thanos s'affiche correctement dans la liste des assistants et après sélection. Une icône par défaut remplace les images qui ne se chargent pas.
 - **Messages vocaux Telegram** : lorsqu'un envoi reprend, les segments déjà confirmés ne sont pas renvoyés et les segments restants gardent la voix et le ton choisis.
+- **Export PDF** : une taille de page CSS nulle ou négative conserve le message d'erreur sur la zone imprimable après la mise à jour de mPDF.
 
 ### Migration
 - Remplacer `OPENAPI_MODEL_SUMMARY` par `OPENAPI_MODEL_MINI` pour configurer le modèle commun aux résumés, à la mémoire et au choix du ton.
 - Pour les déploiements qui personnalisent l'audio, mettre à jour ensemble le modèle de synthèse, le catalogue et la voix par défaut. Les clients de l'API TTS et de `generate_speech` doivent remplacer tout identifiant `fr_marie_*` retiré du catalogue. Le ton automatique s'active avec `MISTRAL_AUDIO_CHAT_EMOTION_ENABLED=true`.
+- Aucune nouvelle migration SQL.
 
 ## [2.2.4] - 2026-11-19
 
@@ -813,7 +819,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ---
 
-[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.2.4...HEAD
+[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.3.0...HEAD
+[2.3.0]: https://github.com/semhoun/claire-chatbot/compare/2.2.4...2.3.0
 [2.2.4]: https://github.com/semhoun/claire-chatbot/compare/2.2.3...2.2.4
 [2.2.3]: https://github.com/semhoun/claire-chatbot/compare/2.2.2...2.2.3
 [2.2.2]: https://github.com/semhoun/claire-chatbot/compare/2.2.1...2.2.2

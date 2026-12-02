@@ -1,8 +1,11 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7.1
 
-FROM dunglas/frankenphp:builder-php8.5-trixie AS frankenphp-builder
+ARG FRANKENPHP_VERSION=1.14.0
+ARG PHP_VERSION=8.5.13
 
-COPY --from=caddy:builder /usr/bin/xcaddy /usr/bin/xcaddy
+FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-builder-php${PHP_VERSION}-trixie AS frankenphp-builder
+
+COPY --from=caddy:2.11.9-builder /usr/bin/xcaddy /usr/bin/xcaddy
 
 # CGO must be enabled to build FrankenPHP.
 RUN CGO_ENABLED=1 \
@@ -14,10 +17,10 @@ RUN CGO_ENABLED=1 \
         --output /usr/local/bin/frankenphp \
         --with github.com/dunglas/frankenphp=./ \
         --with github.com/dunglas/frankenphp/caddy=./caddy/ \
-        --with github.com/dunglas/caddy-cbrotli \
-        --with github.com/caddyserver/transform-encoder
+        --with github.com/dunglas/caddy-cbrotli@v1.0.1 \
+        --with github.com/caddyserver/transform-encoder@v0.0.0-20260423033309-ba4124974830
 
-FROM node:24-trixie-slim AS frontend-build
+FROM node:24.23.0-trixie-slim AS frontend-build
 
 WORKDIR /src
 
@@ -28,7 +31,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci \
     && npm run build
 
-FROM dunglas/frankenphp:php8.5-trixie AS base
+FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_VERSION}-trixie AS base
 
 COPY --from=frankenphp-builder /usr/local/bin/frankenphp /usr/local/bin/frankenphp
 
@@ -87,7 +90,7 @@ RUN mkdir -p /var/www \
 
 FROM base AS php-dependencies
 
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.3 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /app
 

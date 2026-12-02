@@ -188,7 +188,19 @@ final readonly class PdfGeneratorService
 
         // Load defaults first so document styles and explicit page settings remain authoritative.
         $boundedMpdf->WriteHTML(self::DEFAULT_CSS, HTMLParserMode::HEADER_CSS);
-        $boundedMpdf->WriteHTML($html);
+        try {
+            $boundedMpdf->WriteHTML($html);
+        } catch (MpdfException $exception) {
+            // mPDF rejects non-positive CSS page sizes before BoundedMpdf can check the geometry.
+            if ($exception->getMessage() !== 'Provided CSS page size results in zero or less') {
+                throw $exception;
+            }
+
+            throw new RuntimeException(
+                'Invalid PDF printable geometry. Check page size and margins.',
+                previous: $exception,
+            );
+        }
 
         return $boundedMpdf->Output('', Destination::STRING_RETURN);
     }
