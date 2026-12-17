@@ -9,6 +9,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Changed
 - **Mémoire de conversation** : Claire transmet la mémoire longue durée au modèle comme contexte, séparément des consignes système, sans l'ajouter à l'historique des messages.
+- **Environnement Docker** : les images de compilation et d'exécution passent à FrankenPHP 1.14.2 avec PHP 8.5.14 sur Debian Trixie.
 
 ### Fixed
 - **Historique du chat** : les messages marqués comme internes restent masqués, y compris dans les anciennes conversations, sans dépendre des balises `[OC]`.
