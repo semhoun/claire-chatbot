@@ -7,6 +7,16 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+### Changed
+- **Mémoire de conversation** : Claire transmet la mémoire longue durée au modèle comme contexte, séparément des consignes système, sans l'ajouter à l'historique des messages.
+
+### Fixed
+- **Historique du chat** : les messages marqués comme internes restent masqués, y compris dans les anciennes conversations, sans dépendre des balises `[OC]`.
+- **Telegram** : les mentions littérales de `[OC]` ne sont plus supprimées des réponses ni des légendes.
+
+### Migration
+- Aucune migration SQL. Avant de mettre à jour les workers, laisser se terminer les envois Telegram en cours : la reprise d'une réponse contenant `[OC]` pourrait renvoyer des fragments déjà livrés.
+
 ## [2.3.0] - 2026-12-02
 
 ### Added

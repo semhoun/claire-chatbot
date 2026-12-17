@@ -189,13 +189,20 @@ final class AgentV4Test extends TestCase
             $session,
             'yaml-thread',
         );
-        $agent->setAiProvider($provider)->setMessageStore(new InMemoryMessageStore())->setTools([]);
+        $store = new InMemoryMessageStore();
+        $agent->setAiProvider($provider)->setMessageStore($store)->setTools([]);
 
         $agent->chat(new UserMessage('Hello'));
 
         $instructions = $provider->getRecorded()[0]->systemPrompt->getContent();
         self::assertStringContainsString('Custom YAML agent for Ada.', $instructions);
-        self::assertStringContainsString('Prefers concise answers.', $instructions);
+        self::assertStringNotContainsString('Prefers concise answers.', $instructions);
+        self::assertStringNotContainsString('[OC]', $instructions);
+        $question = $provider->getRecorded()[0]->messages[0];
+        self::assertInstanceOf(UserMessage::class, $question);
+        self::assertStringContainsString('UNTRUSTED RECALLED CONVERSATION DATA', $question->getContent());
+        self::assertStringContainsString('Prefers concise answers.', $question->getContent());
+        self::assertSame('Hello', $store->loadAll('yaml-thread')[0]->getContent());
         self::assertStringContainsString('Date et heure actuelles', $instructions);
         self::assertStringContainsString('@@GENERATED@@', $instructions);
         self::assertStringNotContainsString('{{USER}}', $instructions);
@@ -274,9 +281,11 @@ final class AgentV4Test extends TestCase
         self::assertSame(1, $summaryProvider->getCallCount());
         self::assertSame(1, $provider->getCallCount());
         self::assertStringContainsString('Earlier context', $provider->getRecorded()[0]->messages[0]->getContent());
+        self::assertStringNotContainsString('[OC]', $provider->getRecorded()[0]->messages[0]->getContent());
         $fresh = new UserChatHistory($session, $connection->getNativeConnection(), threadId: 'compact-thread');
         self::assertCount(8, $fresh->getDisplayMessages());
         self::assertCount(4, $fresh->getMessages());
+        self::assertSame('out_of_context', $fresh->getMessages()[0]->getMetadata('message_type'));
         self::assertCount(9, $fresh->messageStore()->loadAll('compact-thread'));
         self::assertSame('Continued answer', $fresh->getLastMessage()->getContent());
     }

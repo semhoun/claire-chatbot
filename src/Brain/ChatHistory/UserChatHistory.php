@@ -506,7 +506,7 @@ class UserChatHistory
             flags: JSON_THROW_ON_ERROR
         );
 
-        $this->displayHistory = $this->deserializeMessages($displayPayload, 'display');
+        $this->displayHistory = self::visibleMessages($this->deserializeMessages($displayPayload, 'display'));
         $this->history = $this->deserializeMessages($llmPayload, 'active');
         // Match legacy projections by occurrence, not by content alone: identical turns remain distinct.
         $cursor = count($this->displayHistory) - 1;
@@ -562,14 +562,7 @@ class UserChatHistory
         $this->history = $messages;
 
         if ($this->displayHistory === []) {
-            $this->displayHistory = [];
-            foreach ($messages as $message) {
-                if ($message->getMetadata('message_type') === 'out_of_context') {
-                    continue;
-                }
-
-                $this->displayHistory[] = $message;
-            }
+            $this->displayHistory = self::visibleMessages($messages);
         }
 
         $this->persistHistories();
@@ -632,6 +625,7 @@ class UserChatHistory
     private function persistHistories(bool $clearMetadata = false): void
     {
         $this->assertOwner();
+        $this->displayHistory = self::visibleMessages($this->displayHistory);
         $this->synchronizeStored();
         if ($this->threadId === null) {
             return;
@@ -761,16 +755,26 @@ class UserChatHistory
     {
         $userMessage = new UserMessage(
             <<<'CONTEXT'
-[OC]
 Le message assistant suivant est le message d’ouverture déjà envoyé à l’utilisateur.
 Prends-le en compte dans la suite de la conversation.
-[/OC]
 CONTEXT
         );
         $userMessage->addMetadata('message_type', 'out_of_context');
         $userMessage->setId('legacy-opening-' . hash('sha256', $this->ownerId . ':' . $this->threadId));
 
         return $userMessage;
+    }
+
+    /**
+     * @param array<Message> $messages
+     * @return list<Message>
+     */
+    private static function visibleMessages(array $messages): array
+    {
+        return array_values(array_filter(
+            $messages,
+            static fn (Message $message): bool => $message->getMetadata('message_type') !== 'out_of_context',
+        ));
     }
 
     /**

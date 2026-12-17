@@ -240,6 +240,41 @@ SQL
         self::assertSame('Summary ack', $userChatHistory->getMessages()[1]->getContent());
     }
 
+    public function testLegacyInternalMessagesAreExcludedFromDisplayWithoutChangingLlmHistory(): void
+    {
+        [, $pdo, $session] = $this->history();
+        $messages = [
+            [
+                'role' => 'user',
+                'message_type' => 'out_of_context',
+                'content' => '[OC]Previous conversation summary[\\OC]',
+            ],
+            new AssistantMessage('Welcome'),
+            new UserMessage('[OC]Literal user text[/OC]'),
+        ];
+        $payload = json_encode($messages, JSON_THROW_ON_ERROR);
+        $pdo->prepare('UPDATE chat_history SET messages = ?, display_messages = ?, display_messages_count = 3')
+            ->execute([$payload, $payload]);
+
+        $history = new UserChatHistory($session, $pdo, threadId: 'thread-1');
+
+        self::assertCount(3, $history->getMessages());
+        self::assertSame('out_of_context', $history->getMessages()[0]->getMetadata('message_type'));
+        self::assertCount(2, $history->getDisplayMessages());
+        self::assertSame('[OC]Literal user text[/OC]', $history->getDisplayMessages()[1]->getContent());
+        self::assertStringNotContainsString(
+            'Previous conversation summary',
+            json_encode($history->getFormattedMessages(), JSON_THROW_ON_ERROR),
+        );
+
+        $history->addMessage(new AssistantMessage('Answer'));
+        self::assertSame(3, (int) $pdo->query('SELECT display_messages_count FROM chat_history')->fetchColumn());
+        self::assertStringNotContainsString(
+            'Previous conversation summary',
+            $pdo->query('SELECT display_messages FROM chat_history')->fetchColumn(),
+        );
+    }
+
     public function testLoadExposesTitleAndSummary(): void
     {
         $pdo = new PDO('sqlite::memory:');

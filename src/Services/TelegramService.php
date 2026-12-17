@@ -461,14 +461,13 @@ class TelegramService implements QueueDoer
 
     public function sendMessage(int $telegramChatId, string $text): void
     {
-        // Filtrer les balises [OC] et [/OC]
-        $filteredText = $this->filterOCTags($text);
-        if ($filteredText === '') {
+        $text = trim($text);
+        if ($text === '') {
             return;
         }
 
         try {
-            $formattedText = $this->formatForTelegram($filteredText);
+            $formattedText = $this->formatForTelegram($text);
             $chunks = $this->splitMessage($formattedText);
             foreach ($chunks as $index => $chunk) {
                 $send = function () use ($telegramChatId, $chunk): void {
@@ -484,7 +483,7 @@ class TelegramService implements QueueDoer
                     }
                 };
                 if ($this->deliveryCheckpoint instanceof \Closure) {
-                    ($this->deliveryCheckpoint)('text:' . hash('sha256', $filteredText) . ':' . $index, $send);
+                    ($this->deliveryCheckpoint)('text:' . hash('sha256', $text) . ':' . $index, $send);
                 } else {
                     $send();
                 }
@@ -1127,8 +1126,6 @@ class TelegramService implements QueueDoer
 
         // Remove file paths from text to create caption
         $caption = preg_replace(File::GENERATED_FILE_PATTERN, '', $responseText);
-        // Filter OC tags
-        $caption = $this->filterOCTags((string) $caption);
 
         // Send each file
         $fileCount = count($fileIds);
@@ -1301,16 +1298,8 @@ class TelegramService implements QueueDoer
 
     private function formatCaption(?string $caption): ?string
     {
-        if ($caption === null || $caption === '') {
-            return null;
-        }
-
-        $filteredCaption = $this->filterOCTags($caption);
-        if ($filteredCaption === '') {
-            return null;
-        }
-
-        return $this->formatForTelegram($filteredCaption);
+        $caption = trim($caption ?? '');
+        return $caption === '' ? null : $this->formatForTelegram($caption);
     }
 
     private function sendPhotoWithInputFile(int $telegramChatId, string $tempFile, string $imagePath, ?string $formattedCaption): void
@@ -1506,21 +1495,5 @@ class TelegramService implements QueueDoer
         } else {
             $this->sendMessage($telegramChatId, 'Erreur : impossible de changer le workflow.');
         }
-    }
-
-    /**
-     * Filtre les balises [OC] et [/OC] du contenu.
-     * Retourne une chaîne vide si le contenu ne contient que ces balises ou est vide.
-     */
-    private function filterOCTags(string $content): string
-    {
-        // Retirer les blocs [OC]...[/OC] sur plusieurs lignes
-        $filtered = preg_replace('/\[OC\].*?\[\/OC\]/s', '', $content);
-
-        // Retirer les balises isolées [OC] et [/OC] au cas où
-        $filtered = preg_replace('/\[OC\]|\[\/OC\]/', '', (string) $filtered);
-
-        // Trim et vérifier si vide
-        return trim((string) $filtered);
     }
 }

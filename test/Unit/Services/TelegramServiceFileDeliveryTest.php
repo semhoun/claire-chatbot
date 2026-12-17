@@ -170,6 +170,37 @@ final class TelegramServiceFileDeliveryTest extends TestCase
         $send->invoke($service, 42, $response);
     }
 
+    public function testLiteralOcTagsSurviveDeliveryInTextAndCaptions(): void
+    {
+        $filesystem = $this->createStub(Filesystem::class);
+        $filesystem->method('fileExists')->willReturn(true);
+        $filesystem->method('read')->willReturn('file bytes');
+        $transport = $this->createMock(TransportInterface::class);
+        $text = 'Before [OC]literal text[/OC] after';
+        $expected = new TelegramMarkdown()->convertToMarkdownV2($text);
+        $transport->expects(self::exactly(2))->method('post')->willReturnCallback(
+            static function (string $url, string $body) use ($expected): ApiResponse {
+                if (str_ends_with($url, '/sendChatAction')) {
+                    return new ApiResponse(200, '{"ok":true,"result":true}');
+                }
+                self::assertStringEndsWith('/sendMessage', $url);
+                self::assertSame($expected, json_decode($body, true, flags: JSON_THROW_ON_ERROR)['text']);
+                return self::success();
+            },
+        );
+        $transport->expects(self::once())->method('postWithFiles')->willReturnCallback(
+            static function (string $url, array $data) use ($expected): ApiResponse {
+                self::assertStringEndsWith('/sendPhoto', $url);
+                self::assertSame($expected, $data['caption']);
+                return self::success();
+            },
+        );
+        $service = $this->makeService($transport, $filesystem, 'image/png', 1);
+
+        $service->sendMessage(42, $text);
+        new ReflectionMethod($service, 'sendChatResponse')->invoke($service, 42, '@@GENERATED@@first@@ ' . $text);
+    }
+
     public static function deniedFiles(): iterable
     {
         foreach ([false, true] as $checkpointed) {

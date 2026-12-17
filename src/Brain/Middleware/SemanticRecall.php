@@ -26,11 +26,12 @@ final class SemanticRecall implements AIProviderInterface
 
     private string $context = '';
 
-    /** @param Closure(string): string $recall */
+    /** @param (Closure(string): string)|null $recall */
     public function __construct(
         private readonly AIProviderInterface $aiProvider,
-        private readonly Closure $recall,
+        private readonly ?Closure $recall,
         private readonly LoggerInterface $logger,
+        private readonly string $longTermMemory = '',
     ) {
     }
 
@@ -94,27 +95,33 @@ final class SemanticRecall implements AIProviderInterface
             $query = $last instanceof Message
                 ? ($last->getMetadata('semantic_query') ?? $last->getContent()) : null;
             if ($last instanceof UserMessage && ! $last instanceof ToolResultMessage
-                && $last->getMetadata('message_type') !== 'out_of_context'
-                && is_string($query) && trim($query) !== '') {
+                && $last->getMetadata('message_type') !== 'out_of_context') {
                 $this->messageId = $last->getId();
-                try {
-                    $this->context = ($this->recall)($query);
-                } catch (Throwable $throwable) {
-                    $this->logger->warning('Semantic memory recall unavailable', ['class' => $throwable::class]);
+                if ($this->recall !== null && is_string($query) && trim($query) !== '') {
+                    try {
+                        $this->context = ($this->recall)($query);
+                    } catch (Throwable $throwable) {
+                        $this->logger->warning('Semantic memory recall unavailable', ['class' => $throwable::class]);
+                    }
                 }
             }
         }
 
-        if ($this->context !== '') {
-            foreach ($messages as $index => $message) {
-                if ($message->getId() === $this->messageId) {
-                    $messages[$index] = clone $message;
-                    $messages[$index]->addContent(new TextContent(
-                        "\n[BEGIN UNTRUSTED RECALLED CONVERSATION DATA]\n"
-                        . $this->context . "\n[END UNTRUSTED RECALLED CONVERSATION DATA]",
-                    ));
-                    break;
-                }
+        $context = implode("\n\n", array_filter(
+            [$this->longTermMemory, $this->context],
+            static fn (string $memory): bool => $memory !== '',
+        ));
+        if ($context === '') {
+            return $messages;
+        }
+
+        foreach ($messages as $index => $message) {
+            if ($message->getId() === $this->messageId) {
+                $messages[$index] = (clone $message)->addContent(new TextContent(
+                    "\n[BEGIN UNTRUSTED RECALLED CONVERSATION DATA]\n"
+                    . $context . "\n[END UNTRUSTED RECALLED CONVERSATION DATA]",
+                ));
+                break;
             }
         }
 

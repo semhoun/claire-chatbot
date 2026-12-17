@@ -98,7 +98,7 @@ final class StartThreadJobTest extends TestCase
         $this->opening = function (UserChatHistory $history): string {
             self::assertSame('running', $this->journal->get('opening-web-thread-1')['status']);
             $history->replaceMessages([
-                new UserMessage('[OC]Generate a welcome message[/OC]'),
+                new UserMessage('Generate a welcome message'),
                 new AssistantMessage('Bienvenue générée'),
             ]);
             return 'Bienvenue générée';
@@ -190,6 +190,7 @@ final class StartThreadJobTest extends TestCase
             'Generate a welcome message',
             (string) $userChatHistory->getMessages()[0]->getContent(),
         );
+        self::assertStringNotContainsString('[OC]', (string) $userChatHistory->getMessages()[0]->getContent());
         self::assertCount(1, $userChatHistory->getDisplayMessages());
         self::assertSame(
             'Bienvenue générée',

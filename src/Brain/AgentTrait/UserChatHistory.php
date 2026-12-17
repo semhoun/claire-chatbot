@@ -82,18 +82,17 @@ trait UserChatHistory
         $resources = parent::resources();
         $provider = $resources->provider;
         $userId = (string) $this->session->get(Auth::USERID);
-        if ($this->settings->get('llm.semanticMemory.enabled', false) === true && $userId !== '') {
-            $threadId = $this->requireWorkflowId();
-            $provider = new SemanticRecall(
-                $provider,
-                fn (string $query): string => $this->container->get(SemanticMemoryService::class)->recall(
-                    $userId,
-                    $threadId,
-                    $query,
-                    $this->settings->get('llm.semanticMemory.contextBudget', 6000),
-                ),
-                $this->logger,
-            );
+        $memory = $this->recallLongTermMemory();
+        $recall = $this->settings->get('llm.semanticMemory.enabled', false) === true && $userId !== ''
+            ? fn (string $query): string => $this->container->get(SemanticMemoryService::class)->recall(
+                $userId,
+                $this->requireWorkflowId(),
+                $query,
+                $this->settings->get('llm.semanticMemory.contextBudget', 6000),
+            )
+            : null;
+        if ($recall !== null || $memory !== '') {
+            $provider = new SemanticRecall($provider, $recall, $this->logger, $memory);
         }
 
         $history = $resources->history;
@@ -114,5 +113,10 @@ trait UserChatHistory
             $resources->tools,
             $resources->context,
         );
+    }
+
+    protected function recallLongTermMemory(): string
+    {
+        return '';
     }
 }
