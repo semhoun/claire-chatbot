@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7.1
 
 ARG FRANKENPHP_VERSION=1.14.2
-ARG PHP_VERSION=8.5.14
+ARG PHP_VERSION=8.5
 
 FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-builder-php${PHP_VERSION}-trixie AS frankenphp-builder
 
