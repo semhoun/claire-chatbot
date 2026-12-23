@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7.1
 
 ARG FRANKENPHP_VERSION=1.14.2
-ARG PHP_VERSION=8.5
+ARG PHP_VERSION=8.6
 
 FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-builder-php${PHP_VERSION}-trixie AS frankenphp-builder
 
@@ -63,12 +63,10 @@ RUN apt-get update \
         intl \
         mbstring \
         opcache \
-        opentelemetry \
         pcntl \
         pdo_mysql \
         pdo_pgsql \
         pdo_sqlite \
-        redis-6.3.0 \
         sodium \
         xsl \
         zip \
@@ -83,6 +81,15 @@ RUN apt-get update \
     && install /tmp/ember /usr/local/bin/ember \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /usr/share/doc/*
+
+# PHP 8.6 images no longer ship the pecl command.
+RUN set -eu; \
+    for package in opentelemetry-1.5.0 redis-6.4.0; do \
+        curl -fsSL "https://pecl.php.net/get/$package.tgz" -o /tmp/ext.tgz; \
+        tar -xzf /tmp/ext.tgz -C /tmp; \
+        docker-php-ext-install -j"$(nproc)" "/tmp/$package"; \
+        rm -rf "/tmp/$package" /tmp/ext.tgz /tmp/package.xml; \
+    done
 
 RUN mkdir -p /var/www \
     && chown www-data:www-data /var/www \

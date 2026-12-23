@@ -14,8 +14,10 @@ use NeuronAI\Tools\ToolProperty;
 
 class WebSearch extends Tool
 {
+    #[\Override]
     protected string $name = 'web_search';
 
+    #[\Override]
     protected ?string $description = <<<'EOT'
 Performs a web search using the SearXNG API, ideal for general queries, news, articles, and online content.
 Use this for broad information gathering, recent events, or when you need diverse web sources.

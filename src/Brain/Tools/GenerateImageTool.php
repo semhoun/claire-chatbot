@@ -18,8 +18,10 @@ use Psr\Log\LoggerInterface;
 
 class GenerateImageTool extends Tool implements MessagePostProcessorInterface
 {
+    #[\Override]
     protected string $name = 'generate_image';
 
+    #[\Override]
     protected ?string $description = <<<'EOT'
 Generates an image from a text description. The generated image will be sent to the user.
 IMPORTANT: Use this tool whenever the user requests or needs an image, photo, drawing, illustration, or any other visual output.

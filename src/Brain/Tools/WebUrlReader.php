@@ -18,8 +18,10 @@ use NeuronAI\Tools\ToolProperty;
 
 class WebUrlReader extends Tool
 {
+    #[\Override]
     protected string $name = 'url_reader';
 
+    #[\Override]
     protected ?string $description = 'Get the content of a URL in markdown format.';
 
     public function __construct(

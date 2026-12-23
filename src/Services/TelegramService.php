@@ -451,8 +451,8 @@ class TelegramService implements QueueDoer
     public function sendFailureNotice(int $telegramChatId): void
     {
         $result = $this->telegramBotApi->sendMessage(
-            chatId: $telegramChatId,
-            text: 'Désolé, une erreur est survenue lors du traitement de votre message. Veuillez le renvoyer.'
+            text: 'Désolé, une erreur est survenue lors du traitement de votre message. Veuillez le renvoyer.',
+            chatId: $telegramChatId
         );
         if ($result instanceof FailResult) {
             throw new \RuntimeException('Telegram rejected failure notification');
@@ -472,8 +472,8 @@ class TelegramService implements QueueDoer
             foreach ($chunks as $index => $chunk) {
                 $send = function () use ($telegramChatId, $chunk): void {
                     $result = $this->telegramBotApi->sendMessage(
-                        chatId: $telegramChatId,
                         text: $chunk,
+                        chatId: $telegramChatId,
                         messageThreadId: $this->deliveryTopicId,
                         parseMode: ParseMode::MARKDOWN_V2
                     );
@@ -1188,16 +1188,16 @@ class TelegramService implements QueueDoer
             $inputFile = new InputFile($tempFile, $file->getFilename());
             if ($this->shouldSendWithCaption($formattedCaption)) {
                 $result = $this->telegramBotApi->sendAudio(
-                    chatId: $telegramChatId,
                     audio: $inputFile,
+                    chatId: $telegramChatId,
                     caption: $formattedCaption,
                     parseMode: ParseMode::MARKDOWN_V2,
                 );
                 $formattedCaption = null;
             } else {
                 $result = $this->telegramBotApi->sendAudio(
-                    chatId: $telegramChatId,
                     audio: $inputFile,
+                    chatId: $telegramChatId,
                 );
             }
 
@@ -1236,16 +1236,16 @@ class TelegramService implements QueueDoer
 
             if ($this->shouldSendWithCaption($formattedCaption)) {
                 $result = $this->telegramBotApi->sendDocument(
-                    chatId: $telegramChatId,
                     document: $inputFile,
+                    chatId: $telegramChatId,
                     caption: $formattedCaption,
                     parseMode: ParseMode::MARKDOWN_V2
                 );
                 $formattedCaption = null;
             } else {
                 $result = $this->telegramBotApi->sendDocument(
-                    chatId: $telegramChatId,
-                    document: $inputFile
+                    document: $inputFile,
+                    chatId: $telegramChatId
                 );
             }
 
@@ -1308,16 +1308,16 @@ class TelegramService implements QueueDoer
 
         if ($this->shouldSendWithCaption($formattedCaption)) {
             $result = $this->telegramBotApi->sendPhoto(
-                chatId: $telegramChatId,
                 photo: $inputFile,
+                chatId: $telegramChatId,
                 caption: $formattedCaption,
                 parseMode: ParseMode::MARKDOWN_V2
             );
             $formattedCaption = null;
         } else {
             $result = $this->telegramBotApi->sendPhoto(
-                chatId: $telegramChatId,
-                photo: $inputFile
+                photo: $inputFile,
+                chatId: $telegramChatId
             );
         }
 

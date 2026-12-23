@@ -233,7 +233,7 @@ class UserChatHistory
             throw new \InvalidArgumentException('Duplicate stopped message identity');
         }
 
-        $last = $messages[array_key_last($messages)];
+        $last = array_last($messages);
         if ($last instanceof ToolCallMessage) {
             throw new \InvalidArgumentException('Stopped history contains unanswered tool calls');
         }

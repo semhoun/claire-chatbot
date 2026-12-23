@@ -19,7 +19,7 @@ class FileRepository extends EntityRepository
             ->where('IDENTITY(f.user) = :userId')
             ->andWhere('f.chatHistory IS NULL')
             ->setParameter('userId', $userId)
-            ->orderBy('f.createdAt', 'DESC')
+            ->orderBy('f.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }

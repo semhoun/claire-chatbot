@@ -12,14 +12,16 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Changed
 - **Mémoire de conversation** : Claire transmet la mémoire longue durée au modèle comme contexte, séparément des consignes système, sans l'ajouter à l'historique des messages.
-- **Environnement Docker** : les images de compilation et d'exécution passent à FrankenPHP 1.14.2 sur Debian Trixie et suivent les mises à jour correctives de PHP 8.5 publiées par FrankenPHP.
+- **Environnement Docker** : les images de compilation et d'exécution utilisent FrankenPHP 1.14.2 sur Debian Trixie et suivent les mises à jour correctives de PHP 8.6.
+- **Dépendances** : mise à jour des paquets Composer et npm, notamment Neuron AI, Slim, Symfony, Vue et Vite. Rector cible désormais PHP 8.6 et ses règles de modernisation ont été appliquées au code serveur.
 
 ### Fixed
 - **Historique du chat** : les messages marqués comme internes restent masqués, y compris dans les anciennes conversations, sans dépendre des balises `[OC]`.
 - **Telegram** : les mentions littérales de `[OC]` ne sont plus supprimées des réponses ni des légendes.
-- **Image Docker** : la construction utilise désormais la version `6.3.0` de l'extension PHP Redis pour éviter l'erreur de compilation de la version `6.4.0`.
+- **Image Docker** : les extensions PHP Redis `6.4.0` et OpenTelemetry `1.5.0` sont compilées directement depuis leurs archives pour éviter l'échec de la construction en l'absence de la commande `pecl`.
 
 ### Migration
+- **PHP 8.6 minimum** : hors Docker, mettez à jour PHP avant de lancer `composer install`. Avec Docker, reconstruisez l'image et recréez les conteneurs applicatifs.
 - Aucune migration SQL. Avant de mettre à jour les workers, laisser se terminer les envois Telegram en cours : la reprise d'une réponse contenant `[OC]` pourrait renvoyer des fragments déjà livrés.
 
 ## [2.3.0] - 2026-12-02

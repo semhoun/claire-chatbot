@@ -17,8 +17,10 @@ use Psr\Log\LoggerInterface;
 
 class RagSearchTool extends Tool
 {
+    #[\Override]
     protected string $name = 'rag_search';
 
+    #[\Override]
     protected ?string $description = <<<'EOT'
 Search through the user's active RAG documents to find relevant information.
 Use this tool when the user asks a question that may be answered by the documents they have indexed (uploaded files, pasted text, or URLs).

@@ -16,7 +16,7 @@ trait StoppedTurnInput
     protected function requestMessages(AgentStartEvent $event, AgentResources $resources): array
     {
         $messages = $resources->history->getMessages();
-        $tail = $messages === [] ? null : $messages[array_key_last($messages)];
+        $tail = $messages === [] ? null : array_last($messages);
         if ($tail === null || $tail instanceof ToolCallMessage
             || $tail->getMetadata('generation_stopped') !== true) {
             return parent::requestMessages($event, $resources);

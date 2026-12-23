@@ -37,7 +37,7 @@ final readonly class ResourceSessionValidator
         }
 
         $record = $this->store->read($this->config->namespace, $token->sessionId);
-        if ($record === null || ! hash_equals($record->verificationSecret, $token->verificationSecret)) {
+        if (!$record instanceof \Semhoun\SlimSession\SessionRecord || ! hash_equals($record->verificationSecret, $token->verificationSecret)) {
             return null;
         }
 
@@ -61,7 +61,7 @@ final readonly class ResourceSessionValidator
         }
 
         $record = $this->store->read($this->config->namespace, $id);
-        if ($record === null || $record->schemaVersion !== 2 || $record->isExpired($this->clock->now()->getTimestamp())
+        if (!$record instanceof \Semhoun\SlimSession\SessionRecord || $record->schemaVersion !== 2 || $record->isExpired($this->clock->now()->getTimestamp())
             || ($record->data['claire'][Auth::AUTHENTICATED] ?? null) !== true
             || ! is_string($identity['userId'] ?? null) || $identity['userId'] === '' || $identity['userId'] === '0'
             || ($record->data['claire'][Auth::USERID] ?? null) !== $identity['userId']) {
@@ -74,7 +74,7 @@ final readonly class ResourceSessionValidator
     public function expiresAt(string $id): ?int
     {
         $record = $this->store->read($this->config->namespace, $id);
-        if ($record === null) {
+        if (!$record instanceof \Semhoun\SlimSession\SessionRecord) {
             return null;
         }
         $expires = min($record->idleExpiresAt, $record->absoluteExpiresAt);

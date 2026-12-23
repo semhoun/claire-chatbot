@@ -152,8 +152,8 @@ final readonly class TelegramAudioService
             rewind($stream);
 
             $result = $this->telegramBotApi->sendVoice(
-                chatId: $telegramChatId,
                 voice: new InputFile($stream, 'claire.ogg'),
+                chatId: $telegramChatId,
             );
             if ($result instanceof FailResult) {
                 throw new RuntimeException('Telegram rejected the generated voice');

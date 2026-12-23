@@ -2,9 +2,9 @@
 
 ## Project Overview
 
-Claire is a PHP 8.5+ AI agent chatbot built with Slim 4, Doctrine ORM, Neuron AI, Vue 3, TypeScript, and Vite. It provides a web interface and API for interacting with LLMs via an OpenAI-compatible interface.
+Claire is a PHP 8.6+ AI agent chatbot built with Slim 4, Doctrine ORM, Neuron AI, Vue 3, TypeScript, and Vite. It provides a web interface and API for interacting with LLMs via an OpenAI-compatible interface.
 
-The project runs with PHP 8.5, Nginx, and Redis via Docker Compose. The deployment template in `docker/compose.yml` defaults to SQLite, with optional MariaDB; the root `compose.yml` is environment-specific development configuration using MySQL/MariaDB and external networks.
+The project runs with PHP 8.6, FrankenPHP/Caddy, and Redis via Docker Compose. The deployment template in `docker/compose.yml` defaults to SQLite, with optional MariaDB; the root `compose.yml` is environment-specific development configuration using MySQL/MariaDB and external networks.
 
 ## Display Modes
 
@@ -71,7 +71,7 @@ npm run dev                       # Start Vite development server
 npm run build                     # Type-check and build normal + embed bundles
 npm test                          # Run Vitest frontend tests
 
-# Code quality - Rector (PHP 8.4 modernization)
+# Code quality - Rector (PHP 8.6 modernization)
 composer rector:check             # Dry-run to see proposed changes
 composer rector:fix               # Apply Rector fixes
 
@@ -131,7 +131,7 @@ For deployment, configure `docker/compose.yml` and use `docker compose -f docker
 - The public interface is available at `https://claire.dune.tf`; authentication may limit tests to the SSO screen.
 
 ### PHP Standards
-- **PHP Version**: 8.5+ with strict typing (`declare(strict_types=1);`)
+- **PHP Version**: 8.6+ with strict typing (`declare(strict_types=1);`)
 - **Line Length**: 80 chars soft limit, 120 chars absolute limit (comments excluded); project convention, not enforced by the currently disabled Insights line-length sniff
 - **File Ending**: Unix line endings (LF); pre-commit normalizes PHP/CSS/JS/HTML/Twig files, but does not currently include TS/Vue files
 - **Quality Gates**: min-quality 90%, min-architecture 80%, min-style 96%
@@ -169,7 +169,7 @@ use App\Entity\ChatHistory;
 ### Type Declarations
 - Always use explicit return types
 - Use union types where appropriate (`string|null`)
-- Use modern PHP features, including constructor property promotion, match expressions, and named arguments; Rector currently targets PHP 8.4 modernization while the runtime requires PHP 8.5+
+- Use modern PHP features, including constructor property promotion, match expressions, and named arguments; Rector targets PHP 8.6
 - Prefer readonly classes where appropriate; their instance properties are implicitly readonly
 - Document complex array shapes with PHPDoc:
   ```php

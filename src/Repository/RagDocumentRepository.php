@@ -18,7 +18,7 @@ class RagDocumentRepository extends EntityRepository
         return $this->createQueryBuilder('r')
             ->where('IDENTITY(r.user) = :userId')
             ->setParameter('userId', $userId)
-            ->orderBy('r.createdAt', 'DESC')
+            ->orderBy('r.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -31,7 +31,7 @@ class RagDocumentRepository extends EntityRepository
             ->andWhere('r.isActive = :active')
             ->setParameter('userId', $userId)
             ->setParameter('active', true)
-            ->orderBy('r.createdAt', 'DESC')
+            ->orderBy('r.createdAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }

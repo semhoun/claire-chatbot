@@ -54,7 +54,7 @@ class ChatHistoryRepository extends EntityRepository
             ->where('h.user = :user')
             ->andWhere('h.displayMessagesCount > ' . self::MIN_MESSAGES)
             ->setParameter('user', $user)
-            ->orderBy('h.updatedAt', 'DESC')
+            ->orderBy('h.updatedAt', \SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -70,7 +70,7 @@ class ChatHistoryRepository extends EntityRepository
             ->where('h.user = :user')
             ->andWhere('h.displayMessagesCount > ' . self::MIN_MESSAGES)
             ->setParameter('user', $user)
-            ->orderBy('h.updatedAt', 'DESC')
+            ->orderBy('h.updatedAt', \SortDirection::Descending)
             ->setMaxResults(1)
             ->getQuery()
             ->getOneOrNullResult();

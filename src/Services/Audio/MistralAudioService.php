@@ -176,7 +176,7 @@ final readonly class MistralAudioService implements AudioServiceInterface
         }
 
         $model = $this->speechModel();
-        if ($emotion !== null && $this->settings->get('audio.chatEmotionEnabled', false) === true
+        if ($emotion instanceof \App\Services\Audio\SpeechEmotion && $this->settings->get('audio.chatEmotionEnabled', false) === true
             && SpeechEmotion::supports($model, $voice)
         ) {
             $input = $emotion->prefix() . $input;

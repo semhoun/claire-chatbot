@@ -18,6 +18,7 @@ use Throwable;
 
 class TextToSpeechTool extends Tool implements MessagePostProcessorInterface
 {
+    #[\Override]
     protected string $name = 'generate_speech';
 
     public function __construct(

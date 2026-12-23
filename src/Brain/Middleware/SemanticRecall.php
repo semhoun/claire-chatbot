@@ -97,7 +97,7 @@ final class SemanticRecall implements AIProviderInterface
             if ($last instanceof UserMessage && ! $last instanceof ToolResultMessage
                 && $last->getMetadata('message_type') !== 'out_of_context') {
                 $this->messageId = $last->getId();
-                if ($this->recall !== null && is_string($query) && trim($query) !== '') {
+                if ($this->recall instanceof \Closure && is_string($query) && trim($query) !== '') {
                     try {
                         $this->context = ($this->recall)($query);
                     } catch (Throwable $throwable) {

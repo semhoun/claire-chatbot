@@ -215,7 +215,7 @@ final readonly class SemanticMemoryRegistry
      */
     public function pending(int $limit = 100): array
     {
-        $limit = max(1, min(1000, $limit));
+        $limit = clamp($limit, 1, 1000);
         $candidates = $this->connection->fetchAllAssociative(
             "SELECT id, user_id, updated_at FROM semantic_memory_excerpt WHERE status = 'pending'"
             . ' ORDER BY updated_at, id LIMIT ' . $limit,
@@ -269,7 +269,7 @@ final readonly class SemanticMemoryRegistry
     {
         return $this->connection->fetchFirstColumn(
             'SELECT user_id FROM semantic_memory_preference WHERE purge_pending = 1 ORDER BY user_id LIMIT '
-            . max(1, min(1000, $limit)),
+            . clamp($limit, 1, 1000),
         );
     }
 
@@ -283,7 +283,7 @@ final readonly class SemanticMemoryRegistry
             . 'SELECT 1 FROM semantic_memory_excerpt e WHERE e.user_id = p.user_id'
             . ' AND ' . $this->exactIdentity('e.user_id', 'p.user_id')
             . " AND (e.status <> 'invalid' OR e.content <> '' OR e.source_ids <> '[]')))"
-            . ' ORDER BY p.user_id LIMIT ' . max(1, min(1000, $limit)),
+            . ' ORDER BY p.user_id LIMIT ' . clamp($limit, 1, 1000),
         );
     }
 

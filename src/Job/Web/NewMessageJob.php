@@ -573,7 +573,7 @@ final class NewMessageJob implements QueueDoer
                 return;
             }
             try {
-                if ($this->queueDispatcher === null) {
+                if (!$this->queueDispatcher instanceof \App\Services\Queue\QueueDispatcherInterface) {
                     throw new \RuntimeException('Audio queue dispatcher is unavailable');
                 }
                 $this->queueDispatcher->dispatch(QueueAudioJob::class, [

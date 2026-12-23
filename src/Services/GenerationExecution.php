@@ -197,7 +197,7 @@ final class GenerationExecution
         }
 
         if ($this->generationStopToken->isRequested() && $messages !== []) {
-            $last = $messages[array_key_last($messages)];
+            $last = array_last($messages);
             $last->addMetadata('generation_stopped', true);
             if ($this->partialCalls !== []) {
                 // Partial JSON is not a model-ready call. Keep an explicit audit

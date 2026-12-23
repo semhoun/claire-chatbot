@@ -33,9 +33,9 @@ final class HttpSession implements SessionManagerInterface
         return $this->context->record()?->id ?? '';
     }
 
-    public function getStorageAsArray(): ?array
+    public function getStorageAsArray(): array
     {
-        return $this->all();
+        return $this->values;
     }
 
     public function all(): array
@@ -94,7 +94,7 @@ final class HttpSession implements SessionManagerInterface
     public function expiresAt(): ?int
     {
         $record = $this->context->record();
-        return $record === null ? null : min($record->idleExpiresAt, $record->absoluteExpiresAt);
+        return $record instanceof \Semhoun\SlimSession\SessionRecord ? min($record->idleExpiresAt, $record->absoluteExpiresAt) : null;
     }
 
     public function saveAndClose(): void

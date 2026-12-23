@@ -17,8 +17,10 @@ use NeuronAI\Tools\ToolProperty;
 
 class PdfGeneratorTool extends Tool implements MessagePostProcessorInterface
 {
+    #[\Override]
     protected string $name = 'generate_pdf';
 
+    #[\Override]
     protected ?string $description = <<<'EOT'
 Generates a PDF document from HTML or Markdown content. The generated PDF will be sent to the user.
 Use this tool whenever the user requests or needs a PDF document, report, or printable output.

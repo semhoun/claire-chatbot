@@ -49,7 +49,7 @@ class RagUrlTransport
             CURLOPT_RESOLVE => filter_var($host, FILTER_VALIDATE_IP)
                 ? []
                 : [sprintf('%s:%d:%s', $host, $port, $pinnedIp)],
-            CURLOPT_CONNECTTIMEOUT_MS => min(5000, max(1, (int) ($timeout * 1000))),
+            CURLOPT_CONNECTTIMEOUT_MS => clamp((int) ($timeout * 1000), 1, 5000),
             CURLOPT_TIMEOUT_MS => max(1, (int) ($timeout * 1000)),
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,

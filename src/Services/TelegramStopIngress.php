@@ -205,8 +205,8 @@ final readonly class TelegramStopIngress
                     ? 'Arret demande. Un outil deja lance peut terminer.'
                     : 'Aucune generation active a arreter.';
                 $sent = $this->telegramBotApi->sendMessage(
-                    chatId: $message->chat->id,
                     text: $notice,
+                    chatId: $message->chat->id,
                     messageThreadId: $message->messageThreadId
                 );
                 if ($sent instanceof FailResult) {
