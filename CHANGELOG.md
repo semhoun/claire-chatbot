@@ -17,6 +17,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ### Fixed
 - **Historique du chat** : les messages marqués comme internes restent masqués, y compris dans les anciennes conversations, sans dépendre des balises `[OC]`.
 - **Telegram** : les mentions littérales de `[OC]` ne sont plus supprimées des réponses ni des légendes.
+- **Image Docker** : la construction utilise désormais la version `6.3.0` de l'extension PHP Redis pour éviter l'erreur de compilation de la version `6.4.0`.
 
 ### Migration
 - Aucune migration SQL. Avant de mettre à jour les workers, laisser se terminer les envois Telegram en cours : la reprise d'une réponse contenant `[OC]` pourrait renvoyer des fragments déjà livrés.

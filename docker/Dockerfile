@@ -68,7 +68,7 @@ RUN apt-get update \
         pdo_mysql \
         pdo_pgsql \
         pdo_sqlite \
-        redis \
+        redis-6.3.0 \
         sodium \
         xsl \
         zip \
