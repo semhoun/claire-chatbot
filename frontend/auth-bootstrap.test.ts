@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { completeAuthCallback, loadNormalBootstrap } from './services/page-bootstrap'
 import { SESSION_KEY } from './services/session-client'
 import PublicApp from './components/PublicApp.vue'
+import { ping } from './services/connection'
 
 const theme = { preset: 'light', tokens: { '--claire-accent': '#005c9f' }, variants: { controls: 'solid', effects: 'none' } }
 const config = { mode: 'normal', threadId: 'thread', sessionId: 'tab', brainInfo: { name: 'Claire', description: '', avatar: '', theme }, brains: [] }
@@ -19,9 +20,54 @@ function status(authenticated = true, credential?: string): Response {
 }
 
 beforeEach(() => { sessionStorage.clear(); window.history.replaceState({}, '', '/') })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear() })
 
 describe('normal server-backed authentication bootstrap', () => {
+  it('diagnoses a disconnected shell anonymously and retries bootstrap on demand', async () => {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: 'opaque' }))
+    const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce(status()).mockResolvedValueOnce(Response.json(config))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(PublicApp, { props: { data: { page: 'app', baseUrl: '/chat/' } }, global: { stubs: { ClaireApp: true } } })
+    await flushPromises()
+    expect(fetchMock.mock.calls[1][0]).toBe(`${location.origin}/chat/ping`)
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'omit', cache: 'no-store', redirect: 'manual' })
+    expect(fetchMock.mock.calls[1][1].headers).toBeUndefined()
+    expect(wrapper.text()).toContain('Impossible de joindre Claire. Vérifiez votre connexion, puis réessayez.')
+    expect(wrapper.text()).not.toContain('500')
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('claire-app-stub').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each([new Response('pong', { status: 503 }), new Response('<html>login</html>'),
+    Object.defineProperty(new Response('pong'), 'redirected', { value: true })])('rejects unexpected ping responses %#', async response => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+    expect(await ping('')).toBe('unexpected')
+  })
+
+  it('shares the five-second deadline through body reading and releases it afterwards', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn().mockResolvedValueOnce({ status: 200, text: () => new Promise(() => {}) }).mockResolvedValueOnce(new Response('pong'))
+    vi.stubGlobal('fetch', fetchMock)
+    const pending = ping('')
+    expect(ping('/')).toBe(pending)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await pending).toBe('unreachable')
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(await ping('')).toBe('reachable')
+  })
+
+  it.each([new Response('', { status: 503 }), new Response('invalid JSON'), new DOMException('cancelled', 'AbortError')])('does not probe application errors or cancellation %#', async result => {
+    const fetchMock = vi.fn(async () => { if (result instanceof DOMException) throw result; return result })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(PublicApp, { props: { data: { page: 'app', baseUrl: '' } } })
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
   it('checks status before bootstrap and transfers authoritative theme and deadlines', async () => {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: 'opaque' }))
     const fetchMock = vi.fn().mockResolvedValueOnce(status()).mockResolvedValueOnce(Response.json({ ...config, layoutMode: 'compact' }))

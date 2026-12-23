@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { readTokensFromUrl } from '../bootstrap'
+import { connectionMessage, ping, TransportError } from '../services/connection'
 import { completeAuthCallback, loadNormalBootstrap } from '../services/page-bootstrap'
 import type { ClaireBootstrap, PageData } from '../types'
 import ClaireApp from './ClaireApp.vue'
@@ -15,8 +16,10 @@ let destroyed = false
 const lifecycle = new AbortController()
 onBeforeUnmount(() => { destroyed = true; lifecycle.abort() })
 
-onMounted(async () => {
-  if (error.value) return
+async function load() {
+  if (props.data.page === 'error') return
+  error.value = null
+  loading.value = true
   try {
     if (props.data.page === 'callback') {
       const target = await completeAuthCallback(props.data, lifecycle.signal)
@@ -26,18 +29,24 @@ onMounted(async () => {
     const loaded = await loadNormalBootstrap(safeBase, readTokensFromUrl().sessionToken, lifecycle.signal)
     if (destroyed) return
     config.value = loaded
-  } catch {
-    if (!destroyed) error.value = { page: 'error', baseUrl: safeBase, code: 500, title: 'Impossible de charger Claire. Veuillez réessayer.' }
+  } catch (cause) {
+    if (destroyed) return
+    const network = props.data.page === 'app' && cause instanceof TransportError
+    const message = network ? connectionMessage(await ping(safeBase)) : ''
+    if (!destroyed) error.value = { page: 'error', baseUrl: safeBase, code: network ? undefined : 500,
+      title: message || 'Impossible de charger Claire. Veuillez réessayer.' }
   } finally { if (!destroyed) loading.value = false }
-})
+}
+onMounted(load)
 </script>
 
 <template>
   <ClaireApp v-if="config" :config="config" />
   <div v-else class="claire-app-base"><main class="welcome-page" :style="{ backgroundImage: `url(${safeBase}/image/background.png)` }">
     <section v-if="error" class="claire-error-panel">
-      <h1 class="claire-error-title">{{ error.code }}</h1><p class="claire-error-subtitle">{{ error.title }}</p>
-      <a :href="`${safeBase}/`" class="claire-error-btn">Retour à l’accueil</a>
+      <h1 v-if="error.code" class="claire-error-title">{{ error.code }}</h1><p class="claire-error-subtitle">{{ error.title }}</p>
+      <button v-if="data.page === 'app'" type="button" class="claire-error-btn" @click="load">Réessayer</button>
+      <a v-else :href="`${safeBase}/`" class="claire-error-btn">Retour à l’accueil</a>
       <div v-if="error.details" class="claire-error-debug"><h3>Détails</h3><dl><template v-for="(value, key) in error.details" :key="key"><dt>{{ key }}</dt><dd><pre>{{ value }}</pre></dd></template></dl></div>
     </section>
     <section v-else-if="loading" id="claire-auth-status" class="claire-panel claire-is-centered" role="status"><div class="claire-spinner" /><h1>Connexion en cours...</h1><p>Redirection automatique</p></section>

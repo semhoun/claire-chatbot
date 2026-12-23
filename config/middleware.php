@@ -6,6 +6,7 @@ use App\Middleware\AuthMiddleware;
 use App\Middleware\BaseUrlMiddleware;
 use App\Middleware\CorsMiddleware;
 use App\Middleware\HttpSessionMiddleware;
+use App\Middleware\PingMiddleware;
 use App\Renderer\HtmlErrorRenderer;
 use App\Renderer\JsonErrorRenderer;
 use App\Services\Settings;
@@ -28,6 +29,8 @@ return static function (App $app): void {
     $app->add(BaseUrlMiddleware::class);
     $app->add(new ProxyDetection());
     $app->add(CorsMiddleware::class);
+    // Answer before sessions and before CORS rewrites Cache-Control.
+    $app->add(PingMiddleware::class);
 
     // Telegram webhook needs to bypass some middlewares if they are too restrictive (like OIDC)
     // But usually OIDC is only on specific routes or handled via session

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
 import { SessionClient, SessionHttpError } from '../services/session-client'
+import { connectionMessage, ping, TransportError } from '../services/connection'
 import { protectAudio } from '../services/protected-audio'
 import { BrowserAudio } from '../services/browser-audio'
 import type { AudioDictationMode, ChatMessage, ClaireBootstrap, SseUpdate, Theme } from '../types'
@@ -221,6 +222,39 @@ function captureContext(): () => boolean {
     && thread === threadId.value && session === sessionId.value
 }
 
+const connectionNotice = ref('')
+const uncertain = 'La réception du message n’est pas confirmée.'
+let recovery = 0
+let admissionTimer: number | undefined
+let awaitingAdmission: string | null = null
+
+function recovered(): void {
+  recovery++
+  connectionNotice.value = ''
+}
+
+function endAdmission(id: string | null): void {
+  if (awaitingAdmission !== id) return
+  window.clearTimeout(admissionTimer)
+  awaitingAdmission = null
+  recovered()
+}
+
+async function diagnose(reason: 'stream' | 'slow' | 'lost', id?: string): Promise<void> {
+  if (props.config.mode !== 'normal') return
+  const before = recovery
+  const result = await ping(props.config.baseUrl)
+  if (destroyed || before !== recovery || (id && awaitingAdmission !== id)) return
+  if (reason === 'stream') {
+    if (!awaitingAdmission) connectionNotice.value = connectionMessage(result) || 'Connexion interrompue. Reconnexion en cours…'
+  } else if (reason === 'slow') {
+    if (result === 'unreachable') connectionNotice.value = `Impossible de joindre Claire pour le moment. ${uncertain}`
+    if (result === 'unexpected') connectionNotice.value = `${connectionMessage(result)} ${uncertain}`
+  } else {
+    connectionNotice.value = `${connectionMessage(result)} ${uncertain}`.trim()
+  }
+}
+
 function resetAudio(): void {
   for (const entry of chatMessages.value) {
     if (entry.id) invalidAudio.add(entry.id)
@@ -242,6 +276,7 @@ function resetAudio(): void {
 }
 
 function beginNavigation(): void {
+  endAdmission(awaitingAdmission)
   pendingMessages.clear()
   terminalSubmissions.clear()
   rolledBackSubmissions.clear()
@@ -466,10 +501,17 @@ async function connectStream(): Promise<void> {
     }
     source.onerror = () => {
       if (!current() || eventSource !== source) return
+      void diagnose('stream')
       retry()
     }
-    source.onopen = () => { if (current() && eventSource === source) reconnectDelay = 1500 }
+    source.onopen = () => {
+      if (!current() || eventSource !== source) return
+      reconnectDelay = 1500
+      recovered()
+    }
   } catch (error) {
+    if (current() && error instanceof TransportError) void diagnose('stream')
+    if (current() && error instanceof SessionHttpError) recovered()
     if (error instanceof SessionHttpError && [401, 403, 409, 503].includes(error.status)) {
       if (current()) {
         streamState.value = 'unavailable'
@@ -501,6 +543,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     || (update.messageId && terminalMessages.has(update.messageId)))) return
   const pending = update.submissionId ? pendingMessages.get(update.submissionId) : undefined
   if (pending?.messageId && update.messageId && pending.messageId !== update.messageId) return
+  if (pending && update.submissionId) endAdmission(update.submissionId)
   const correlatedRunning = type === 'chat.snapshot' && update.responding === true
     && update.turnStatus === 'running' && update.messageId === update.activeMessageId
     && pending?.messageId !== undefined && pending.messageId === update.messageId
@@ -545,6 +588,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     // Queued/running snapshots can precede persistence of the submitted user turn.
     for (const [id, pending] of pendingMessages) {
       if (messages.some(entry => entry.sent && (entry.id === id || entry.submissionId === id))) {
+        endAdmission(id)
         pending.persisted = true
         continue
       }
@@ -759,6 +803,7 @@ async function resolvePendingTurns(): Promise<void> {
       const result = await response.json() as SseUpdate
       if (!current()) return
       if (result.submissionId !== id || result.threadId !== threadId.value) continue
+      endAdmission(id)
       if (settleTurn(result)) void connectStream()
     }
   } catch { /* A later snapshot retries unresolved outcomes without resending. */ }
@@ -960,9 +1005,18 @@ async function submitMessage(): Promise<void> {
   data.set('sessionId', sessionId.value)
   for (const file of localFiles.value) data.append('upload_files[]', file)
   for (const file of storedFiles.value) data.append('file_ids[]', file.id)
+  if (props.config.mode === 'normal') {
+    endAdmission(awaitingAdmission)
+    awaitingAdmission = optimisticId
+  }
   try {
-    const response = await client.request('/brain/messages', { method: 'POST', body: data })
+    const response = await client.request('/brain/messages', { method: 'POST', body: data }, () => {
+      if (current() && awaitingAdmission === optimisticId) {
+        admissionTimer = window.setTimeout(() => void diagnose('slow', optimisticId), 10000)
+      }
+    })
     if (!current()) return
+    endAdmission(optimisticId)
     if (!response.ok) {
       if (response.status >= 400 && response.status < 500) {
         pendingMessages.delete(optimisticId)
@@ -992,8 +1046,15 @@ async function submitMessage(): Promise<void> {
     if (!current()) return
     console.error(error)
     if (terminalSubmissions.has(optimisticId)) return
+    const lost = error instanceof TransportError
+    if (lost) {
+      if (awaitingAdmission !== optimisticId) return
+      window.clearTimeout(admissionTimer)
+      connectionNotice.value = uncertain
+      void diagnose('lost', optimisticId)
+    } else endAdmission(optimisticId)
     if (activeMessageId.value === null) finishResponse()
-    notify('Le message n’a pas pu être envoyé.', 'error')
+    if (!lost) notify('Le message n’a pas pu être envoyé.', 'error')
     void resolvePendingTurns()
   }
 }
@@ -1308,6 +1369,7 @@ async function undoLastExchange(): Promise<void> {
     const payload = await response.json() as { messages?: ChatMessage[]; removedMessage?: string }
     if (!current()) return
     resetAudio()
+    endAdmission(awaitingAdmission)
     pendingMessages.clear()
     chatMessages.value = payload.messages ?? []
     if (typeof payload.removedMessage === 'string') {
@@ -1692,6 +1754,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   destroyed = true
+  window.clearTimeout(admissionTimer)
   setTextTransmitting(false)
   clearProtectedResources()
   eventSource?.close()
@@ -1907,7 +1970,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div v-if="busy || modalBusy || transcribing" class="claire-global-action-indicator claire-is-requesting" role="status"><div class="claire-global-action-indicator__pill"><span class="claire-global-action-indicator__spinner"></span><span>{{ transcribing ? 'Transcription en cours...' : 'Action en cours...' }}</span></div></div>
-    <div v-if="!generationError && !failedDraft && notification" class="claire-is-visible" id="claire-history-tooltip-banner" :data-variant="notification.variant" role="status">{{ notification.text }}</div>
+    <div v-if="!generationError && !failedDraft && (notification || connectionNotice)" class="claire-is-visible" id="claire-history-tooltip-banner" :data-variant="notification?.variant ?? 'error'" role="status">{{ notification?.text || connectionNotice }}</div>
     <div v-if="lightboxUrl" ref="lightboxElement" class="claire-image-lightbox claire-is-open" role="dialog" aria-modal="true" aria-label="Image agrandie" tabindex="-1" @click="lightboxUrl = null"><div class="claire-image-lightbox__backdrop"></div><div class="claire-image-lightbox__content"><button class="claire-image-lightbox__close" type="button" aria-label="Fermer l’image agrandie" @click.stop="lightboxUrl = null"><ClaireIcon name="close" /></button><img class="claire-image-lightbox__img" :src="lightboxUrl" alt="Image agrandie"></div></div>
   </div>
 </template>

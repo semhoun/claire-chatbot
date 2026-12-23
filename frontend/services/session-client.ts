@@ -1,3 +1,5 @@
+import { fetchWithTransportError } from './connection'
+
 export const SESSION_KEY = 'claire.session.v2'
 const AUTH_HEADER = 'X-Claire-Auth'
 const TOKEN_HEADER = 'X-Claire-Token'
@@ -93,7 +95,7 @@ export class SessionClient {
     this.requests.add(controller)
     const pending = (async () => {
       try {
-        const response = await window.fetch(url.toString(), {
+        const response = await fetchWithTransportError(url.toString(), {
           method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
           headers: { Accept: 'application/json', 'X-Claire-Remember': '1',
             ...(logoutToken ? { [AUTH_HEADER]: `Bearer ${logoutToken}` } : {}) }, signal: controller.signal,
@@ -169,7 +171,7 @@ export class SessionClient {
     return response
   }
 
-  public async request(path: string, init: RequestInit = {}): Promise<Response> {
+  public async request(path: string, init: RequestInit = {}, onDispatch?: () => void): Promise<Response> {
     if (this.loggingOut) throw new DOMException('Logout pending', 'AbortError')
     if (path === '/auth/refresh') {
       if (this.refreshing) return this.refreshing
@@ -177,10 +179,10 @@ export class SessionClient {
       this.refreshing = pending
       try { return await pending } finally { if (this.refreshing === pending) this.refreshing = null }
     }
-    return this.queueRequest(path, init)
+    return this.queueRequest(path, init, onDispatch)
   }
 
-  private async queueRequest(path: string, init: RequestInit): Promise<Response> {
+  private async queueRequest(path: string, init: RequestInit, onDispatch?: () => void): Promise<Response> {
     if (path === '/auth/refresh' || (path.startsWith('/config/') && init.method === 'POST')) {
       const generation = this.generation
       const pending = this.authQueue.then(async () => {
@@ -196,7 +198,7 @@ export class SessionClient {
       this.authQueue = pending.catch(() => {})
       return pending
     }
-    return this.performRequest(path, init)
+    return this.performRequest(path, init, false, true, onDispatch)
   }
 
   public async stopGeneration(threadId: string, generationId: string): Promise<string> {
@@ -213,7 +215,7 @@ export class SessionClient {
     return result.status
   }
 
-  private async performRequest(path: string, init: RequestInit, authUpdate = false, capture = true): Promise<Response> {
+  private async performRequest(path: string, init: RequestInit, authUpdate = false, capture = true, onDispatch?: () => void): Promise<Response> {
     if (this.destroyed) throw new DOMException('Session destroyed', 'AbortError')
     if (this.loggingOut) throw new DOMException('Logout pending', 'AbortError')
     this.getSessionToken()
@@ -239,7 +241,9 @@ export class SessionClient {
       headers.delete(AUTH_HEADER)
       if (token !== null) headers.set(AUTH_HEADER, `Bearer ${token}`)
       controller.signal.throwIfAborted()
-      const response = await window.fetch(url.toString(), {
+      const send = this.normalMode ? fetchWithTransportError : window.fetch.bind(window)
+      onDispatch?.()
+      const response = await send(url.toString(), {
         ...init, headers, signal: controller.signal, redirect: 'error', credentials: 'omit',
       })
       controller.signal.throwIfAborted()

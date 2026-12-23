@@ -106,6 +106,76 @@ function bootstrap(): ClaireBootstrap {
 }
 
 describe('embed public API', () => {
+  it.each(['fast', 'slow', 'pong', 'sse', 'lost', 'refused', 'embed'])('tracks admission independently of generation: %s', async scenario => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const paths: string[] = []
+    let id = ''
+    let admit!: (response: Response) => void
+    let reject!: (error: Error) => void
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const path = new URL(input).pathname
+      paths.push(path)
+      if (path === '/auth/resource-token') return new Response(capability())
+      if (path === '/brain/messages') {
+        id = String((init!.body as FormData).get('submissionId'))
+        return new Promise<Response>((resolve, fail) => { admit = resolve; reject = fail })
+      }
+      if (path === '/ping') return scenario === 'pong' ? new Response('pong') : new Promise<Response>(() => {})
+      if (path.startsWith('/brain/turn/')) return new Response(null, { status: 404 })
+      return new Response('0')
+    }))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), mode: scenario === 'embed' ? 'embed' : 'normal', baseUrl: location.origin } } })
+    try {
+      await flushPromises()
+      await wrapper.get('textarea').setValue('Draft')
+      await wrapper.get('form#claire-brain-chat').trigger('submit')
+      await vi.advanceTimersByTimeAsync(9999)
+      expect(paths).not.toContain('/ping')
+      const confirmation = { submissionId: id, messageId: 'generation' }
+      if (scenario === 'fast') admit(Response.json(confirmation))
+      if (scenario === 'refused') admit(new Response(null, { status: 503 }))
+      await vi.advanceTimersByTimeAsync(1)
+      if (scenario === 'sse') FakeEventSource.instances[0].emit('chat.assistant.start', confirmation)
+      if (scenario === 'lost' || scenario === 'embed') {
+        reject(new TypeError('lost'))
+        await flushPromises()
+        expect(paths).toContain(`/brain/turn/${id}`)
+        expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('Draft')
+      }
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(paths.filter(path => path === '/ping')).toHaveLength(['fast', 'refused', 'embed'].includes(scenario) ? 0 : 1)
+      expect(paths.filter(path => path === '/brain/messages')).toHaveLength(1)
+      if (scenario === 'slow') {
+        expect(wrapper.text()).toContain('Impossible de joindre Claire pour le moment. La réception du message n’est pas confirmée.')
+        admit(Response.json(confirmation))
+        await flushPromises()
+      }
+      if (scenario === 'lost') expect(wrapper.text()).toContain('Vérifiez votre connexion')
+      else expect(wrapper.text()).not.toContain('réception du message')
+    } finally { wrapper.unmount() }
+  })
+
+  it('clears the network notice when the stream reopens', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const path = new URL(input).pathname
+      if (path === '/ping') throw new TypeError('offline')
+      return new Response(path === '/auth/resource-token' ? capability() : '0')
+    }))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), mode: 'normal', baseUrl: location.origin } } })
+    try {
+      await flushPromises()
+      FakeEventSource.instances[0].onerror?.()
+      await flushPromises()
+      expect(wrapper.text()).toContain('Impossible de joindre Claire')
+      await vi.advanceTimersByTimeAsync(1500)
+      FakeEventSource.instances[1].onopen?.()
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('Impossible de joindre Claire')
+    } finally { wrapper.unmount() }
+  })
+
   it.each(['normal', 'embed'] as const)('shows initial stream loading until the first snapshot in %s mode', async mode => {
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
       new URL(input).pathname === '/auth/resource-token' ? capability() : '0',

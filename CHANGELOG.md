@@ -7,6 +7,9 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+### Added
+- **Connexion au chat** : dans le navigateur et la PWA, Claire distingue les problèmes de connexion des erreurs du serveur et propose de réessayer si le chargement échoue. Si la réception d'un message reste incertaine après 10 secondes, Claire vérifie la connexion sans interrompre l'envoi ni renvoyer le message.
+
 ### Changed
 - **Mémoire de conversation** : Claire transmet la mémoire longue durée au modèle comme contexte, séparément des consignes système, sans l'ajouter à l'historique des messages.
 - **Environnement Docker** : les images de compilation et d'exécution passent à FrankenPHP 1.14.2 sur Debian Trixie et suivent les mises à jour correctives de PHP 8.5 publiées par FrankenPHP.
