@@ -36,7 +36,7 @@ Le projet utilise PHP 8.6, Slim 4 et Neuron AI côté serveur, Vue 3 et TypeScri
 | Domaine | Ce que propose Claire |
 | --- | --- |
 | Conversations | Réponses en streaming SSE, arrêt coopératif, rendu Markdown et code, historique, reprise de conversation et suppression du dernier échange. |
-| Agents | Claire et Einstein intégrés ; ajout d'agents YAML sans modifier le code. |
+| Assistants | Profils polyvalents ou documentaires, tous modifiables depuis l’administration. |
 | Apparence | Six thèmes, personnalisation par agent et composants partagés entre interface normale et widget. |
 | Documents | Pièces jointes et recherche augmentée par documents personnels : fichiers, texte collé et URL. |
 | Mémoire | Résumé automatique du contexte court, synthèse durable et rappel sémantique facultatifs entre les conversations. |
@@ -115,7 +115,6 @@ Ouvrez ensuite votre URL publique et connectez-vous avec le SSO. `GET /health` r
 | Volume du modèle | Chemin dans le service | Contenu |
 | --- | --- | --- |
 | `claire-data` | `/opt/data` dans Claire | Base SQLite, fichiers et données RAG. |
-| `claire-addons` | `/opt/addons` dans Claire | Agents YAML et workflows ComfyUI. |
 | `claire-redis` | `/data` dans Redis | Queue, états de génération et autres données Redis persistantes. |
 
 Redis n'est pas un simple cache jetable. Conservez sa persistance AOF et la politique `maxmemory-policy noeviction` du modèle. Ne lancez pas `docker compose down -v` pour une mise à jour ordinaire : cette option supprime les volumes.
@@ -141,6 +140,9 @@ Les fichiers [`config/settings/`](config/settings/) constituent la référence d
 | `OPENID_CLIENT_ID` | Identifiant du client OIDC, obligatoire. |
 | `OPENID_CLIENT_SECRET` | Secret du client, selon le fournisseur. |
 | `OPENID_ACCESS_TOKEN_CLIENT_IDS` | Clients émetteurs autorisés pour l'échange de jetons d'accès SSO. Voir la [configuration OIDC](config/settings/oidc.php). |
+| `OPENID_ADMIN_GROUP` | Identifiant exact du groupe administrateur des addons. Vide par défaut : aucun administrateur. |
+| `OPENID_GROUPS_CLAIM` | Nom du claim dans l'ID token, `groups` par défaut. |
+| `OPENID_GROUPS_SCOPE` | Scope supplémentaire si nécessaire pour obtenir ce claim. |
 | `SESSION_JWT_SECRET` | Secret de signature stable, au moins 32 caractères. |
 | Sessions HTTP | JWT et inactivité de 24 heures, limite absolue de sept jours dans `config/settings/session.php`. |
 | `SESSION_REFRESH_BEFORE_EXPIRE` | Fenêtre de renouvellement avant expiration, en secondes ; `3600` par défaut, de `1` à `86400`. |
@@ -157,7 +159,6 @@ Pour MySQL/MariaDB ou PostgreSQL, ajoutez `DATABASE_HOST`, `DATABASE_PORT`, `DAT
 | Variable | Usage / défaut |
 | --- | --- |
 | `DATA_PATH` | Répertoire des données ; `<dépôt>/var/data` hors image Docker. |
-| `ADDONS_PATH` | Répertoire des extensions ; `<dépôt>/var/addons` hors image Docker. |
 | `REDIS_HOST` | Hôte Redis, obligatoire et accessible aux processus web, SSE et workers. |
 | `REDIS_PORT` | `6379`. |
 | `REDIS_DATABASE` | `0`. |
@@ -240,7 +241,7 @@ La recherche web utilise séparément `SEARXNG_URL`. Elle ne remplace pas l'inde
 
 - **Voix** : dictez un message, choisissez une voix et activez la lecture automatique ou demandez la synthèse d'une réponse. La lecture dépend aussi des règles d'autoplay du navigateur.
 - **Fichiers audio** : l'outil `generate_speech` produit un MP3 conservé dans la conversation avec un lecteur protégé.
-- **Images** : activez ComfyUI et déployez des workflows YAML dans `<ADDONS_PATH>/comfyui`. Chaque fichier contient un `label` et un champ `workflow` avec le graphe JSON ComfyUI ; les modèles de workflow peuvent utiliser `{{PROMPT}}` et `{{SEED}}`. Utilisez un graphe complet adapté à votre instance, pas un simple fragment de nœuds.
+- **Images** : activez ComfyUI et renseignez le libellé et le graphe complet au format API dans l'administration. Placez `{{PROMPT}}` dans une entrée texte et éventuellement `{{SEED}}` sans guillemets dans une entrée numérique. La sauvegarde ne lance pas le graphe. Sans choix explicite, Claire utilise `COMFYUI_DEFAULT_WORKFLOW` s'il est actif, sinon le premier slug actif.
 - **PDF** : l'outil `generate_pdf` accepte HTML ou Markdown, plusieurs formats de page, orientations et marges. Les documents sont liés à la conversation ; `PDF_TEMP_DIR` doit être accessible en écriture aux workers.
 
 Pour les PDF personnalisés, privilégiez le HTML avec styles intégrés ou inline : couleurs, couvertures, encadrés, tableaux et typographie. Le moteur est **mPDF, pas un navigateur** : utilisez des blocs simples et du CSS d'impression plutôt que flexbox, grid ou JavaScript. Les marges nulles sont acceptées, mais chaque page doit conserver une surface imprimable positive.
@@ -263,26 +264,26 @@ Le manifeste public est disponible à `/manifest.webmanifest`, ou sous le chemin
 
 ## Cerveaux personnalisés (BrainRegistry)
 
-Un « cerveau » définit l'identité et les instructions d'un agent. Les agents PHP `claire` et `einstein` sont livrés avec le projet. Vos agents YAML sont déployés séparément, sans modification du registre PHP.
+Tous les profils, y compris Claire et Einstein, sont stockés en base et modifiables depuis le site principal. Les profils et les workflows ComfyUI sont communs à l’instance. Les préférences `/config` restent personnelles.
 
-### Créer un agent YAML
+| Mode | Comportement |
+|---|---|
+| Assistant polyvalent (`agent`) | Choisit ses outils selon la demande, y compris la recherche documentaire lorsqu’elle est disponible. |
+| Assistant documentaire (`rag`) | Recherche automatiquement les passages pertinents dans les documents actifs de l’utilisateur avant de répondre. |
 
-Ajoutez `coach.yaml` dans `/opt/addons/agents/` pour l'image Docker, ou dans `<ADDONS_PATH>/agents/` hors Docker. Le nom du fichier sans `.yaml` devient le slug `coach`.
+Les profils existants restent polyvalents. Changer de mode conserve le slug et l’historique. `DEFAULT_BRAIN` désigne le slug proposé aux nouveaux utilisateurs (`claire` par défaut). Pour retirer ce profil, choisissez d’abord un autre slug actif comme valeur par défaut.
 
-```yaml
-name: "Coach Personnel"
-description: "Un accompagnement concret pour avancer dans vos projets"
-theme: energy
-welcomes:
-  - "Quel objectif souhaitez-vous travailler aujourd'hui ?"
-  - "Commençons par une prochaine étape réalisable."
-instruction: |
-  Tu es un coach personnel bienveillant et pragmatique.
-  Aide la personne à clarifier son objectif, puis propose des actions concrètes.
-  Distingue les faits des hypothèses et adapte tes conseils à ses contraintes.
-```
+### Autoriser les administrateurs
 
-Le champ facultatif `avatar` accepte une chaîne représentant l'image de l'agent, par exemple une URL d'image ou une URL de données. Utilisez un slug distinct de ceux des agents intégrés. Sauvegardez vos fichiers privés séparément du dépôt : `local_data/addons/agents/` est ignoré par Git.
+Configurez le fournisseur pour inclure dans chaque nouvel **ID token** du site une liste JSON de chaînes, par exemple `"groups": ["/claire/admins"]` pour `OPENID_ADMIN_GROUP=/claire/admins`. La casse et le chemin complet comptent. Un claim absent ou invalide laisse l'accès au chat, sans administration. Les clients autorisés du widget et les jetons d'accès ne donnent aucun droit.
+
+Le droit expire au plus tard 15 minutes après l'émission du jeton et jamais après son expiration. Ni le renouvellement de session ni « se souvenir de moi » ne le prolongent. Repassez par le SSO et vérifiez votre brouillon avant de le soumettre manuellement. Un retrait du groupe est pris en compte à la prochaine preuve ; en cas de panne du fournisseur, aucun nouveau droit n'est accordé.
+
+### Créer et retirer un addon
+
+Choisissez un slug immuable et unique dans sa famille (lettre minuscule initiale puis lettres minuscules, chiffres, `_` ou `-`, 64 caractères au total). Pour un agent, indiquez le nom et l'instruction, puis éventuellement la description, l'avatar, les accueils et le thème. Réservez ce droit à des personnes de confiance : instructions et graphes affectent tous les utilisateurs.
+
+Désactivez un addon pour le retirer des choix. Les conversations et fichiers restent lisibles. Un choix devenu indisponible doit être remplacé explicitement. Les demandes en attente ne sont pas redirigées, même si le slug est recréé ; une exécution déjà commencée peut finir. La suppression exige la saisie du slug et refuse les références dans `account.params`, `telegram_session.session_data` ou les défauts configurés. En cas de conflit (`409`), corrigez ces références ou rechargez la version actuelle avant de réessayer.
 
 ### Choisir un thème
 
@@ -295,29 +296,21 @@ Le champ facultatif `avatar` accepte une chaîne représentant l'image de l'agen
 | `romantic` | Rouge et bordeaux, finition satinée. |
 | `dark` | Presque noir, accents bleus, fond uni. |
 
-Les six presets sont versionnés dans [`config/themes/`](config/themes/). Leur disponibilité n'implique pas la présence d'agents YAML supplémentaires.
+Les six presets sont versionnés dans [`config/themes/`](config/themes/).
 
-Le raccourci `theme: energy` sélectionne un preset. Pour personnaliser un agent, remplacez ce champ par un objet :
+Le raccourci `"energy"` sélectionne un preset. Pour personnaliser un agent, remplacez cette valeur par un objet :
 
-```yaml
-theme:
-  preset: light
-  tokens:
-    --claire-accent: "#005c9f"
-    --claire-focus-ring: "#005c9f"
-    --claire-bubble-radius: "14px"
-  variants:
-    controls: solid
-    effects: none
+```json
+{
+  "preset": "light",
+  "tokens": {"--claire-accent": "#005c9f", "--claire-bubble-radius": "14px"},
+  "variants": {"controls": "solid", "effects": "none"}
+}
 ```
 
-Les champs `preset`, `tokens` et `variants` sont optionnels. Des maps vides (`{}`) signifient « aucune surcharge ». Les clés sont sensibles à la casse et les valeurs des tokens doivent être des **chaînes YAML**, notamment les couleurs hexadécimales et les nombres.
+Les champs `preset`, `tokens` et `variants` sont optionnels. Les clés sont sensibles à la casse et les valeurs des tokens doivent être des chaînes. L'administration refuse les surcharges incompatibles avec le contrat.
 
-Un agent PHP implémentant `BrainAvatar` hérite de `THEME = 'cyberpunk'`. Il peut choisir un autre preset, comme Einstein :
-
-```php
-public const string THEME = 'neon';
-```
+Le thème est modifiable indépendamment du mode de l’assistant.
 
 ### Résolution et sécurité des thèmes
 
@@ -366,9 +359,12 @@ Deux variantes sont publiques : `controls: solid | outline | soft` et `effects: 
 
 Les autres variables CSS internes, notamment celles des dimensions du widget, ne sont pas automatiquement des tokens publics d'agent.
 
-### Recharger les agents
+### Bascule vers les addons SQL
 
-Les registres conservent agents et thèmes en mémoire par instance. Après modification, redémarrez les processus persistants concernés, notamment les workers de queue et les workers web, puis rechargez les interfaces ouvertes.
+1. **Les variantes locales ne sont pas importées**, même si leur slug correspond à un exemple officiel. Sauvegardez les anciens fichiers et la base. Suspendez les soumissions, videz ou arrêtez les travaux en cours et prenez une sauvegarde cohérente avant migration.
+2. Retirez les montages dédiés aux addons sans effacer les anciens répertoires hôtes. Exécutez `./console migrations:migrate` avec la nouvelle version, puis déployez ensemble HTTP, frontend, SSE et workers. Régénérez les caches DI et routes.
+3. Vérifiez le SSO et les six assistants `calliope`, `claire`, `coach`, `einstein`, `thanos`, `waifu` ainsi que les workflows `flux` et `zit`. Recréez manuellement les variantes souhaitées. Les éditions SQL s'appliquent au prochain travail sans redémarrage ; rechargez les interfaces ouvertes. Relancer les migrations ou les workers ne réinstalle pas un exemple supprimé.
+4. Pour revenir en arrière, arrêtez les soumissions et sauvegardez les nouvelles éditions avant de restaurer l'ancienne version, ses montages et la sauvegarde cohérente. Aucune conversion automatique vers YAML.
 
 Lors d'un changement de configuration ou de code/DI, videz aussi le cache compilé **avant** le redémarrage. `cache:init` génère les proxies Doctrine : ce n'est pas une commande de rechargement des thèmes. Vider le cache disque ne recharge pas les instances déjà actives ; hors debug, le bootstrap web reconstruit le conteneur DI compilé.
 
@@ -774,7 +770,7 @@ Les conventions de contribution sont décrites dans [`AGENTS.md`](AGENTS.md). Po
 | RAG indisponible | Configurer un modèle d'embeddings accessible et activer au moins un document. |
 | Audio indisponible ou silencieux | Vérifier activation, clé Mistral, modèles, voix et autorisations de lecture du navigateur. |
 | ComfyUI absent | Vérifier activation, URL et présence de workflows complets dans le répertoire des extensions. |
-| Thème ou agent inchangé | Redémarrer les processus persistants et recharger le client ; vider le cache compilé si la configuration a changé. |
+| Thème ou agent inchangé | Recharger le client ; pour un changement de preset sur disque ou de configuration, vider les caches et redémarrer les processus persistants. |
 | Nouvelle variable non prise en compte | Recréer le conteneur, puis recharger les processus et caches concernés. Un `restart` seul conserve l'ancien environnement. |
 | PWA non proposée | Vérifier HTTPS, manifeste JSON public et icônes ; les possibilités d'installation dépendent du navigateur. |
 

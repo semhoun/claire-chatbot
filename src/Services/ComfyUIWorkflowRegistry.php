@@ -4,35 +4,25 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use Symfony\Component\Yaml\Yaml;
+use App\Repository\AddonRepository;
+use InvalidArgumentException;
 
-final class ComfyUIWorkflowRegistry
+final readonly class ComfyUIWorkflowRegistry
 {
     public const string SESSION_KEY = 'comfyui_workflow';
 
-    /** @var array<string, array{label:string, workflow:string}>|null */
-    private ?array $cache = null;
-
     public function __construct(
-        private readonly Settings $settings,
+        private Settings $settings,
+        private AddonRepository $addons,
     ) {
     }
 
-    /**
-     * @return array<int, array{slug:string, label:string}>
-     */
+    /** @return list<array{slug:string, label:string}> */
     public function list(): array
     {
-        if (! $this->isEnabled()) {
-            return [];
-        }
-
         $workflows = [];
-        foreach ($this->loadWorkflows() as $slug => $workflow) {
-            $workflows[] = [
-                'slug' => $slug,
-                'label' => $workflow['label'],
-            ];
+        foreach ($this->active() as $slug => $row) {
+            $workflows[] = ['slug' => $slug, 'label' => $row['definition']['label']];
         }
 
         return $workflows;
@@ -40,44 +30,39 @@ final class ComfyUIWorkflowRegistry
 
     public function has(string $slug): bool
     {
-        if (! $this->isEnabled()) {
-            return false;
-        }
+        return $this->instanceId($slug) !== null;
+    }
 
-        return isset($this->loadWorkflows()[$slug]);
+    public function instanceId(string $slug): ?string
+    {
+        return $this->active()[$slug]['id'] ?? null;
     }
 
     /** @return array{label:string, workflow:string} */
-    public function getMeta(string $slug): array
+    public function getMeta(string $slug, ?string $instanceId = null): array
     {
-        if (! $this->has($slug)) {
-            throw new \InvalidArgumentException('Workflow ComfyUI inconnu: ' . $slug);
+        $row = $this->active()[$slug] ?? null;
+        if ($row === null || ($instanceId !== null && $row['id'] !== $instanceId)) {
+            throw new InvalidArgumentException('Workflow ComfyUI inconnu: ' . $slug);
         }
 
-        return $this->loadWorkflows()[$slug];
+        return $row['definition'];
     }
 
-    public function getWorkflow(string $slug): string
+    public function getWorkflow(string $slug, ?string $instanceId = null): string
     {
-        return $this->getMeta($slug)['workflow'];
+        return $this->getMeta($slug, $instanceId)['workflow'];
     }
 
     public function getDefaultSlug(): ?string
     {
-        if (! $this->isEnabled()) {
+        $workflows = $this->active();
+        if ($workflows === []) {
             return null;
         }
 
-        $workflows = $this->loadWorkflows();
-        $configuredDefault = trim((string) $this->settings->get('tools.comfyui.default_workflow'));
-
-        if ($configuredDefault !== '' && isset($workflows[$configuredDefault])) {
-            return $configuredDefault;
-        }
-
-        $firstSlug = array_key_first($workflows);
-
-        return is_string($firstSlug) ? $firstSlug : null;
+        $configured = trim((string) $this->settings->get('tools.comfyui.default_workflow'));
+        return isset($workflows[$configured]) ? $configured : array_key_first($workflows);
     }
 
     public function isEnabled(): bool
@@ -85,114 +70,8 @@ final class ComfyUIWorkflowRegistry
         return $this->settings->get('tools.comfyui.enabled') === true;
     }
 
-    /**
-     * @return array<string, array{label:string, workflow:string}>
-     */
-    private function loadWorkflows(): array
+    private function active(): array
     {
-        if ($this->cache !== null) {
-            return $this->cache;
-        }
-
-        $this->cache = [];
-        $files = $this->findWorkflowFiles();
-
-        foreach ($files as $file) {
-            $workflow = $this->loadWorkflowFile($file);
-            if ($workflow !== null) {
-                $slug = pathinfo($file, PATHINFO_FILENAME);
-                $this->cache[$slug] = $workflow;
-            }
-        }
-
-        return $this->cache;
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function findWorkflowFiles(): array
-    {
-        $path = (string) $this->settings->get('tools.comfyui.workflows_path');
-
-        if (! is_dir($path)) {
-            return [];
-        }
-
-        $files = glob($path . '/*.{yaml,yml,json}', GLOB_BRACE);
-        if ($files === false) {
-            return [];
-        }
-
-        sort($files);
-
-        return $files;
-    }
-
-    /**
-     * @return array{label:string, workflow:string}|null
-     */
-    private function loadWorkflowFile(string $file): ?array
-    {
-        try {
-            $data = $this->parseFile($file);
-        } catch (\Throwable) {
-            return null;
-        }
-
-        $label = trim((string) ($data['label'] ?? ''));
-
-        if ($label === '') {
-            return null;
-        }
-
-        $workflow = $this->normalizeWorkflow($data['workflow'] ?? null);
-        if ($workflow === null) {
-            return null;
-        }
-
-        return [
-            'label' => $label,
-            'workflow' => $workflow,
-        ];
-    }
-
-    private function normalizeWorkflow(mixed $workflow): ?string
-    {
-        if (is_array($workflow)) {
-            try {
-                $workflow = json_encode($workflow, JSON_THROW_ON_ERROR);
-            } catch (\JsonException) {
-                return null;
-            }
-        }
-
-        if (! is_string($workflow) || trim($workflow) === '') {
-            return null;
-        }
-
-        return $workflow;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function parseFile(string $file): array
-    {
-        $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
-
-        if ($extension === 'json') {
-            $content = file_get_contents($file);
-            if ($content === false) {
-                throw new \RuntimeException('Impossible de lire le workflow ComfyUI');
-            }
-
-            $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
-            return is_array($data) ? $data : [];
-        }
-
-        $data = Yaml::parseFile($file);
-
-        return is_array($data) ? $data : [];
+        return $this->isEnabled() ? $this->addons->active('workflow') : [];
     }
 }

@@ -5,7 +5,6 @@ services:
     restart: unless-stopped
     volumes:
       - claire-data:/opt/data
-      - claire-addons:/opt/addons
     depends_on:
       - redis
       - otel-gui
@@ -83,6 +82,9 @@ services:
       OPENID_WELLKNOWN_URL: https://lastlogin.net/.well-known/openid-configuration
       OPENID_CLIENT_ID: https://claire.example.com
       # OPENID_CLIENT_SECRET: votre_secret_ici
+      # OPENID_ADMIN_GROUP: /claire/admins
+      # OPENID_GROUPS_CLAIM: groups
+      # OPENID_GROUPS_SCOPE: groups
 
       # === Sécurité ===
       # Générer avec : openssl rand -hex 32
@@ -143,6 +145,5 @@ services:
 
 volumes:
   claire-data:
-  claire-addons:
   claire-redis:
   # claire-db:  # Décommenter pour MariaDB

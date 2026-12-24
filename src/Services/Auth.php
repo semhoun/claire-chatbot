@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Brain\BrainRegistry;
 use App\Entity\User;
 use App\Exception;
 use App\Services\Session\SessionInterface;
@@ -21,7 +20,6 @@ class Auth
     public function __construct(
         private readonly EntityManager $entityManager,
         private readonly Settings $settings,
-        private readonly BrainRegistry $brainRegistry,
     ) {
     }
 
@@ -135,7 +133,7 @@ class Auth
 
         // Initialize brain avatar
         $brain = $session->get('brain_avatar');
-        if ($brain === null || $brain === '' || ! $this->brainRegistry->has($brain)) {
+        if ($brain === null || $brain === '') {
             $session->set('brain_avatar', $this->settings->get('session.defaultParams.brain_avatar'));
         }
 

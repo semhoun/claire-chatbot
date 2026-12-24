@@ -15,10 +15,7 @@ use NeuronAI\RAG\VectorStore\VectorStoreInterface;
 
 class RAG extends \NeuronAI\RAG\RAG
 {
-    use AgentTrait\AIProvider;
-    use AgentTrait\UserChatHistory;
-    use AgentTrait\Constructor;
-    use AgentTrait\Middleware;
+    use AgentTrait\Conversation;
 
     /** @return array{SystemMessage, array<\NeuronAI\Tools\ToolInterface|\NeuronAI\Tools\ProviderToolInterface>} */
     #[\Override]

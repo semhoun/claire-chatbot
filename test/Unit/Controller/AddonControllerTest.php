@@ -1,0 +1,142 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Test\Unit\Controller;
+
+use Doctrine\DBAL\DriverManager;
+use Doctrine\ORM\EntityManager;
+use Doctrine\ORM\Events;
+use Doctrine\ORM\ORMSetup;
+use Doctrine\ORM\Tools\SchemaTool;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Response;
+use App\Controller\AddonController;
+use App\Entity\Addon;
+use App\Entity\TelegramSession;
+use App\Entity\User;
+use App\Repository\AddonRepository;
+use App\Services\AddonPreferenceGuard;
+use App\Services\AddonValidator;
+use App\Services\Settings;
+use App\Services\ThemeRegistry;
+
+final class AddonControllerTest extends TestCase
+{
+    private const array INPUT = [
+        'family' => 'brain', 'slug' => 'custom', 'active' => true,
+        'definition' => ['name' => 'Test', 'instruction' => 'Test'],
+    ];
+
+    private EntityManager $em;
+    private AddonController $controller;
+    private AddonRepository $addons;
+
+    protected function setUp(): void
+    {
+        $db = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $config = ORMSetup::createAttributeMetadataConfiguration([Settings::getAppRoot() . '/src/Entity'], true);
+        $config->enableNativeLazyObjects(true);
+        $this->em = new EntityManager($db, $config);
+        $this->em->getEventManager()->addEventListener([Events::preUpdate], new AddonPreferenceGuard());
+        (new SchemaTool($this->em))->createSchema(array_map(
+            $this->em->getClassMetadata(...), [Addon::class, User::class, TelegramSession::class],
+        ));
+        $this->addons = $this->em->getRepository(Addon::class);
+        $settings = new Settings([
+            'themes' => ['path' => Settings::getAppRoot() . '/config/themes'],
+            'session' => ['defaultParams' => ['brain_avatar' => 'default', 'comfyui_workflow' => null]],
+            'tools' => ['comfyui' => ['default_workflow' => 'flux']],
+        ]);
+        $themes = new ThemeRegistry($settings);
+        $this->controller = new AddonController($this->addons, new AddonValidator($themes), $settings, $themes);
+    }
+
+    public function testCatalogListsAvailableThemePresets(): void
+    {
+        $request = (new ServerRequestFactory())->createServerRequest('GET', '/admin/addons');
+        $response = $this->controller->index($request, new Response());
+        $data = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertContains('neon', $data['themes']);
+        self::assertContains('cyberpunk', $data['themes']);
+    }
+
+    private function send(string $method, array $data, string $id = ''): ResponseInterface
+    {
+        $request = (new ServerRequestFactory())->createServerRequest($method, '/admin/addons')->withParsedBody($data);
+        return $method === 'POST'
+            ? $this->controller->create($request, new Response())
+            : $this->controller->change($request, new Response(), ['id' => $id]);
+    }
+
+    public function testCollisionAndOptimisticWrites(): void
+    {
+        self::assertSame(409, $this->send('POST', ['slug' => 'reset'] + self::INPUT)->getStatusCode());
+        self::assertSame(422, $this->send('POST', ['definition' => []] + self::INPUT)->getStatusCode());
+        self::assertSame(201, $this->send('POST', self::INPUT)->getStatusCode());
+        self::assertSame(409, $this->send('POST', self::INPUT)->getStatusCode());
+        $id = $this->addons->active('brain')['custom']['id'];
+        $edit = ['version' => 1, 'active' => false] + self::INPUT;
+        self::assertSame(422, $this->send('PUT', ['slug' => 'other'] + $edit, $id)->getStatusCode());
+        self::assertSame(204, $this->send('PUT', $edit, $id)->getStatusCode());
+        self::assertSame([], $this->addons->active('brain'));
+        self::assertSame(409, $this->send('PUT', $edit, $id)->getStatusCode());
+        self::assertSame(409, $this->send('DELETE', ['confirm' => 'custom'] + $edit, $id)->getStatusCode());
+        self::assertSame(204, $this->send('PUT', ['version' => 2] + self::INPUT, $id)->getStatusCode());
+        self::assertSame(3, $this->addons->active('brain')['custom']['version']);
+    }
+
+    public function testModesAreEditableAndOldClientsCannotResetThem(): void
+    {
+        $input = ['slug' => 'claire'] + self::INPUT;
+        self::assertSame(201, $this->send('POST', $input)->getStatusCode());
+        $row = $this->addons->active('brain')['claire'];
+        self::assertSame('agent', $row['definition']['type']);
+        $edit = ['version' => 1] + $input;
+        foreach (['AGENT', 'other', null, [], false] as $type) {
+            $edit['definition']['type'] = $type;
+            self::assertSame(422, $this->send('PUT', $edit, $row['id'])->getStatusCode());
+        }
+        $edit['definition']['type'] = 'rag';
+        self::assertSame(204, $this->send('PUT', $edit, $row['id'])->getStatusCode());
+        self::assertSame(204, $this->send('PUT', ['version' => 2] + $input, $row['id'])->getStatusCode());
+        self::assertSame('rag', $this->addons->byId($row['id'])['definition']['type']);
+    }
+
+    public function testDeleteChecksAllLiveReferencesAndNeverReusesIdentity(): void
+    {
+        $db = $this->em->getConnection();
+        $id = $this->addons->create('brain', 'custom', true, self::INPUT['definition'])['id'];
+        $default = $this->addons->create('brain', 'default', true, self::INPUT['definition']);
+        $confirm = ['version' => 1, 'confirm' => 'custom'];
+        self::assertSame(422, $this->send('DELETE', ['version' => 1], $id)->getStatusCode());
+        self::assertSame(409, $this->send('DELETE', ['confirm' => 'default'] + $confirm, $default['id'])->getStatusCode());
+        $user = new User();
+        $user->setId('u');
+        $this->em->persist($user);
+        $this->em->flush();
+        self::assertTrue(AddonRepository::selectActive($db, $id, function () use ($user): void {
+            $user->setParams(['brain_avatar' => 'custom']);
+            $this->em->flush();
+        }));
+        self::assertSame(409, $this->send('DELETE', $confirm, $id)->getStatusCode());
+        $db->update('account', ['params' => '{}'], ['id' => 'u']);
+        $session = new TelegramSession();
+        $session->setTelegramId('1');
+        $session->setSessionData(['brain_avatar' => 'custom']);
+        $this->em->persist($session);
+        $this->em->flush();
+        self::assertSame(409, $this->send('DELETE', $confirm, $id)->getStatusCode());
+        $session->setSessionData([]);
+        $this->em->flush();
+        self::assertSame(204, $this->send('DELETE', $confirm, $id)->getStatusCode());
+        $user->setParams(['audio' => true] + $user->getParams());
+        $this->em->flush();
+        self::assertSame('{"audio":true}', $db->fetchOne('SELECT params FROM account'));
+        self::assertSame(201, $this->send('POST', self::INPUT)->getStatusCode());
+        self::assertNotSame($id, $this->addons->active('brain')['custom']['id']);
+        self::assertFalse(AddonRepository::selectActive($db, $id, static fn () => self::fail()));
+    }
+}

@@ -38,7 +38,7 @@ final class TelegramControllerTest extends TestCase
     {
         $dispatcher = $this->createMock(QueueDispatcherInterface::class);
         $dispatcher->expects(self::once())->method('dispatch')
-            ->with(TelegramService::class, ['update_json' => '{"update_id":123}'], 'shared')
+            ->with(TelegramService::class, ['update_json' => '{"update_id":123}', 'addons' => []], 'shared')
             ->willReturn('job-id');
         self::assertSame(204, $this->controller($dispatcher)->webhook(
             $this->request(), new Response(),
@@ -55,14 +55,16 @@ final class TelegramControllerTest extends TestCase
         self::assertSame(401, $response->getStatusCode());
     }
 
-    public function testNewChatApiEnqueueFailureReturns503(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testNewChatApiRejectsStaleBeforeEnqueueAndReportsQueueFailures(bool $stale): void
     {
         $repository = $this->createStub(UserRepository::class);
         $repository->method('findByTelegramId')->willReturn($this->createStub(User::class));
         $manager = $this->createStub(EntityManagerInterface::class);
         $manager->method('getRepository')->willReturn($repository);
         $dispatcher = $this->createMock(QueueDispatcherInterface::class);
-        $dispatcher->expects(self::once())->method('dispatch')
+        $dispatcher->expects($stale ? self::never() : self::once())->method('dispatch')
             ->willThrowException(new RuntimeException('Redis down'));
         $user = '{"id":42}';
         $hash = hash_hmac('sha256', 'user=' . $user, hash_hmac('sha256', 'token', 'WebAppData', true));
@@ -70,7 +72,12 @@ final class TelegramControllerTest extends TestCase
             'action' => 'new_chat',
             'initData' => http_build_query(['user' => $user, 'hash' => $hash]),
         ]);
-        $response = $this->controller($dispatcher, $manager)->api($request, new Response());
+        $response = $this->controller($dispatcher, $manager, $stale)->api($request, new Response());
+        if ($stale) {
+            self::assertSame(422, $response->getStatusCode());
+            self::assertStringContainsString('indisponible', (string) $response->getBody());
+            return;
+        }
         self::assertSame(503, $response->getStatusCode());
         self::assertSame('5', $response->getHeaderLine('Retry-After'));
     }
@@ -87,18 +94,22 @@ final class TelegramControllerTest extends TestCase
     private function controller(
         QueueDispatcherInterface $dispatcher,
         ?EntityManagerInterface $manager = null,
+        bool $stale = false,
     ): TelegramController {
         $settings = new Settings([
             'telegram' => ['webhook_secret' => 'secret', 'bot_token' => 'token'],
             'queue' => ['defaultQueue' => 'shared'],
         ]);
         $controller = new ReflectionClass(TelegramController::class)->newInstanceWithoutConstructor();
+        $service = $this->createStub(TelegramService::class);
+        $service->method('manageSession')->willReturn(true);
+        $service->method('selectionError')->willReturn($stale ? 'Assistant indisponible' : null);
         foreach ([
             'logger' => new NullLogger(),
             'settings' => $settings,
             'queueDispatcher' => $dispatcher,
             'jsonRenderer' => new JsonRenderer(),
-            'telegramService' => $this->createStub(TelegramService::class),
+            'telegramService' => $service,
             'telegramValidator' => new TelegramValidator(
                 new NullLogger(), $manager ?? $this->createStub(EntityManagerInterface::class), $settings,
             ),

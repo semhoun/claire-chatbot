@@ -79,8 +79,9 @@ final class RememberSessionTest extends TestCase
             $session->setValues([Auth::USERID => $id, Auth::AUTHENTICATED => true]);
             return true;
         });
-        $this->controller = new AuthController(new NullLogger(),
-            new \ReflectionClass(OidcClient::class)->newInstanceWithoutConstructor(),
+        $oidc = new \ReflectionClass(OidcClient::class)->newInstanceWithoutConstructor();
+        new \ReflectionProperty(OidcClient::class, 'settings')->setValue($oidc, $settings);
+        $this->controller = new AuthController(new NullLogger(), $oidc,
             $auth, new JwtTokenService($settings), new VueShell(), new OidcTransaction($redis),
             $this->createStub(EntityManager::class), new ChatGenerationState($redis, $settings),
             $this->remember, $this->jwt);

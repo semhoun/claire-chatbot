@@ -551,6 +551,7 @@
 
     <!-- Actions -->
     <div class="claire-action-grid">
+        <p id="claire-selection-error" role="status" hidden></p>
         <button type="button" class="claire-action-btn claire-btn-primary" id="claire-new-chat-btn">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H8l-4 4zM8 9h8M8 13h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg> Nouvelle conversation
         </button>
@@ -629,6 +630,7 @@
         const voiceName = document.getElementById('claire-voice-name');
         const closeBtn = document.getElementById('claire-close-btn');
         const newChatBtn = document.getElementById('claire-new-chat-btn');
+        const selectionError = document.getElementById('claire-selection-error');
         const rebuildMemoryBtn = document.getElementById('claire-rebuild-memory-btn');
         const modalOverlay = document.getElementById('claire-modal-overlay');
         const modalTitle = document.getElementById('claire-modal-title');
@@ -694,18 +696,25 @@
             const brain = brains.find(b => b.slug === settings.brain_avatar);
             if (brain) {
                 brainName.textContent = brain.name;
-                brainDesc.textContent = brain.description || 'Assistant personnel';
-                
+                const mode = brain.type === 'rag' ? 'Assistant documentaire' : 'Assistant polyvalent';
+                brainDesc.textContent = [mode, brain.description].filter(Boolean).join(' · ');
+            } else {
+                brainName.textContent = 'Assistant indisponible';
+                brainDesc.textContent = 'Choisissez un autre assistant.';
             }
             renderAvatar(brainAvatar, brain?.avatar);
             brainSelector.classList.toggle('claire-active', Boolean(brain));
-            if (!brain) brainName.textContent = 'Aucun assistant sélectionné';
 
-            if (comfyuiEnabled && workflows.length > 0) {
-                const workflow = workflows.find(w => w.slug === settings.comfyui_workflow);
-                workflowName.textContent = workflow ? workflow.label : 'Non défini';
+            const workflow = workflows.find(w => w.slug === settings.comfyui_workflow);
+            const staleWorkflow = comfyuiEnabled && settings.comfyui_workflow && !workflow;
+            if (workflowSelector) {
+                workflowName.textContent = workflow?.label ?? (staleWorkflow ? 'Workflow indisponible' : 'Non défini');
                 workflowSelector.classList.toggle('claire-active', Boolean(workflow));
             }
+            selectionError.textContent = !brain ? 'Choisissez un assistant avant de démarrer une conversation.'
+                : staleWorkflow ? (workflows.length ? 'Choisissez un autre workflow.' : 'Aucun workflow disponible.') : '';
+            selectionError.hidden = !selectionError.textContent;
+            newChatBtn.disabled = !selectionError.hidden;
 
             const memoryEnabled = settings.long_term_memory_enabled === true;
             memoryName.textContent = memoryEnabled ? 'Activée' : 'Désactivée';
@@ -813,7 +822,10 @@
 
         // Brain selection
         brainSelector.addEventListener('click', () => {
-            const options = brains.map(b => ({ value: b.slug, label: b.name, avatar: b.avatar }));
+            const options = brains.map(b => ({
+                value: b.slug, avatar: b.avatar,
+                label: `${b.name} · ${b.type === 'rag' ? 'Assistant documentaire' : 'Assistant polyvalent'}`
+            }));
             openModal('Choisir un assistant', options, currentSettings.brain_avatar, async (value) => {
                 await saveSetting('brain_avatar', value);
             });

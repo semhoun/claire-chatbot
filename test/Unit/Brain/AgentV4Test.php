@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace App\Test\Unit\Brain;
 
 use App\Brain\Agent;
-use App\Brain\Claire;
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Brain\ChatHistory\WorkingChatHistory;
-use App\Brain\Einstein;
 use App\Brain\LongTermMemory;
 use App\Brain\Middleware\ShortMemory;
 use App\Brain\Summary;
@@ -55,7 +53,8 @@ final class AgentV4Test extends TestCase
     {
         $provider = new FakeAIProvider(new AssistantMessage('First answer'), new AssistantMessage('Second answer'));
         $store = new InMemoryMessageStore();
-        $agent = new Claire($this->container(), new InMemorySession([]), 'thread-1');
+        $agent = new YamlBrain(['name' => 'Claire', 'instruction' => 'You are Claire.'],
+            $this->container(), new InMemorySession([]), 'thread-1');
         $agent->setAiProvider($provider)->setMessageStore($store)->setTools([]);
 
         $first = $agent->chat(new UserMessage('First question'));
@@ -184,7 +183,7 @@ final class AgentV4Test extends TestCase
         ]);
         $provider = new FakeAIProvider(new AssistantMessage('Hello Ada'));
         $agent = new YamlBrain(
-            ['instruction' => 'Custom YAML agent for {{USER}}.', 'welcomes' => ['Fixed welcome']],
+            ['name' => 'Custom', 'instruction' => 'Custom YAML agent for {{USER}}.', 'welcomes' => ['Fixed welcome']],
             $this->container($connection),
             $session,
             'yaml-thread',
@@ -211,7 +210,8 @@ final class AgentV4Test extends TestCase
 
     public function testDefaultCalculatorOffersEvaluateAndPreservesAgentIdentity(): void
     {
-        $agent = new Einstein($this->container(), new InMemorySession([]), 'math-thread');
+        $agent = new YamlBrain(['type' => 'agent', 'name' => 'Einstein', 'instruction' => 'You are Einstein.'],
+            $this->container(), new InMemorySession([]), 'math-thread');
         $names = [];
         foreach ($agent->getTools() as $tool) {
             foreach ($tool instanceof ToolkitInterface ? $tool->tools() : [$tool] as $capability) {

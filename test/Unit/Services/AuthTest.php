@@ -4,15 +4,12 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
-use App\Brain\BrainRegistry;
 use App\Services\Auth;
 use App\Services\Session\SessionInterface;
 use App\Services\Settings;
-use App\Services\ThemeRegistry;
 use Doctrine\ORM\EntityManager;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
-use Psr\Container\ContainerInterface;
 
 #[AllowMockObjectsWithoutExpectations]
 final class AuthTest extends TestCase
@@ -31,11 +28,8 @@ final class AuthTest extends TestCase
         $this->entityManager = $this->createMock(EntityManager::class);
         $this->settings = new Settings([
             'session' => ['defaultParams' => ['brain_avatar' => 'claire', 'layout_mode' => 'full']],
-            'llm' => ['brains' => ['claire' => \App\Brain\Claire::class]],
         ]);
-        $container = $this->createMock(ContainerInterface::class);
-        $brainRegistry = new BrainRegistry($this->settings, $container, new ThemeRegistry($this->settings));
-        $this->auth = new Auth($this->entityManager, $this->settings, $brainRegistry);
+        $this->auth = new Auth($this->entityManager, $this->settings);
     }
 
     public function testIsAuthenticatedReturnsTrueWhenSessionLoggedIsTrue(): void
@@ -77,7 +71,7 @@ final class AuthTest extends TestCase
         $user->setFirstName('Current');
         $user->setLastName('Name');
         $user->setEmail('current@example.test');
-        $user->setParams(['layout_mode' => 'compact']);
+        $user->setParams(['layout_mode' => 'compact', 'brain_avatar' => 'legacy-local']);
         $repository = $this->createStub(\App\Repository\UserRepository::class);
         $repository->method('find')->willReturn($user);
         $this->entityManager->method('getRepository')->willReturn($repository);
@@ -89,6 +83,7 @@ final class AuthTest extends TestCase
         self::assertSame(true, $session->get(Auth::AUTHENTICATED));
         self::assertSame('user-1', $session->get(Auth::USERID));
         self::assertSame('compact', $session->get('layout_mode'));
+        self::assertSame('legacy-local', $session->get('brain_avatar'));
         self::assertSame('Current Name', $session->get(Auth::USERINFO)['displayName']);
     }
 }

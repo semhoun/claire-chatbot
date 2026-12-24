@@ -49,14 +49,6 @@ return [
         'chunkSize' => (int) Env::get('RAG_CHUNK_SIZE', 1000),
         'topK' => (int) Env::get('RAG_TOP_K', 4),
     ],
-    // Liste des assistants disponibles (slug => FQCN)
-    'brains' => [
-        'claire' => App\Brain\Claire::class,
-        'einstein' => App\Brain\Einstein::class,
-    ],
-    'yamlBrains' => [
-        'path' => Settings::getAddonsPath() . '/agents',
-    ],
     'rawMimeTypes' => [
         'application/x-csh',
         'text/css',

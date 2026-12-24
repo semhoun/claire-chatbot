@@ -143,8 +143,7 @@ ENV LANG=en_US.UTF-8 \
     ACME_EMAIL="" \
     QUEUE_WORKERS=8 \
     CLAIRE_APP_VERSION=${VERSION} \
-    DATA_PATH=/opt/data \
-    ADDONS_PATH=/opt/addons
+    DATA_PATH=/opt/data
 
 RUN mkdir -p \
         /config/caddy \
@@ -152,7 +151,6 @@ RUN mkdir -p \
         /etc/caddy \
         /usr/share/caddy \
         /opt/data \
-        /opt/addons \
         /opt/www/var/cache \
         /opt/www/var/tmp \
     && touch /etc/caddy/Caddyfile \
@@ -162,11 +160,10 @@ RUN mkdir -p \
         /etc/caddy \
         /usr/share/caddy \
         /opt/data \
-        /opt/addons \
         /opt/www/var \
     && setcap -r /usr/local/bin/frankenphp
 
-VOLUME ["/opt/data", "/opt/addons"]
+VOLUME ["/opt/data"]
 WORKDIR /opt/www
 
 EXPOSE 80 443

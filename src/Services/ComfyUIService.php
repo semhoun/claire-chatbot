@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Entity\ChatHistory;
 use App\Entity\File;
+use App\Services\Session\InMemorySession;
 use App\Services\Session\SessionInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use GuzzleHttp\Client;
@@ -36,14 +37,19 @@ final readonly class ComfyUIService
     {
         $this->logger->info('Starting image generation', ['prompt' => $prompt, 'threadId' => $threadId]);
         try {
-            $workflow = $this->getWorkflow($session, $prompt);
+            $slug = (string) $session->get(ComfyUIWorkflowRegistry::SESSION_KEY, '');
+            if ($slug === '') {
+                $slug = $this->comfyUIWorkflowRegistry->getDefaultSlug() ?? throw new AddonUnavailable();
+            }
+
+            $workflow = $this->getWorkflow($session, $prompt, $slug);
             $this->logger->debug('Workflow prepared for image generation');
             $promptId = $this->queuePrompt($workflow);
             $this->logger->info('Prompt queued', ['promptId' => $promptId]);
             $imageData = $this->waitForResult($promptId);
             $this->logger->info('Workflow execution completed', ['imageData' => $imageData]);
 
-            return $this->saveImage($session, $threadId, $imageData, $prompt);
+            return $this->saveImage($session, $threadId, $imageData, $prompt, $slug);
         } catch (GuzzleException $e) {
             $this->logger->error('ComfyUI API error', [
                 'exception' => $e,
@@ -72,38 +78,15 @@ final readonly class ComfyUIService
      *
      * @return array<string, mixed> The workflow configuration
      */
-    private function getWorkflow(SessionInterface $session, string $prompt): array
+    private function getWorkflow(SessionInterface $session, string $prompt, string $slug): array
     {
-        $workflow = $this->resolveWorkflow($session);
-        $workflow = str_replace(
-            [
-                '{{PROMPT}}',
-                '{{SEED}}',
-            ],
-            [
-                addcslashes($prompt, '"'),
-                (string) random_int(1, PHP_INT_MAX),
-            ],
-            $workflow
-        );
+        $template = $session instanceof InMemorySession ? $session->workflow : null;
+        $workflow = strtr($template ?? $this->comfyUIWorkflowRegistry->getWorkflow($slug), [
+            '{{PROMPT}}' => substr(json_encode($prompt, JSON_THROW_ON_ERROR), 1, -1),
+            '{{SEED}}' => (string) random_int(1, PHP_INT_MAX),
+        ]);
 
         return json_decode($workflow, true, 512, JSON_THROW_ON_ERROR);
-    }
-
-    private function resolveWorkflow(SessionInterface $session): string
-    {
-        $workflowSlug = (string) $session->get(ComfyUIWorkflowRegistry::SESSION_KEY, '');
-
-        if ($workflowSlug !== '' && $this->comfyUIWorkflowRegistry->has($workflowSlug)) {
-            return $this->comfyUIWorkflowRegistry->getWorkflow($workflowSlug);
-        }
-
-        $selectedWorkflow = $this->comfyUIWorkflowRegistry->getDefaultSlug();
-        if ($selectedWorkflow !== null && $this->comfyUIWorkflowRegistry->has($selectedWorkflow)) {
-            return $this->comfyUIWorkflowRegistry->getWorkflow($selectedWorkflow);
-        }
-
-        throw new RuntimeException('Aucun workflow ComfyUI disponible');
     }
 
     /**
@@ -287,8 +270,13 @@ final readonly class ComfyUIService
      *
      * @return string The local file path
      */
-    private function saveImage(SessionInterface $session, string $threadId, array $imageData, string $prompt): string
-    {
+    private function saveImage(
+        SessionInterface $session,
+        string $threadId,
+        array $imageData,
+        string $prompt,
+        string $workflowSlug,
+    ): string {
         $imageContent = $this->downloadImage($imageData);
         $detectedExtension = pathinfo(
             (string) $imageData['filename'],
@@ -305,11 +293,6 @@ final readonly class ComfyUIService
         $history = $this->entityManager->getRepository(ChatHistory::class)->getCurrentUserChatHistory($session, $threadId);
         if ($history === null) {
             throw new RuntimeException('Cannot generate PDF for non-existent chat history');
-        }
-
-        $workflowSlug = (string) $session->get(ComfyUIWorkflowRegistry::SESSION_KEY, '');
-        if ($workflowSlug === '' || ! $this->comfyUIWorkflowRegistry->has($workflowSlug)) {
-            $workflowSlug = $this->comfyUIWorkflowRegistry->getDefaultSlug() ?? '';
         }
 
         $file = new File();

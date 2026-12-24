@@ -12,9 +12,10 @@ const file = { fileId: 'file/1', filename: '<img src=x>.txt', mimeType: 'text/pl
 const document = { documentId: 'doc/1', name: '<b>Document</b>', sourceType: 'text', isActive: true, chunkCount: 1, createdAt: '2026-09-12T12:00:00Z' }
 
 function config(mode: DisplayMode): ClaireBootstrap {
+  const brainInfo = { name: 'Claire', description: 'Assistant', avatar: '/avatar.png', theme: { preset: 'cyberpunk', tokens: {}, variants: {} } }
   return {
     mode, baseUrl: 'https://claire.test/subpath', acceptedExt: '.txt', threadId: 'current', sessionId: 'session-1',
-    brainInfo: { name: 'Claire', description: 'Assistant', avatar: '/avatar.png', theme: { preset: 'cyberpunk', tokens: {}, variants: {} } }, currentBrain: 'claire', brains: [],
+    brainInfo, currentBrain: 'claire', brains: [{ ...brainInfo, slug: 'claire' }],
     comfyuiEnabled: false, workflows: [], currentWorkflow: '', longTermMemoryEnabled: false, layoutMode: 'full',
     audioAvailable: false, audioEnabled: false, audioAutoGenerate: false, audioDictationMode: 'review',
     audioVoice: '', audioVoices: [], audioTranscriptionModel: '', audioSpeechModel: '', audioMaxRecordingSeconds: 60,
@@ -353,9 +354,70 @@ describe.each<DisplayMode>(['normal', 'embed'])('Vue option flows (%s)', mode =>
     }
   })
 
+  it('keeps history available without inventing an assistant when the catalog is empty', async () => {
+    await wrapper.setProps({ config: { ...config(mode), brains: [] } })
+    await menu('history')
+    expect(wrapper.text()).toContain(history.title)
+    if (mode === 'embed') await wrapper.get('[aria-label="Préférences"]').trigger('click')
+    expect(wrapper.get<HTMLSelectElement>('#claire-brain-selector').element.disabled).toBe(true)
+    expect(wrapper.get('#claire-brain-selector').text()).toBe('Aucun assistant actif')
+    expect(wrapper.get<HTMLTextAreaElement>('[aria-label="Votre message"]').element.disabled).toBe(true)
+    expect(wrapper.get(mode === 'embed' ? '.claire-embed-toolbar__title' : '.claire-chat-header__title').text()).toBe('Assistant indisponible')
+  })
+
+  it('blocks stale selections until both replacements persist, without losing history', async () => {
+    const data = config(mode)
+    data.currentBrain = 'removed'
+    data.brainUnavailable = true
+    data.comfyuiEnabled = true
+    data.workflows = [{ slug: 'flux', label: 'Flux' }]
+    data.currentWorkflow = 'old'
+    data.workflowUnavailable = true
+    data.admin = true
+    const request = vi.spyOn(SessionClient.prototype, 'request')
+    const fallback = request.getMockImplementation()!
+    request.mockImplementation(async (path, init) => {
+      if (path === '/config/brain_avatar' || path === '/config/comfyui_workflow') return new Response('')
+      return fallback(path, init)
+    })
+    wrapper.unmount()
+    wrapper = mount(ClaireApp, { props: { config: data } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Administration des addons')
+    await menu('history')
+    expect(wrapper.text()).toContain(history.title)
+    if (mode === 'embed') await wrapper.get('[aria-label="Préférences"]').trigger('click')
+    const composer = () => wrapper.get<HTMLTextAreaElement>('[aria-label="Votre message"]').element
+    expect(composer().disabled).toBe(true)
+    expect(wrapper.get('#claire-brain-selector option:disabled').text()).toContain('removed')
+    await wrapper.get('#claire-brain-selector').setValue('claire')
+    await flushPromises()
+    expect(composer().disabled).toBe(true)
+    expect(wrapper.text()).toContain('Workflow indisponible')
+    await wrapper.get('#claire-comfyui-workflow-selector').setValue('flux')
+    await flushPromises()
+    expect(composer().disabled).toBe(false)
+  })
+
+  it('refreshes only choices on stale admission and retains the unsent draft', async () => {
+    const request = vi.spyOn(SessionClient.prototype, 'request')
+    const fallback = request.getMockImplementation()!
+    request.mockImplementation(async (path, init) => {
+      if (path === '/brain/messages') return json({ error: 'addon_unavailable' }, 422)
+      if (path === (mode === 'normal' ? '/?choices=1' : '/embed?choices=1')) return json({ ...config(mode), brainUnavailable: true, threadId: 'other' })
+      return fallback(path, init)
+    })
+    await wrapper.get('[aria-label="Votre message"]').setValue('keep me')
+    await wrapper.get('form#claire-brain-chat').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get<HTMLTextAreaElement>('[aria-label="Votre message"]').element.value).toBe('keep me')
+    expect(wrapper.text()).toContain('Assistant indisponible')
+    expect(wrapper.get('#claire-chat-stream').attributes('data-thread-id')).toBe('current')
+  })
+
   it('updates the current assistant and the embed launcher accessible state', async () => {
     const data = config(mode)
-    data.brains = ['Claire', 'Einstein'].map(name => ({ ...data.brainInfo, name, slug: name.toLowerCase() }))
+    data.brains.push({ ...data.brainInfo, name: 'Einstein', slug: 'einstein', type: 'rag' })
     await wrapper.setProps({ config: data })
     if (mode === 'embed') {
       const launcher = wrapper.get('.claire-embed-toolbar__left')
@@ -368,6 +430,9 @@ describe.each<DisplayMode>(['normal', 'embed'])('Vue option flows (%s)', mode =>
     const fallback = request.getMockImplementation()!
     request.mockImplementation((path, init) => path === '/config/brain_avatar'
       ? Promise.resolve(new Response('')) : fallback(path, init))
+    expect(wrapper.findAll('#claire-brain-selector option').map(option => option.text())).toEqual([
+      'Claire · Assistant polyvalent', 'Einstein · Assistant documentaire',
+    ])
     await wrapper.get('#claire-brain-selector').setValue('einstein')
     await flushPromises()
     if (mode === 'embed') {

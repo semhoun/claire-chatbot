@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Brain\BrainRegistry;
 use App\Brain\LongTermMemory;
 use App\Services\Audio\AudioServiceInterface;
+use App\Services\Session\HttpSession;
 use App\Services\Session\SessionInterface;
 
 final readonly class FrontendConfigFactory
@@ -28,10 +29,12 @@ final readonly class FrontendConfigFactory
         string $sessionId,
     ): array {
         $brainSlug = $this->normalizeBrainSlug($session);
-        $brainInfo = $this->brainRegistry->getMeta($brainSlug);
+        $brains = $this->brainRegistry->list();
+        $brainInfo = array_column($brains, null, 'slug')[$brainSlug] ?? null;
         $userInfo = $session->get(Auth::USERINFO);
         $comfyuiEnabled = $this->settings->get('tools.comfyui.enabled') === true;
         $currentWorkflow = $this->currentWorkflow($session, $comfyuiEnabled);
+        $workflows = $comfyuiEnabled ? $this->comfyUIWorkflowRegistry->list() : [];
         $semanticAvailable = $this->settings->get('llm.semanticMemory.enabled', false) === true
             && $this->semanticMemoryRegistry instanceof SemanticMemoryRegistry;
         $semanticEnabled = $semanticAvailable
@@ -39,32 +42,41 @@ final readonly class FrontendConfigFactory
         $storedVoice = $session->get(AudioServiceInterface::VOICE_SESSION_KEY);
         $audioVoice = $this->audioService->resolveVoice(is_string($storedVoice) ? $storedVoice : null);
 
+        $deadline = $mode === 'normal' && $session instanceof HttpSession ? $session->adminExpiresAt() : null;
         return [
             'mode' => $mode,
+            ...($mode === 'normal' ? [
+                'admin' => $deadline !== null && $deadline > time(),
+                'adminExpiresAt' => $deadline,
+                'adminSubject' => (string) $session->get(Auth::USERID),
+            ] : []),
             'acceptedExt' => $this->settings->get('files.upload.acceptedExt'),
             'threadId' => $threadId,
             'sessionId' => $sessionId,
             'brainInfo' => [
-                'name' => $brainInfo['name'],
-                'description' => $brainInfo['description'],
-                'avatar' => $brainInfo['avatar'],
-                'theme' => self::formatTheme($brainInfo['theme']),
+                'type' => $brainInfo['type'] ?? null,
+                'name' => $brainInfo['name'] ?? 'Assistant indisponible',
+                'description' => $brainInfo['description'] ?? 'Choisissez un autre assistant.',
+                'avatar' => $brainInfo['avatar'] ?? '',
+                'theme' => self::formatTheme($brainInfo['theme'] ?? ['preset' => '', 'tokens' => [], 'variants' => []]),
             ],
+            'brainUnavailable' => $brainInfo === null,
             'currentBrain' => $brainSlug,
             'brains' => array_map(
                 static fn (array $brain): array => [
                     'slug' => $brain['slug'],
+                    'type' => $brain['type'],
                     'name' => $brain['name'],
                     'description' => $brain['description'],
                     'avatar' => $brain['avatar'],
                     'theme' => self::formatTheme($brain['theme']),
                 ],
-                $this->brainRegistry->list()
+                $brains
             ),
             'comfyuiEnabled' => $comfyuiEnabled,
-            'workflows' => $comfyuiEnabled
-                ? $this->comfyUIWorkflowRegistry->list()
-                : [],
+            'workflows' => $workflows,
+            'workflowUnavailable' => $currentWorkflow !== ''
+                && ! in_array($currentWorkflow, array_column($workflows, 'slug'), true),
             'currentWorkflow' => $currentWorkflow,
             'longTermMemoryEnabled' => $session->get(
                 LongTermMemory::SESSION_KEY,
@@ -108,7 +120,7 @@ final readonly class FrontendConfigFactory
     private function normalizeBrainSlug(SessionInterface $session): string
     {
         $brainSlug = (string) $session->get('brain_avatar');
-        if ($brainSlug !== '' && $this->brainRegistry->has($brainSlug)) {
+        if ($brainSlug !== '') {
             return $brainSlug;
         }
 

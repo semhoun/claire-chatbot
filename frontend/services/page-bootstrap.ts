@@ -19,6 +19,26 @@ export async function loadNormalBootstrap(baseUrl: string, sessionToken?: string
     }
     if ([401, 403].includes(response.status)) { client.clear(); return null }
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const token = client.getCredential()
+    if (token && response.headers.get('X-Claire-Admin-Check') === '1') {
+      try {
+        const check = await fetch(new URL('auth/admin-check', target), {
+          method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal,
+          headers: { 'X-Claire-Auth': `Bearer ${token}`, 'X-Claire-Remember': '1', Accept: 'application/json' },
+        })
+        if (check.status === 200) {
+          const url = new URL((await check.json()).url)
+          signal?.throwIfAborted()
+          if (url.protocol === 'https:' && url.searchParams.get('prompt') === 'none') {
+            window.location.replace(url.href)
+            return null
+          }
+        }
+      } catch {
+        // An optional permission check must not block an authenticated chat.
+        signal?.throwIfAborted()
+      }
+    }
     response = await client.request('/', { headers: { Accept: 'application/json' }, cache: 'no-store' })
     if ([401, 403].includes(response.status)) { client.clear(); return null }
     if (!response.ok) throw new Error(`HTTP ${response.status}`)

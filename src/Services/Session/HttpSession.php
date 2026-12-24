@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Session;
 
+use App\Services\Auth;
 use Semhoun\SlimSession\SessionContext;
 use Semhoun\SlimSession\SessionState;
 
@@ -95,6 +96,24 @@ final class HttpSession implements SessionManagerInterface
     {
         $record = $this->context->record();
         return $record instanceof \Semhoun\SlimSession\SessionRecord ? min($record->idleExpiresAt, $record->absoluteExpiresAt) : null;
+    }
+
+    // Outside 'claire': never loaded from preferences or copied to job snapshots.
+    public function grantAdmin(string $subject, int $expiresAt): void
+    {
+        $this->context->set('oidc_admin', ['sub' => $subject, 'expires' => $expiresAt]);
+    }
+
+    public function adminExpiresAt(): ?int
+    {
+        if ($this->context->state() !== SessionState::Open || $this->get(Auth::AUTHENTICATED) !== true) {
+            return null;
+        }
+
+        $grant = $this->context->get('oidc_admin');
+        return is_string($grant['sub'] ?? null) && $grant['sub'] !== ''
+            && $grant['sub'] === $this->get(Auth::USERID) && is_int($grant['expires'] ?? null)
+            ? $grant['expires'] : null;
     }
 
     public function saveAndClose(): void

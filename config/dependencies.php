@@ -136,8 +136,16 @@ return [
         return $configuration;
     },
     // Doctrine EntityManager.
-    EntityManager::class => static fn (Configuration $configuration, Connection $connection): EntityManager => new EntityManager($connection, $configuration),
+    EntityManager::class => static function (Configuration $configuration, Connection $connection): EntityManager {
+        $em = new EntityManager($connection, $configuration);
+        $em->getEventManager()->addEventListener(
+            [Doctrine\ORM\Events::preUpdate], new App\Services\AddonPreferenceGuard(),
+        );
+        return $em;
+    },
     EntityManagerInterface::class => DI\get(EntityManager::class),
+    App\Repository\AddonRepository::class => static fn (EntityManagerInterface $em) =>
+        $em->getRepository(App\Entity\Addon::class),
     // Settings.
     Settings::class => DI\factory([Settings::class, 'load']),
     FrontendConfigFactory::class => DI\autowire()
@@ -202,7 +210,10 @@ return [
         throw new Exception('Unknown filesystem type ' . $settings->get('files.fileSystem.type'));
     },
     TelegramBotApi::class => static fn (Settings $settings): TelegramBotApi => new TelegramBotApi($settings->get('telegram.bot_token')),
-    ComfyUIWorkflowRegistry::class => static fn (Settings $settings): ComfyUIWorkflowRegistry => new ComfyUIWorkflowRegistry($settings),
+    ComfyUIWorkflowRegistry::class => static fn (
+        Settings $settings,
+        \App\Repository\AddonRepository $addons,
+    ): ComfyUIWorkflowRegistry => new ComfyUIWorkflowRegistry($settings, $addons),
     ComfyUIService::class => static fn (Settings $settings, Filesystem $filesystem, ComfyUIWorkflowRegistry $comfyUIWorkflowRegistry, EntityManagerInterface $entityManager, \Psr\Log\LoggerInterface $logger): ComfyUIService => new ComfyUIService($settings, $filesystem, $comfyUIWorkflowRegistry, $entityManager, $logger),
     MistralAudioService::class => static fn (Settings $settings): MistralAudioService => new MistralAudioService($settings),
     AudioServiceInterface::class => DI\get(MistralAudioService::class),
@@ -229,7 +240,7 @@ return [
         return $client;
     },
     QueueBackendInterface::class => DI\get(RedisQueueBackend::class),
-    QueueDispatcherInterface::class => DI\get(QueueBackendInterface::class),
+    QueueDispatcherInterface::class => DI\get(\App\Services\Queue\ChatQueueDispatcher::class),
     RagServiceInterface::class => DI\get(RagService::class),
     EmbeddingsProviderInterface::class => static fn (Settings $settings): EmbeddingsProviderInterface => new OpenAILikeEmbeddings(
         baseUri: $settings->get('llm.openai.baseUri'),

@@ -49,7 +49,7 @@ return [
     'refresh_min_interval' => $refreshMinInterval,
 
     'defaultParams' => [
-        'brain_avatar' => 'claire',
+        'brain_avatar' => trim((string) Env::get('DEFAULT_BRAIN', 'claire')),
         'layout_mode' => 'full',
         LongTermMemory::SESSION_KEY => false,
         'semantic_memory_enabled' => false,

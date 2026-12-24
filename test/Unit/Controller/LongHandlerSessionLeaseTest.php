@@ -226,11 +226,12 @@ final class LongHandlerSessionLeaseTest extends TestCase
             });
         $em = $this->createStub(EntityManagerInterface::class);
         $em->method('getConnection')->willReturn($connection);
-        $settings = new Settings(['llm' => ['brains' => [], 'longTermMemory' => ['maxCharacters' => 4000]],
+        $settings = new Settings(['llm' => ['longTermMemory' => ['maxCharacters' => 4000]],
             'tools' => ['comfyui' => ['enabled' => false]]]);
+        $addons = $this->createStub(\App\Repository\AddonRepository::class);
         $controller = new ConfigController($em,
-            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings)),
-            new ComfyUIWorkflowRegistry($settings), $settings, $this->createStub(AudioServiceInterface::class));
+            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings), $addons),
+            new ComfyUIWorkflowRegistry($settings, $addons), $settings, $this->createStub(AudioServiceInterface::class));
         $request = new ServerRequestFactory()->createServerRequest('POST', '/config/memory')
             ->withAttribute('session', $session);
         if ($failure !== null) {

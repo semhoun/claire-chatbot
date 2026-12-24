@@ -8,6 +8,7 @@ use App\Brain\BrainRegistry;
 use App\Brain\LongTermMemory;
 use App\Brain\LongTermMemoryRebuilder;
 use App\Entity\User;
+use App\Repository\AddonRepository;
 use App\Services\Audio\AudioServiceInterface;
 use App\Services\Auth;
 use App\Services\ComfyUIWorkflowRegistry;
@@ -139,29 +140,10 @@ final readonly class ConfigController
      */
     public function brainAvatar(Request $request, Response $response): Response
     {
-        $session = $this->getSession($request);
-
         $data = (array) ($request->getParsedBody() ?? []);
-        $avatar = strtolower((string) ($data['avatar'] ?? ''));
+        $avatar = is_string($data['avatar'] ?? null) ? strtolower($data['avatar']) : '';
 
-        // Valider dynamiquement via la registry
-        if ($avatar === '' || ! $this->brainRegistry->has($avatar)) {
-            return $response->withStatus(400);
-        }
-
-        $session->set('brain_avatar', $avatar);
-
-        // Persist in user params when available
-        $user = $this->entityManager->getRepository(User::class)->find($session->get(Auth::USERID));
-        if ($user !== null) {
-            $params = $user->getParams() ?? [];
-            $params['brain_avatar'] = $avatar;
-            $user->setParams($params);
-            $this->entityManager->flush();
-        }
-
-        // No content, HTMX-friendly
-        return $response->withStatus(204);
+        return $this->selectAddon($request, $response, 'brain_avatar', $avatar, $this->brainRegistry->instanceId($avatar));
     }
 
     public function longTermMemory(Request $request, Response $response): Response
@@ -315,25 +297,38 @@ final readonly class ConfigController
             return $response->withStatus(404);
         }
 
-        $session = $this->getSession($request);
-
         $data = (array) ($request->getParsedBody() ?? []);
-        $workflow = strtolower(trim((string) ($data['workflow'] ?? '')));
+        $workflow = is_string($data['workflow'] ?? null) ? strtolower(trim($data['workflow'])) : '';
 
-        if ($workflow === '' || ! $this->comfyUIWorkflowRegistry->has($workflow)) {
+        return $this->selectAddon(
+            $request, $response, ComfyUIWorkflowRegistry::SESSION_KEY, $workflow,
+            $this->comfyUIWorkflowRegistry->instanceId($workflow),
+        );
+    }
+
+    private function selectAddon(
+        Request $request, Response $response, string $key, string $slug, ?string $instanceId,
+    ): Response {
+        if ($instanceId === null) {
             return $response->withStatus(400);
         }
-
-        $session->set(ComfyUIWorkflowRegistry::SESSION_KEY, $workflow);
-
+        $session = $this->getSession($request);
         $user = $this->entityManager->getRepository(User::class)->find($session->get(Auth::USERID));
-        if ($user !== null) {
-            $params = $user->getParams() ?? [];
-            $params[ComfyUIWorkflowRegistry::SESSION_KEY] = $workflow;
-            $user->setParams($params);
-            $this->entityManager->flush();
+        if ($user === null) {
+            return $response->withStatus(404);
+        }
+        $saved = AddonRepository::selectActive(
+            $this->entityManager->getConnection(), $instanceId,
+            function () use ($user, $key, $slug): void {
+                $user->setParams([$key => $slug] + ($user->getParams() ?? []));
+                $this->entityManager->flush();
+            },
+        );
+        if (! $saved) {
+            return $response->withStatus(409);
         }
 
+        $session->set($key, $slug);
         return $response->withStatus(204);
     }
 

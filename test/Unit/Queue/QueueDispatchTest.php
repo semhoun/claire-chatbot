@@ -58,12 +58,13 @@ final class QueueDispatchTest extends TestCase
         }
     }
 
-    public function testDependencyAliasesResolveToRedisBackend(): void
+    public function testChatDispatcherWrapsSharedRedisBackend(): void
     {
         $builder = new \DI\ContainerBuilder();
         $builder->addDefinitions(Settings::getAppRoot() . '/config/dependencies.php');
         $builder->addDefinitions([
             Settings::class => new Settings([]),
+            \App\Repository\AddonRepository::class => $this->createStub(\App\Repository\AddonRepository::class),
             \Doctrine\DBAL\Connection::class => $this->createStub(\Doctrine\DBAL\Connection::class),
         ]);
         $container = $builder->build();
@@ -72,7 +73,9 @@ final class QueueDispatchTest extends TestCase
         self::assertInstanceOf(RedisQueueBackend::class, $backend);
         self::assertInstanceOf(\App\Services\Queue\LeasedQueueBackendInterface::class, $backend);
         self::assertSame($container->get(RedisQueueBackend::class), $backend);
-        self::assertSame($backend, $container->get(\App\Services\Queue\QueueDispatcherInterface::class));
+        $dispatcher = $container->get(\App\Services\Queue\QueueDispatcherInterface::class);
+        self::assertInstanceOf(\App\Services\Queue\ChatQueueDispatcher::class, $dispatcher);
+        self::assertSame($backend, new \ReflectionProperty($dispatcher, 'backend')->getValue($dispatcher));
     }
 
     public function testMalformedWebPayloadNeverTouchesRedisOrSql(): void

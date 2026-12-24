@@ -30,7 +30,8 @@ trait Tools
             CalendarToolkit::make(),
         ];
 
-        if ($this->settings->get('tools.comfyui.enabled') === true) {
+        if ($this->settings->get('tools.comfyui.enabled') === true
+            && (! $this->session instanceof \App\Services\Session\InMemorySession || $this->session->workflow !== null)) {
             $tools[] = GenerateImageTool::make(
                 $this->container->get(ComfyUIService::class),
                 $this->container->get(Settings::class),

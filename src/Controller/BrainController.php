@@ -112,6 +112,9 @@ final readonly class BrainController
                 ],
                 $this->settings->get('queue.defaultQueue')
             );
+        } catch (\App\Services\AddonUnavailable) {
+            $response->getBody()->write(json_encode(\App\Services\AddonUnavailable::ERROR, JSON_THROW_ON_ERROR));
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(422);
         } catch (ChatGenerationBusyException) {
             return $response->withStatus(409);
         }

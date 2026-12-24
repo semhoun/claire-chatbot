@@ -193,7 +193,11 @@ final class TelegramStopIngressTest extends TestCase
             ->withHeader('X-Telegram-Bot-Api-Secret-Token', 'secret');
         $request->getBody()->write($this->json(10, 'hello'));
         $request->getBody()->rewind();
-        self::assertSame(503, $this->controller($queue)->webhook($request, new Response())->getStatusCode());
+        $controller = $this->controller($queue);
+        new ReflectionProperty($controller, 'telegramService')->setValue(
+            $controller, $this->createStub(\App\Services\TelegramService::class),
+        );
+        self::assertSame(503, $controller->webhook($request, new Response())->getStatusCode());
         $this->ingress->handle(Update::fromJson($this->json(11)));
         $target = $this->sql->fetchAssociative('SELECT * FROM telegram_stop_target');
         self::assertTrue($this->stops->isRequested('owner', $target['thread_id'], 'telegram', $target['id']));

@@ -63,6 +63,7 @@ final readonly class TelegramController
                 return $response->withStatus(204);
             }
 
+            $addons = $this->telegramService->captureUpdate($update);
             $hasAudio = $update->message?->voice instanceof \Phptg\BotApi\Type\Voice || $update->message?->audio instanceof \Phptg\BotApi\Type\Audio;
             if ($this->settings->get('llm.stop.enabled', false)
                 && (! $hasAudio || $this->audioService->isAvailable())) {
@@ -71,7 +72,7 @@ final readonly class TelegramController
 
             $this->queueDispatcher->dispatch(
                 TelegramService::class,
-                ['update_json' => $rawBody],
+                ['update_json' => $rawBody, 'addons' => $addons],
                 $this->settings->get('queue.defaultQueue')
             );
         } catch (\Throwable $throwable) {
@@ -179,13 +180,20 @@ final readonly class TelegramController
             }
 
             if ($isNewChat) {
+                $error = $this->telegramService->selectionError();
+                if ($error !== null) {
+                    return $this->jsonRenderer->json($response, ['success' => false, 'error' => $error], 422);
+                }
+
                 // In private chats, chatId equals userId
                 try {
                     $this->queueDispatcher->dispatch(
                         StartThreadJob::class,
-                        ['telegramUserId' => $telegramUserId],
+                        ['telegramUserId' => $telegramUserId, 'addons' => $this->telegramService->captureAddons()],
                         $this->settings->get('queue.defaultQueue')
                     );
+                } catch (\App\Services\AddonUnavailable) {
+                    return $this->jsonRenderer->json($response, ['success' => false, 'error' => 'addon_unavailable'], 422);
                 } catch (\Throwable $throwable) {
                     $this->logger->error('Failed to enqueue Telegram new chat', ['exception' => $throwable]);
                     return $this->jsonRenderer->json(
@@ -201,29 +209,25 @@ final readonly class TelegramController
             if ($isUpdate) {
                 // Update brain_avatar if provided
                 if (isset($body['brain_avatar'])) {
-                    $success = $this->telegramService->updateUserSetting(
-                        'brain_avatar',
-                        $body['brain_avatar']
-                    );
+                    $success = is_string($body['brain_avatar'])
+                        && $this->telegramService->updateUserSetting('brain_avatar', $body['brain_avatar']);
                     if (! $success) {
                         return $this->jsonRenderer->json(
                             $response,
-                            ['error' => 'Invalid brain avatar'],
+                            ['error' => 'Assistant indisponible. Choisissez un autre assistant.'],
                             400,
                         );
                     }
                 }
 
                 // Update comfyui_workflow if provided
-                if (isset($body['comfyui_workflow']) && $this->comfyUIWorkflowRegistry->isEnabled()) {
-                    $success = $this->telegramService->updateUserSetting(
-                        'comfyui_workflow',
-                        $body['comfyui_workflow']
-                    );
+                if (isset($body['comfyui_workflow'])) {
+                    $success = is_string($body['comfyui_workflow'])
+                        && $this->telegramService->updateUserSetting('comfyui_workflow', $body['comfyui_workflow']);
                     if (! $success) {
                         return $this->jsonRenderer->json(
                             $response,
-                            ['error' => 'Invalid workflow'],
+                            ['error' => 'Workflow indisponible. Choisissez un autre workflow.'],
                             400,
                         );
                     }

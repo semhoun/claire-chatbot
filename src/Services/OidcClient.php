@@ -8,6 +8,7 @@ use App\Services\Session\SessionInterface;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
 use JsonException;
+use OpenTelemetry\API\Trace\Span;
 use Lcobucci\Clock\SystemClock;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer;
@@ -64,7 +65,12 @@ final class OidcClient
         $this->genericProvider = $this->createGenericProvider($clientId);
     }
 
-    public function getAuthorizationUrl(SessionInterface $session): string
+    public function adminConfigured(): bool
+    {
+        return trim((string) $this->settings->get('oidc.admin_group', '')) !== '';
+    }
+
+    public function getAuthorizationUrl(SessionInterface $session, bool $reauth = false, bool $silent = false): string
     {
         if (parse_url($this->redirectUri, PHP_URL_SCHEME) !== 'https') {
             throw new \RuntimeException('Browser OIDC requires an HTTPS callback, including in development.');
@@ -72,6 +78,11 @@ final class OidcClient
 
         $options = [];
         $options['scope'] = $this->scopes;
+        if ($silent) {
+            $options['prompt'] = 'none';
+        } elseif ($reauth) {
+            $options['prompt'] = 'login';
+        }
         $authUrl = $this->genericProvider->getAuthorizationUrl($options);
         $state = $this->genericProvider->getState();
         $session->set('oidc_state', $state);
@@ -112,54 +123,103 @@ final class OidcClient
     /**
      * @param array<string, mixed> $queryParams
      *
-     * @return array{logged:bool,id?:string,data?:array<string,mixed>,error?:string,error_description?:string} Normalized outcome
+     * @return array{logged:bool,id?:string,data?:array<string,mixed>,adminExpiresAt?:?int,error?:string,error_description?:string}
      */
     public function handleCallback(SessionInterface $session, array $queryParams): array
     {
         try {
             $validationResult = $this->validateCallback($session, $queryParams);
             if ($validationResult !== null) {
+                Span::getCurrent()->setAttribute('claire.auth.callback.reason',
+                    isset($validationResult['error']) ? 'provider_error' : 'invalid_callback');
                 return $validationResult;
             }
 
             $accessToken = $this->fetchAccessToken($queryParams['code']);
             if ($accessToken === null) {
+                Span::getCurrent()->setAttribute('claire.auth.callback.reason', 'exchange_failed');
                 return ['logged' => false];
             }
 
             if ($accessToken->hasExpired()) {
+                Span::getCurrent()->setAttribute('claire.auth.callback.reason', 'access_token_expired');
                 return ['logged' => false];
             }
 
             $idToken = $accessToken->getValues()['id_token'] ?? null;
             if ($idToken === null) {
+                Span::getCurrent()->setAttribute('claire.auth.callback.reason', 'id_token_missing');
                 return ['logged' => false];
             }
 
             $parser = new Parser(new JoseEncoder());
             $token = $parser->parse($idToken);
 
-            if (! $token instanceof UnencryptedToken) {
-                return ['logged' => false];
-            }
-
-            if (! $this->validateToken($token)) {
+            if (! $token instanceof UnencryptedToken || ! $this->validateToken($token)) {
+                Span::getCurrent()->setAttribute('claire.auth.callback.reason', 'id_token_invalid');
                 return ['logged' => false];
             }
 
             $tokenInfo = $token->claims()->all();
+            if (! is_string($tokenInfo['sub'] ?? null) || $tokenInfo['sub'] === '') {
+                Span::getCurrent()->setAttribute('claire.auth.callback.reason', 'subject_invalid');
+                return ['logged' => false];
+            }
 
             $session->delete('oidc_state');
 
             return [
                 'logged' => true,
-                'id' => $tokenInfo['sub'] ?? null,
+                'id' => $tokenInfo['sub'],
                 'data' => $this->normalizeUserData($tokenInfo),
+                'adminExpiresAt' => $this->adminDeadline($token),
             ];
         } catch (\Exception $exception) {
-            $this->logger->info('Error processing OIDC callback', ['exception' => $exception]);
+            Span::getCurrent()->setAttribute('claire.auth.callback.reason', 'callback_exception');
+            $this->logger->info('Error processing OIDC callback', ['type' => $exception::class]);
             return ['logged' => false];
         }
+    }
+
+    private function adminDeadline(UnencryptedToken $verified): ?int
+    {
+        $span = Span::getCurrent();
+        $group = $this->settings->get('oidc.admin_group', '');
+        $claim = $this->settings->get('oidc.groups_claim', 'groups');
+        if (! is_string($group) || trim($group) === '' || ! is_string($claim) || trim($claim) === '') {
+            $span->setAttribute('claire.auth.admin.reason', 'group_not_configured');
+            return null;
+        }
+
+        // Preserve JSON objects: associative decoding turns {"0":"admin"} into a list.
+        $payload = (new JoseEncoder())->base64UrlDecode($verified->claims()->toString());
+        $claims = json_decode($payload, false, 512, JSON_THROW_ON_ERROR);
+        $groups = $claims->{$claim} ?? null;
+        $present = property_exists($claims, $claim);
+        $valid = is_array($groups) && array_all($groups, static fn ($value): bool => is_string($value));
+        $span->setAttributes([
+            'claire.auth.admin.claim_present' => $present,
+            'claire.auth.admin.claim_valid' => $valid,
+        ]);
+        $reason = match (true) {
+            ! $present => 'claim_missing',
+            ! $valid => 'claim_invalid',
+            ! in_array($group, $groups, true) => 'group_not_matched',
+            ! is_int($claims->iat ?? null) || ! is_int($claims->exp ?? null) => 'proof_invalid',
+            default => null,
+        };
+        if ($reason !== null) {
+            $span->setAttribute('claire.auth.admin.reason', $reason);
+            return null;
+        }
+
+        $deadline = min($claims->iat + 900, $claims->exp);
+        if ($deadline <= time()) {
+            $span->setAttribute('claire.auth.admin.reason', 'proof_expired');
+            return null;
+        }
+
+        return $deadline;
     }
 
     /**

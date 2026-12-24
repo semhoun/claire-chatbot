@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Job\Web;
 
 use App\Brain\Agent;
-use App\Brain\BrainAvatar;
-use App\Brain\BrainRegistry;
-use App\Services\ThemeRegistry;
+use App\Test\Support\FixtureBrainRegistry;
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Job\Web\NewMessageJob;
 use App\Renderer\ChatDataRenderer;
@@ -41,13 +39,8 @@ interface StreamFixture
     public function getMessage(): Message;
 }
 
-final class StreamingJobTestAgent extends Agent implements BrainAvatar
+final class StreamingJobTestAgent extends Agent
 {
-    public const string NAME = 'Test';
-    public const string DESCRIPTION = 'Test';
-    public const string AVATAR = '';
-    public const string THEME = 'cyberpunk';
-
     public function __construct(
         private ContainerInterface $testContainer,
         SessionInterface $session,
@@ -359,8 +352,8 @@ final class NewMessageJobTest extends TestCase
         }, tools: [$this->probeTool($counter)]);
         $payload = $this->payload('real-lock');
         new \ReflectionMethod($job, 'initContext')->invoke($job, $payload);
-        $registry = new \ReflectionProperty($job, 'brainRegistry')->getValue($job);
-        $agent = $registry->get('test', new \App\Services\Session\InMemorySession($payload['session']), 'real-lock');
+        $registry = new \ReflectionProperty($job, 'queuedAddons')->getValue($job);
+        $agent = $registry->load($payload['addons'], new \App\Services\Session\InMemorySession($payload['session']), 'real-lock');
         new \ReflectionProperty($job, 'agent')->setValue($job, $agent);
         try {
             new \ReflectionMethod($job, 'processChatStream')->invoke($job, $lock);
@@ -987,7 +980,7 @@ final class NewMessageJobTest extends TestCase
         self::assertSame('queued', $publisher->generationState()->get('user-1', 'thread')['status']);
     }
 
-    public function testWorkerOnlyFinalizesPreEntryFailureAfterConfirmedDeadLetter(): void
+    public function testWorkerFinalizesUnavailableAgentOnceEvenWithDeadLetterRecovery(): void
     {
         foreach ([false, true] as $dead) {
             $events = [];
@@ -996,7 +989,7 @@ final class NewMessageJobTest extends TestCase
             $sql = new \ReflectionProperty($job, 'connection')->getValue($job);
             $settings = new \ReflectionProperty($job, 'settings')->getValue($job);
             $payload = $this->payload('final-failure');
-            $payload['session']['brain_avatar'] = 'missing';
+            $payload['addons'] = ['brain' => 'missing', 'brainId' => 'deleted'];
             $publisher->generationState()->set('user-1', 'final-failure', 'message-final-failure', 'queued', false);
             $recovery = new \App\Services\ChatTurnRecovery($sql, $publisher,
                 new \App\Services\TelegramGeneration($settings, $sql, $publisher->generationState()),
@@ -1021,27 +1014,29 @@ final class NewMessageJobTest extends TestCase
             $container->method('get')->willReturnCallback(static fn (string $id): object => $id === NewMessageJob::class ? $job : $recovery);
             $worker = new \App\Services\Queue\QueueWorker($backend, $container, new NullLogger());
             self::assertSame(1, $worker->run(new \App\Services\Queue\QueueWorkerOptions('test', 0, 1, 10), 'worker'));
-            self::assertSame($dead ? 'error' : 'queued', $publisher->generationState()->get('user-1', 'final-failure')['status']);
-            self::assertSame($dead ? 'rolled_back' : false, $pdo->query('SELECT status FROM chat_turn')->fetchColumn());
-            self::assertCount($dead ? 1 : 0, $events);
+            $recovery->recover();
+            self::assertSame('error', $publisher->generationState()->get('user-1', 'final-failure')['status']);
+            self::assertSame('rolled_back', $pdo->query('SELECT status FROM chat_turn')->fetchColumn());
+            self::assertCount(1, $events);
+            self::assertSame('chat.error', $events[0]['event']);
+            self::assertSame('addon_unavailable', $events[0]['payload']['error']);
         }
     }
 
-    public function testRecoverablePreStreamFailureCanBeRetried(): void
+    public function testUnpinnedPayloadCannotRunOrRetry(): void
     {
-        $handler = $this->createStub(StreamFixture::class);
+        $handler = $this->createMock(StreamFixture::class);
+        $handler->expects(self::never())->method('events');
         [$job, $publisher] = $this->job($handler);
         $payload = $this->payload('thread');
-        $payload['session']['brain_avatar'] = 'missing';
-        for ($attempt = 0; $attempt < 2; $attempt++) {
-            try {
-                $job->handle($payload);
-                self::fail('Initialization failure was swallowed');
-            } catch (\InvalidArgumentException $exception) {
-                self::assertStringContainsString('missing', $exception->getMessage());
-            }
+        unset($payload['addons']);
+        try {
+            $job->handle($payload);
+            self::fail('Unpinned job ran');
+        } catch (\App\Services\Queue\NonRetryableJobException $exception) {
+            self::assertInstanceOf(\App\Services\AddonUnavailable::class, $exception->getPrevious());
         }
-        self::assertSame([], $publisher->generationState()->get('user-1', 'thread'));
+        self::assertSame('error', $publisher->generationState()->get('user-1', 'thread')['status']);
     }
 
     public function testInvalidPayloadCannotPublishUsingPreviousJobContext(): void
@@ -1082,6 +1077,7 @@ final class NewMessageJobTest extends TestCase
     private function payload(string $thread): array
     {
         return ['threadId' => $thread, 'sessionId' => 'tab', 'messageId' => 'message-' . $thread,
+            'addons' => ['brain' => 'test', 'brainId' => 'brain-1'],
             'message' => 'Question', 'session' => [Auth::USERID => 'user-1', 'brain_avatar' => 'test']];
     }
 
@@ -1102,10 +1098,11 @@ final class NewMessageJobTest extends TestCase
     ): array
     {
         $settings = new Settings(['redis' => ['prefix' => 'test:'], 'queue' => ['defaultQueue' => 'served-default'],
-            'llm' => ['brains' => ['test' => StreamingJobTestAgent::class],
+            'tools' => ['comfyui' => ['enabled' => false]],
+            'llm' => [
                 'stop' => ['enabled' => $stopEnabled], 'semanticMemory' => ['enabled' => $semanticEnabled],
                 'openai' => ['contextWindow' => 50000],
-                'yamlBrains' => ['path' => '/tmp/kilo/no-brains']] + $llmSettings]);
+            ] + $llmSettings]);
         $redis = $this->createStub(RedisClient::class);
         $storage = [];
         $redis->method('hgetall')->willReturnCallback(static function (string $key) use (&$storage, $redisUnavailable): array {
@@ -1175,8 +1172,15 @@ final class NewMessageJobTest extends TestCase
         });
         $renderer = new ChatDataRenderer(
             new GeneratedFileProcessor($settings, $this->createStub(EntityManagerInterface::class)));
+        require_once Settings::getAppRoot() . '/test/Support/FixtureBrainRegistry.php';
+        $repository = $this->createStub(\App\Repository\AddonRepository::class);
+        $repository->method('active')->willReturnMap([['brain', [
+            'test' => ['id' => 'brain-1', 'definition' => ['name' => 'Test', 'instruction' => 'Test']],
+        ]]]);
+        $brains = new FixtureBrainRegistry($settings, $container, $repository, StreamingJobTestAgent::class);
         return [new NewMessageJob($logger, $renderer,
-            new BrainRegistry($settings, $container, new ThemeRegistry($settings)),
+            new \App\Services\QueuedAddons($brains,
+                new \App\Services\ComfyUIWorkflowRegistry($settings, $repository), $settings),
             $publisher, new ChatAudioPublisher($audio ?? $this->createStub(AudioServiceInterface::class),
                 $publisher, new NullLogger()), $connection, $settings, $memory, $semanticQueue),
             $publisher, $pdo, $connection, $memory];

@@ -34,6 +34,8 @@ final class RedisQueueBackendTest extends TestCase
         }
         $this->prefix = 'queue-test:' . bin2hex(random_bytes(8)) . ':';
         $this->settings = new Settings([
+            'session' => ['defaultParams' => ['brain_avatar' => 'claire']],
+            'tools' => ['comfyui' => ['enabled' => false]],
             'redis' => [
                 'host' => '127.0.0.1', 'port' => (int) $port, 'timeout' => 2.0,
                 'database' => 0, 'password' => null, 'prefix' => $this->prefix,
@@ -362,11 +364,16 @@ final class RedisQueueBackendTest extends TestCase
     public function testLogicalQueuesUseRawRedisWithoutSqlOutbox(): void
     {
         $sql = \Doctrine\DBAL\DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $addons = $this->createStub(\App\Repository\AddonRepository::class);
+        $addons->method('active')->willReturnMap([['brain', [
+            'claire' => ['id' => 'brain-42', 'definition' => ['name' => 'Claire', 'instruction' => 'Be helpful.']],
+        ]]]);
         $builder = new \DI\ContainerBuilder();
         $builder->addDefinitions(Settings::getAppRoot() . '/config/dependencies.php');
         $builder->addDefinitions([
             Settings::class => $this->settings,
             \Doctrine\DBAL\Connection::class => $sql,
+            \App\Repository\AddonRepository::class => $addons,
         ]);
         $container = $builder->build();
         $dispatcher = $container->get(\App\Services\Queue\QueueDispatcherInterface::class);
@@ -390,6 +397,11 @@ final class RedisQueueBackendTest extends TestCase
             self::assertArrayNotHasKey('outbox_id', $raw);
             if ($jobClass === \App\Job\Telegram\StartThreadJob::class) {
                 $payload['generationId'] = $id;
+            }
+            if (in_array($jobClass, [\App\Job\Web\NewMessageJob::class, \App\Job\Web\StartThreadJob::class], true)) {
+                $payload['addons'] = [
+                    'brain' => 'claire', 'brainId' => 'brain-42', 'workflow' => null, 'workflowId' => null,
+                ];
             }
             self::assertSame($payload, json_decode($raw['payload'], true, flags: JSON_THROW_ON_ERROR));
             $message = $backend->reserveNextAvailable($queue, 0);

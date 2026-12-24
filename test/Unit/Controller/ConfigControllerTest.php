@@ -56,7 +56,6 @@ final class ConfigControllerTest extends TestCase
         });
 
         $settings = new Settings([
-            'llm' => ['brains' => []],
             'tools' => ['comfyui' => ['enabled' => false]],
         ]);
 
@@ -69,11 +68,22 @@ final class ConfigControllerTest extends TestCase
 
         $this->controller = new ConfigController(
             $this->entityManager,
-            new BrainRegistry($settings, $container, new ThemeRegistry($settings)),
-            new ComfyUIWorkflowRegistry($settings),
+            new BrainRegistry($settings, $container, new ThemeRegistry($settings),
+                $this->createStub(\App\Repository\AddonRepository::class)),
+            new ComfyUIWorkflowRegistry($settings, $this->createStub(\App\Repository\AddonRepository::class)),
             $settings,
             $audioService,
         );
+    }
+
+    public function testUnavailableChoicesDoNotOverwritePreferences(): void
+    {
+        $this->session->expects(self::never())->method('set');
+        $this->entityManager->expects(self::never())->method('flush');
+        $request = $this->createRequestWithSession(['avatar' => 'local', 'workflow' => 'local']);
+        $response = $this->responseFactory->createResponse();
+        self::assertSame(400, $this->controller->brainAvatar($request, $response)->getStatusCode());
+        self::assertSame(404, $this->controller->comfyuiWorkflow($request, $response)->getStatusCode());
     }
 
     public function testTelegramFormReturns401WhenNotAuthenticated(): void
@@ -164,11 +174,12 @@ final class ConfigControllerTest extends TestCase
             $sql->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
         }
         $this->entityManager->method('getConnection')->willReturn($sql);
-        $settings = new Settings(['llm' => ['brains' => [], 'semanticMemory' => ['enabled' => true]],
+        $settings = new Settings(['llm' => ['semanticMemory' => ['enabled' => true]],
             'tools' => ['comfyui' => ['enabled' => false]]]);
+        $addons = $this->createStub(\App\Repository\AddonRepository::class);
         return [new ConfigController($this->entityManager,
-            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings)),
-            new ComfyUIWorkflowRegistry($settings), $settings, $this->createStub(AudioServiceInterface::class)), $sql];
+            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings), $addons),
+            new ComfyUIWorkflowRegistry($settings, $addons), $settings, $this->createStub(AudioServiceInterface::class)), $sql];
     }
 
     public function testAudioPreferencesArePersisted(): void

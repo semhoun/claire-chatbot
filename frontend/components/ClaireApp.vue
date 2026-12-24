@@ -7,6 +7,7 @@ import { BrowserAudio } from '../services/browser-audio'
 import type { AudioDictationMode, ChatMessage, ClaireBootstrap, SseUpdate, Theme } from '../types'
 import ChatMessages from './ChatMessages.vue'
 import ClaireIcon from './ClaireIcon.vue'
+import { assistantTypes } from '../types'
 import HistoryList from './HistoryList.vue'
 import FilesList from './FilesList.vue'
 import RagList from './RagList.vue'
@@ -70,10 +71,28 @@ const activeSubmissionId = ref<string | null>(null)
 const stopRequested = ref<string | null>(null)
 const generationStopped = ref(false)
 const message = ref('')
+const refreshedChoices = ref<ClaireBootstrap>()
+const choices = computed(() => refreshedChoices.value ?? props.config)
+const brainUnavailable = ref(props.config.brainUnavailable === true)
+const workflowUnavailable = ref(props.config.workflowUnavailable === true)
+const refreshFailed = ref(false)
+const refreshingChoices = ref(false)
 const currentBrain = ref(props.config.currentBrain)
-const brainInfo = computed(() => currentBrain.value === props.config.currentBrain
-  ? props.config.brainInfo
-  : props.config.brains.find(brain => brain.slug === currentBrain.value) ?? props.config.brainInfo)
+const selectedBrain = computed(() => choices.value.brains.find(brain => brain.slug === currentBrain.value))
+const noAssistants = computed(() => choices.value.brains.length === 0)
+const assistantOptions = computed(() => choices.value.brains.map(brain => ({
+  slug: brain.slug, label: `${brain.name} · ${assistantTypes[brain.type ?? 'agent']}`,
+})))
+const choiceNotice = computed(() => {
+  if (refreshFailed.value) return 'Impossible de vérifier les choix disponibles.'
+  if (noAssistants.value) return 'Aucun assistant actif pour le moment.'
+  if (brainUnavailable.value || !selectedBrain.value) return 'Assistant indisponible. Choisissez un autre assistant dans les préférences.'
+  if (workflowUnavailable.value) return 'Workflow indisponible. Choisissez un autre workflow dans les préférences.'
+  return ''
+})
+const brainInfo = computed(() => currentBrain.value === choices.value.currentBrain
+  ? choices.value.brainInfo
+  : selectedBrain.value ?? choices.value.brainInfo)
 const theme = computed<Theme>(() => {
   const value = brainInfo.value.theme
   // The backend validates semantics; malformed transport falls back to common CSS.
@@ -303,16 +322,14 @@ function beginNavigation(): void {
   closeModal()
 }
 
-const brainName = computed(() => {
-  return props.config.brains.find((brain) => brain.slug === currentBrain.value)?.name
-    ?? brainInfo.value.name
-})
+const brainName = computed(() => selectedBrain.value?.name ?? 'Assistant indisponible')
 
 const layoutLabel = computed(() => {
   return layoutMode.value === 'compact' ? 'Largeur 800px' : 'Plein écran'
 })
 
-const composerDisabled = computed(() => busy.value || responding.value)
+const selectionBlocked = computed(() => !!choiceNotice.value || refreshingChoices.value)
+const composerDisabled = computed(() => busy.value || responding.value || selectionBlocked.value)
 const canStop = computed(() => props.config.stopAvailable === true && responding.value
   && activeMessageId.value !== null && activeSubmissionId.value !== null)
 const assistantLoading = computed(() => responding.value && !textTransmitting.value)
@@ -548,6 +565,7 @@ function handleStreamUpdate(type: string, update: SseUpdate): void {
     && update.turnStatus === 'running' && update.messageId === update.activeMessageId
     && pending?.messageId !== undefined && pending.messageId === update.messageId
   if (pending && update.messageId) pending.messageId = update.messageId
+  if (type === 'chat.error' && update.error === 'addon_unavailable') void refreshChoices()
   if (type !== 'chat.snapshot' && update.rollbackConfirmed === true && update.turnStatus === 'rolled_back') {
     settleTurn(update)
     void connectStream()
@@ -1022,6 +1040,10 @@ async function submitMessage(): Promise<void> {
         pendingMessages.delete(optimisticId)
         chatMessages.value = chatMessages.value.filter(entry => entry.id !== optimisticId
           && entry.submissionId !== optimisticId)
+        if (await unavailable(response)) {
+          if (current() && activeMessageId.value === null) finishResponse()
+          return
+        }
       }
       throw new Error(`HTTP ${response.status}`)
     }
@@ -1327,6 +1349,7 @@ function clearConversationDrafts(): void {
 }
 
 function createConversation(): void {
+  if (selectionBlocked.value) return
   navigateConversation(startNewConversation)
 }
 
@@ -1335,7 +1358,11 @@ async function startNewConversation(): Promise<void> {
   const current = captureContext()
   await withBusy(async () => {
     const data = new URLSearchParams({ sessionId: sessionId.value })
-    const response = await checkedRequest('/history/new', { method: 'POST', body: data })
+    const response = await client.request('/history/new', { method: 'POST', body: data })
+    if (!response.ok) {
+      if (await unavailable(response)) return
+      throw new Error(`HTTP ${response.status}`)
+    }
     if (!current()) return
     const payload = await response.json() as { threadId: string; sessionId: string }
     if (!current()) return
@@ -1577,13 +1604,50 @@ async function postSetting(path: string, values: Record<string, string>): Promis
   })
 }
 
-async function changeBrain(): Promise<void> {
-  await postSetting('/config/brain_avatar', { avatar: currentBrain.value })
-  notify('Assistant sélectionné.')
+async function unavailable(response: Response): Promise<boolean> {
+  if (response.status !== 422 || (await response.json().catch(() => null))?.error !== 'addon_unavailable') return false
+  void refreshChoices()
+  return true
 }
 
-async function changeWorkflow(): Promise<void> {
-  await postSetting('/config/comfyui_workflow', { workflow: currentWorkflow.value })
+let choiceRevision = 0
+async function refreshChoices(): Promise<void> {
+  const revision = ++choiceRevision
+  refreshingChoices.value = true
+  try {
+    const path = props.config.mode === 'normal' ? '/?choices=1' : '/embed?choices=1'
+    const response = await checkedRequest(path, { headers: { Accept: 'application/json' }, cache: 'no-store' })
+    const result = await response.json() as ClaireBootstrap
+    if (destroyed || revision !== choiceRevision) return
+    refreshedChoices.value = result
+    currentBrain.value = result.currentBrain
+    currentWorkflow.value = result.currentWorkflow
+    brainUnavailable.value = result.brainUnavailable === true
+    workflowUnavailable.value = result.workflowUnavailable === true
+    refreshFailed.value = false
+  } catch {
+    if (revision === choiceRevision) refreshFailed.value = true
+  } finally {
+    if (revision === choiceRevision) refreshingChoices.value = false
+  }
+}
+
+async function changeChoice(brain: boolean): Promise<void> {
+  const selection = brain ? currentBrain : currentWorkflow
+  const slug = selection.value
+  const path = brain ? '/config/brain_avatar' : '/config/comfyui_workflow'
+  await withBusy(async () => {
+    try {
+      await checkedRequest(path, { method: 'POST', body: new URLSearchParams({ [brain ? 'avatar' : 'workflow']: slug }) })
+      if (selection.value !== slug) return
+      if (brain) brainUnavailable.value = false
+      else workflowUnavailable.value = false
+      notify(brain ? 'Assistant sélectionné.' : 'Workflow sélectionné.')
+    } catch (error) {
+      if (selection.value === slug) await refreshChoices()
+      throw error
+    }
+  })
 }
 
 async function changeMemory(): Promise<void> {
@@ -1789,11 +1853,12 @@ onBeforeUnmount(() => {
       <div class="claire-embed" :class="{ 'is-collapsed': collapsed }">
         <nav class="claire-embed-toolbar" aria-label="Menu embed" @click.self="collapsed = !collapsed">
           <button class="claire-embed-toolbar__left" type="button" :aria-label="`${collapsed ? 'Ouvrir' : 'Réduire'} la conversation avec ${brainName}`" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
-            <img class="claire-embed-toolbar__avatar" :src="brainInfo.avatar" alt="" width="32" height="32">
+            <img v-if="selectedBrain && brainInfo.avatar" class="claire-embed-toolbar__avatar" :src="brainInfo.avatar" alt="" width="32" height="32">
+            <ClaireIcon v-else class="claire-embed-toolbar__avatar" name="user" />
             <span class="claire-embed-toolbar__title">{{ brainName }}</span>
           </button>
           <div class="claire-embed-toolbar__right">
-            <button class="claire-embed-toolbar__item" type="button" title="Nouvelle conversation" aria-label="Nouvelle conversation" @click="createConversation"><ClaireIcon name="plus" /></button>
+              <button class="claire-embed-toolbar__item" type="button" title="Nouvelle conversation" aria-label="Nouvelle conversation" :disabled="selectionBlocked" @click="createConversation"><ClaireIcon name="plus" /></button>
                 <button v-if="config.user" class="claire-embed-toolbar__item" type="button" title="Compte" aria-label="Compte" data-panel="account" :aria-expanded="openMenu === 'account'" @click="toggleMenu('account')"><ClaireIcon name="user" /></button>
                 <div class="claire-embed-toolbar__dropdown">
                   <button id="claire-rag-toggle" class="claire-embed-toolbar__item" type="button" title="Documents RAG" aria-label="Documents RAG" data-panel="rag" :aria-expanded="openMenu === 'rag'" @click="toggleMenu('rag')"><ClaireIcon name="rag" /><span id="claire-rag-count-badge" class="claire-embed-toolbar__badge">{{ ragCount }}</span></button>
@@ -1812,10 +1877,17 @@ onBeforeUnmount(() => {
               <div v-if="openMenu === 'preferences'" class="claire-embed-toolbar__subpanel claire-embed-toolbar__subpanel--prefs is-visible">
                  <h2 class="claire-options__heading">Assistant</h2>
                 <label class="claire-embed-toolbar__subpanel-section">Profil
-                  <select id="claire-brain-selector" v-model="currentBrain" @change="changeBrain"><option v-for="brain in config.brains" :key="brain.slug" :value="brain.slug">{{ brain.name }}</option></select>
+                  <select id="claire-brain-selector" v-model="currentBrain" :disabled="refreshingChoices || noAssistants" @change="changeChoice(true)">
+                    <option v-if="noAssistants" disabled :value="currentBrain">Aucun assistant actif</option>
+                    <option v-else-if="!selectedBrain" disabled :value="currentBrain">Indisponible : {{ currentBrain }}</option>
+                    <option v-for="brain in assistantOptions" :key="brain.slug" :value="brain.slug">{{ brain.label }}</option>
+                  </select>
                 </label>
-                <label v-if="config.comfyuiEnabled" class="claire-embed-toolbar__subpanel-section">Workflow
-                  <select id="claire-comfyui-workflow-selector" v-model="currentWorkflow" @change="changeWorkflow"><option v-for="workflow in config.workflows" :key="workflow.slug" :value="workflow.slug">{{ workflow.label }}</option></select>
+                <label v-if="choices.comfyuiEnabled" class="claire-embed-toolbar__subpanel-section">Workflow
+                  <select id="claire-comfyui-workflow-selector" v-model="currentWorkflow" :disabled="refreshingChoices" @change="changeChoice(false)">
+                    <option v-if="workflowUnavailable" disabled :value="choices.currentWorkflow">Indisponible : {{ choices.currentWorkflow }}</option>
+                    <option v-for="workflow in choices.workflows" :key="workflow.slug" :value="workflow.slug">{{ workflow.label }}</option>
+                  </select>
                 </label>
                  <h2 class="claire-options__heading">Mémoire</h2>
                  <label class="claire-embed-toolbar__subpanel-section">Mémoire longue durée <input id="claire-long-term-memory" v-model="longTermMemory" type="checkbox" role="switch" @change="changeMemory"></label>
@@ -1849,6 +1921,7 @@ onBeforeUnmount(() => {
           </main>
           <button v-if="!followingConversation && chatMessages.length" id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" @click="scrollToBottom"><ClaireIcon name="arrow-down" /> Revenir au dernier message</button>
           <footer class="claire-chat-input">
+            <p v-if="choiceNotice" class="claire-turn-notice" role="status">{{ choiceNotice }} <button class="claire-btn claire-btn--secondary" :disabled="refreshingChoices" @click="refreshChoices">Actualiser</button></p>
             <p v-if="stopRequested || generationStopped" class="claire-turn-notice" role="status">{{ stopRequested ? 'Arrêt demandé. Un outil en cours peut encore se terminer ; ses effets ne sont pas annulés.' : 'Génération arrêtée. Le texte partiel a été conservé.' }}</p>
             <div v-if="generationError || failedDraft" class="claire-is-visible claire-turn-notice" id="claire-history-tooltip-banner" data-variant="error" role="alert"><span v-if="generationError">Désolé, une erreur est survenue lors du traitement de votre message.</span><span v-else>Un message échoué et ses pièces jointes peuvent être restaurés.</span>
               <div class="claire-turn-notice__actions"><button v-if="failedDraft" class="claire-btn claire-btn--secondary" type="button" @click="restoreDraft(failedDraft)">Restaurer le message et ses pièces jointes</button>
@@ -1878,8 +1951,8 @@ onBeforeUnmount(() => {
         <div class="claire-chat-shell" :inert.attr="optionsOpen || modal || lightboxUrl ? true : undefined">
           <header class="claire-chat-header">
             <div class="claire-chat-header__main">
-              <img class="claire-chat-header__avatar" :src="brainInfo.avatar" alt="">
-              <div class="claire-chat-header__info"><span class="claire-chat-header__title">{{ brainName }}</span><span class="claire-chat-header__subtitle">{{ brainInfo.description }}</span></div>
+              <img v-if="selectedBrain && brainInfo.avatar" class="claire-chat-header__avatar" :src="brainInfo.avatar" alt="">
+              <div class="claire-chat-header__info"><span class="claire-chat-header__title">{{ brainName }}</span><span v-if="selectedBrain" class="claire-chat-header__subtitle">{{ brainInfo.description }}</span></div>
             </div>
             <button class="claire-options-toggle" :class="{ 'claire-is-active': optionsOpen }" type="button" aria-label="Ouvrir le menu" :aria-expanded="optionsOpen" @click="optionsOpen ? closeMenus() : (optionsOpen = true)">
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1892,6 +1965,7 @@ onBeforeUnmount(() => {
           </main>
           <button v-if="!followingConversation && chatMessages.length" id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" @click="scrollToBottom"><ClaireIcon name="arrow-down" /> Revenir au dernier message</button>
           <footer class="claire-chat-input">
+            <p v-if="choiceNotice" class="claire-turn-notice" role="status">{{ choiceNotice }} <button class="claire-btn claire-btn--secondary" :disabled="refreshingChoices" @click="refreshChoices">Actualiser</button></p>
             <p v-if="stopRequested || generationStopped" class="claire-turn-notice" role="status">{{ stopRequested ? 'Arrêt demandé. Un outil en cours peut encore se terminer ; ses effets ne sont pas annulés.' : 'Génération arrêtée. Le texte partiel a été conservé.' }}</p>
             <div v-if="generationError || failedDraft" class="claire-is-visible claire-turn-notice" id="claire-history-tooltip-banner" data-variant="error" role="alert"><span v-if="generationError">Désolé, une erreur est survenue lors du traitement de votre message.</span><span v-else>Un message échoué et ses pièces jointes peuvent être restaurés.</span>
               <div class="claire-turn-notice__actions"><button v-if="failedDraft" class="claire-btn claire-btn--secondary" type="button" @click="restoreDraft(failedDraft)">Restaurer le message et ses pièces jointes</button>
@@ -1918,7 +1992,7 @@ onBeforeUnmount(() => {
        <aside ref="optionsPanel" class="claire-options-panel" :class="{ 'claire-is-open': optionsOpen }" :inert.attr="!optionsOpen || modal || lightboxUrl ? true : undefined" :role="optionsOpen && !modal && !lightboxUrl ? 'dialog' : undefined" :aria-modal="optionsOpen && !modal && !lightboxUrl ? 'true' : undefined" :aria-label="`Menu de ${brainName}`" tabindex="-1">
         <button class="claire-options-close" type="button" aria-label="Fermer" @click="closeMenus"><ClaireIcon name="close" /></button>
          <section class="claire-options-panel__section"><h2 class="claire-options-panel__title">Conversations</h2>
-          <button class="claire-options-item" type="button" @click="createConversation"><span class="claire-options-item__label">Nouvelle conversation</span></button>
+          <button class="claire-options-item" type="button" :disabled="selectionBlocked" @click="createConversation"><span class="claire-options-item__label">Nouvelle conversation</span></button>
            <button id="claire-history-toggle" class="claire-options-item" type="button" :aria-expanded="openMenu === 'history'" @click="toggleMenu('history')"><span class="claire-options-item__label">Historique des conversations</span><span id="claire-history-count-badge" class="claire-options-item__badge">{{ historyCount }}</span></button>
           <div v-if="openMenu === 'history'" id="claire-history-list" class="claire-options-subpanel"><HistoryList :histories="histories" :busy="busy" @open="openHistory" @delete="deleteHistory" /></div>
         </section>
@@ -1929,8 +2003,19 @@ onBeforeUnmount(() => {
           <div v-if="openMenu === 'rag'" id="claire-rag-list" class="claire-options-subpanel claire-rag-root"><RagList :data="rag" :busy="busy" :upload="file => uploadFile(file, 'rag')" @segments="openRagSegmentsModal" @toggle="toggleRag" @delete="deleteRag" @text="openRagForm('text')" @url="openRagForm('url')" /></div>
         </section>
          <section class="claire-options-panel__section"><h2 class="claire-options-panel__title">Préférences</h2>
-          <label class="claire-options-item"><span class="claire-options-item__label">Assistant</span><select id="claire-brain-selector" v-model="currentBrain" @change="changeBrain"><option v-for="brain in config.brains" :key="brain.slug" :value="brain.slug">{{ brain.name }}</option></select></label>
-          <label v-if="config.comfyuiEnabled" class="claire-options-item"><span class="claire-options-item__label">Workflow ComfyUI</span><select id="claire-comfyui-workflow-selector" v-model="currentWorkflow" @change="changeWorkflow"><option v-for="workflow in config.workflows" :key="workflow.slug" :value="workflow.slug">{{ workflow.label }}</option></select></label>
+          <label class="claire-options-item"><span class="claire-options-item__label">Assistant</span>
+            <select id="claire-brain-selector" v-model="currentBrain" :disabled="refreshingChoices || noAssistants" @change="changeChoice(true)">
+              <option v-if="noAssistants" disabled :value="currentBrain">Aucun assistant actif</option>
+              <option v-else-if="!selectedBrain" disabled :value="currentBrain">Indisponible : {{ currentBrain }}</option>
+              <option v-for="brain in assistantOptions" :key="brain.slug" :value="brain.slug">{{ brain.label }}</option>
+            </select>
+          </label>
+          <label v-if="choices.comfyuiEnabled" class="claire-options-item"><span class="claire-options-item__label">Workflow ComfyUI</span>
+            <select id="claire-comfyui-workflow-selector" v-model="currentWorkflow" :disabled="refreshingChoices" @change="changeChoice(false)">
+              <option v-if="workflowUnavailable" disabled :value="choices.currentWorkflow">Indisponible : {{ choices.currentWorkflow }}</option>
+              <option v-for="workflow in choices.workflows" :key="workflow.slug" :value="workflow.slug">{{ workflow.label }}</option>
+            </select>
+          </label>
           <label class="claire-options-item"><span class="claire-options-item__label">Mémoire longue durée</span><input id="claire-long-term-memory" v-model="longTermMemory" type="checkbox" role="switch" @change="changeMemory"></label>
           <button id="claire-rebuild-long-term-memory" class="claire-options-item" type="button" @click="rebuildMemory"><span class="claire-options-item__label">Reconstruire la mémoire depuis l’historique</span></button>
           <template v-if="config.semanticMemoryAvailable === true">
@@ -1949,9 +2034,11 @@ onBeforeUnmount(() => {
           <button class="claire-options-item" type="button" @click="openTelegram"><span class="claire-options-item__label">Configuration Telegram</span></button>
           <button class="claire-options-item" type="button" @click="logout"><span class="claire-options-item__label">Se déconnecter</span></button>
         </section>
+        <slot name="adminButton" />
       </aside>
     </section>
 
+    <slot v-if="config.mode === 'normal'" name="administration" :client="client" :refresh="refreshChoices" />
     <span class="claire-visually-hidden" role="status">{{ replyAnnouncement }}</span>
     <div v-if="modal" class="claire-modal-backdrop claire-is-visible" @click="closeModal"></div>
     <div v-if="modal" ref="modalElement" class="claire-modal claire-is-open" role="dialog" aria-modal="true" aria-labelledby="claire-modal-title" tabindex="-1" :aria-busy="modalBusy" :data-variant="modal.variant">

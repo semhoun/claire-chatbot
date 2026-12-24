@@ -10,10 +10,12 @@ use App\Brain\LongTermMemory;
 use App\Brain\LongTermMemoryRebuilder;
 use App\Entity\File;
 use App\Entity\User;
+use App\Repository\AddonRepository;
 use App\Enums\TelegramAction;
 use App\Services\Audio\AudioServiceInterface;
 use App\Services\Queue\QueueDoer;
 use App\Services\Session\TelegramSession;
+use App\Services\Session\InMemorySession;
 use Doctrine\ORM\EntityManager;
 use League\Flysystem\Filesystem;
 use League\Flysystem\FilesystemException;
@@ -46,6 +48,9 @@ class TelegramService implements QueueDoer
     private const float CHAT_ACTION_REFRESH_INTERVAL = 4.0;
 
     private readonly TelegramSession $telegramSession;
+
+    /** @var array<string, mixed>|null */
+    private ?array $selection = null;
 
     private float $lastChatActionAt = 0.0;
 
@@ -92,7 +97,57 @@ class TelegramService implements QueueDoer
             return;
         }
 
-        $this->processUpdate(Update::fromJson($updateJson));
+        $this->selection = $payload['addons'] ?? [];
+        try {
+            $this->processUpdate(Update::fromJson($updateJson));
+        } finally {
+            $this->selection = null;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    public function captureUpdate(Update $update): array
+    {
+        $message = $update->message;
+        if ($message?->from === null || (str_starts_with($message->text ?? '', '/')
+            && explode(' ', $message->text)[0] !== '/start') || ! $this->manageSession((string) $message->from->id)) {
+            return [];
+        }
+
+        try {
+            return $this->captureAddons();
+        } catch (AddonUnavailable) {
+            // Journal the rejection like any other update, including Telegram redeliveries.
+            return [];
+        }
+    }
+
+    /** @return array<string, mixed> */
+    public function captureAddons(): array
+    {
+        return $this->addons()->capture($this->telegramSession->all());
+    }
+
+    private function addons(): QueuedAddons
+    {
+        return new QueuedAddons($this->brainRegistry, $this->comfyUIWorkflowRegistry, $this->settings);
+    }
+
+    private function loadAgent(string $threadId): \App\Brain\Agent|\App\Brain\RagBrain
+    {
+        $session = new InMemorySession($this->telegramSession->all());
+        $session->set('threadId', $threadId);
+        return $this->addons()->load($this->selection ?? $this->captureAddons(), $session, $threadId);
+    }
+
+    private function notifyGenerationFailure(int $chatId, ?\Throwable $error): void
+    {
+        if ($error instanceof AddonUnavailable) {
+            $this->sendMessage($chatId, AddonUnavailable::MESSAGE . ' /brain ou /comfyui');
+            return;
+        }
+
+        $this->sendFailureNotice($chatId);
     }
 
     /**
@@ -197,26 +252,12 @@ class TelegramService implements QueueDoer
                 $brain = $this->settings->get('session.defaultParams.brain_avatar');
             }
 
-            if (! $this->brainRegistry->has($brain)) {
-                return false;
-            }
-
-            $this->telegramSession->set('brain_avatar', $brain);
-            $this->telegramSession->save();
-
-            return true;
+            return $this->selectAddon($key, $brain, $this->brainRegistry->instanceId($brain));
         }
 
         if ($key === 'comfyui_workflow' && $this->comfyUIWorkflowRegistry->isEnabled()) {
             $workflow = (string) $value;
-            if ($this->comfyUIWorkflowRegistry->has($workflow)) {
-                $this->telegramSession->set(ComfyUIWorkflowRegistry::SESSION_KEY, $workflow);
-                $this->telegramSession->save();
-
-                return true;
-            }
-
-            return false;
+            return $this->selectAddon($key, $workflow, $this->comfyUIWorkflowRegistry->instanceId($workflow));
         }
 
         if ($key === LongTermMemory::SESSION_KEY && is_bool($value)) {
@@ -257,6 +298,17 @@ class TelegramService implements QueueDoer
         return false;
     }
 
+    private function selectAddon(string $key, string $slug, ?string $instanceId): bool
+    {
+        return $instanceId !== null && AddonRepository::selectActive(
+            $this->entityManager->getConnection(), $instanceId,
+            function () use ($key, $slug): void {
+                $this->telegramSession->set($key, $slug);
+                $this->telegramSession->save();
+            },
+        );
+    }
+
     public function rebuildLongTermMemory(): void
     {
         $this->telegramSession->ensureLoaded();
@@ -284,14 +336,10 @@ class TelegramService implements QueueDoer
             uniqid(UserChatHistory::CHAT_TELEGRAM, true),
             $generationId ?? $this->generationId,
             function (string $threadId): string {
+                $agent = $this->loadAgent($threadId);
                 $this->telegramSession->set('threadId', $threadId);
                 $this->telegramSession->save();
 
-                $agent = $this->brainRegistry->get(
-                    $this->telegramSession->get('brain_avatar'),
-                    $this->telegramSession,
-                    $threadId,
-                );
                 $text = $agent->getOpeningText();
                 $agent->getUserChatHistory()->initializeWithOpeningMessage(
                     new AssistantMessage($text)
@@ -302,11 +350,12 @@ class TelegramService implements QueueDoer
             },
             fn (string $text, callable $checkpoint) => $this->deliverChatResponse($telegramChatId, $text, $checkpoint),
             notification: ['chatId' => $telegramChatId, 'sessionId' => (string) $this->telegramSession->get('telegram_id')],
-            notifyFailure: fn () => $this->sendFailureNotice($telegramChatId),
+            notifyFailure: fn (?\Throwable $error = null) => $this->notifyGenerationFailure($telegramChatId, $error),
         );
     }
 
-    public function startNewChatForUser(string $telegramUserId, string $generationId): void
+    /** @param array<string, mixed> $addons */
+    public function startNewChatForUser(string $telegramUserId, string $generationId, array $addons): void
     {
         if ($generationId === '') {
             throw new \App\Services\Queue\NonRetryableJobException('Stable Telegram generation ID is required');
@@ -322,8 +371,10 @@ class TelegramService implements QueueDoer
                 throw new \App\Services\Queue\NonRetryableJobException('Unknown Telegram user');
             }
 
+            $this->selection = $addons;
             $this->startNewChat((int) $telegramUserId, 'job:' . $generationId);
         } finally {
+            $this->selection = null;
             $chatThreadLock->release();
         }
     }
@@ -377,7 +428,20 @@ class TelegramService implements QueueDoer
             'displayName' => trim($user->getFirstName() . ' ' . $user->getLastName()),
         ]);
 
-        // Set User params
+        // Copy preferences while the account still protects its addon references.
+        return $this->entityManager->getConnection()->transactional(function () use ($user): bool {
+            $this->entityManager->getConnection()->executeStatement(
+                'UPDATE account SET id = id WHERE id = ?', [$user->getId()],
+            );
+            $this->entityManager->refresh($user);
+            $this->initializePreferences($user);
+            $this->telegramSession->save();
+            return true;
+        });
+    }
+
+    private function initializePreferences(User $user): void
+    {
         foreach ($user->getParams() ?? [] as $key => $value) {
             if ($this->telegramSession->get($key) === null) {
                 $this->telegramSession->set($key, $value);
@@ -391,18 +455,35 @@ class TelegramService implements QueueDoer
             }
         }
 
-        // Intitialize comfyUI workflow
-        if ($this->settings->get('tools.comfyui.enabled') === true) {
-            $workflow = (string) $this->telegramSession->get(ComfyUIWorkflowRegistry::SESSION_KEY, '');
-            if ($workflow === '' && $this->comfyUIWorkflowRegistry->has($workflow)) {
-                $defaultWorkflow = $this->comfyUIWorkflowRegistry->getDefaultSlug();
-                $this->telegramSession->set(ComfyUIWorkflowRegistry::SESSION_KEY, $defaultWorkflow);
+        $this->telegramSession->set('threadId', null);
+    }
+
+    private function currentBrain(): string
+    {
+        $brain = (string) $this->telegramSession->get('brain_avatar');
+        return $brain !== '' ? $brain : (string) $this->settings->get('session.defaultParams.brain_avatar', '');
+    }
+
+    private function currentWorkflow(): string
+    {
+        $workflow = (string) $this->telegramSession->get(ComfyUIWorkflowRegistry::SESSION_KEY);
+        return $workflow !== '' ? $workflow : ($this->comfyUIWorkflowRegistry->getDefaultSlug() ?? '');
+    }
+
+    public function selectionError(): ?string
+    {
+        if (! $this->brainRegistry->has($this->currentBrain())) {
+            return 'Assistant indisponible. Choisissez un autre assistant.';
+        }
+
+        if ($this->comfyUIWorkflowRegistry->isEnabled()) {
+            $workflow = $this->currentWorkflow();
+            if ($workflow !== '' && ! $this->comfyUIWorkflowRegistry->has($workflow)) {
+                return 'Workflow indisponible. Choisissez un autre workflow.';
             }
         }
 
-        $this->telegramSession->set('threadId', null);
-
-        return true;
+        return null;
     }
 
     /**
@@ -417,7 +498,7 @@ class TelegramService implements QueueDoer
         $this->telegramSession->ensureLoaded();
 
         $settings = [
-            'brain_avatar' => $this->telegramSession->get('brain_avatar'),
+            'brain_avatar' => $this->currentBrain(),
             LongTermMemory::SESSION_KEY => $this->telegramSession->get(
                 LongTermMemory::SESSION_KEY,
                 false
@@ -425,9 +506,7 @@ class TelegramService implements QueueDoer
         ];
 
         if ($this->comfyUIWorkflowRegistry->isEnabled()) {
-            $settings['comfyui_workflow'] = $this->telegramSession->get(
-                ComfyUIWorkflowRegistry::SESSION_KEY,
-            );
+            $settings['comfyui_workflow'] = $this->currentWorkflow();
         }
 
         $settings[AudioServiceInterface::VOICE_SESSION_KEY] = $this->audioService->resolveVoice($this->storedAudioVoice());
@@ -811,8 +890,14 @@ class TelegramService implements QueueDoer
                 }
             },
             notification: ['chatId' => $telegramChatId, 'sessionId' => (string) $this->telegramSession->get('telegram_id')],
-            notifyFailure: fn () => $this->sendFailureNotice($telegramChatId),
-            prepare: static fn (?callable $stopRequested = null): string => is_string($text) ? $text : $text($stopRequested),
+            notifyFailure: fn (?\Throwable $error = null) => $this->notifyGenerationFailure($telegramChatId, $error),
+            prepare: function (?callable $stopRequested = null) use ($text): string {
+                if (! is_string($text) && $this->selection !== null) {
+                    $this->addons()->checkMediaSelection($this->selection);
+                }
+
+                return is_string($text) ? $text : $text($stopRequested);
+            },
             preserveStoppedInput: function (string $threadId, mixed $prepared) use ($text, $turn, $memoryText): void {
                 $turn->threadId = $threadId;
                 if (! $this->telegramSession->get('threadId')) {
@@ -901,9 +986,8 @@ class TelegramService implements QueueDoer
             return '';
         }
 
+        $agent = $this->loadAgent($threadId);
         $this->sendChatAction($telegramChatId, TelegramAction::TEXT, force: true);
-        $currentBrain = $this->telegramSession->get('brain_avatar');
-        $agent = $this->brainRegistry->get($currentBrain, $this->telegramSession, $threadId);
         if ($token instanceof \App\Services\GenerationStopToken) {
             $provider = $agent->getProvider();
             if (method_exists($provider, 'getHttpClient') && method_exists($provider, 'setHttpClient')) {
@@ -1391,18 +1475,18 @@ class TelegramService implements QueueDoer
     private function sendBrainListMessage(int $telegramChatId): void
     {
         $message = '**Personnalité actuelle : ';
-        try {
-            $currentBrain = $this->telegramSession->get('brain_avatar');
-            $message .= $this->brainRegistry->getMeta($currentBrain)['name'];
-        } catch (\Exception) {
-            $message .= 'Aucune personnalité sélectionnée';
-        }
+        $brains = $this->brainRegistry->list();
+        $names = array_column($brains, 'name', 'slug');
+        $message .= $names[$this->currentBrain()] ?? 'Indisponible. Choisissez une personnalité avec /brain.';
 
         $message .= "**\n\n---\n_Personnalités disponibles_ :\n";
-        $message .= "- **reset** : Personnalité par défaut\n";
-        $brains = $this->brainRegistry->list();
+        if (isset($names[$this->settings->get('session.defaultParams.brain_avatar')])) {
+            $message .= "- **reset** : Personnalité par défaut\n";
+        }
         foreach ($brains as $brain) {
-            $message .= sprintf('- `%s` : %s', $brain['slug'], $brain['description']) . "\n";
+            $mode = $brain['type'] === 'rag' ? 'Assistant documentaire' : 'Assistant polyvalent';
+            $description = $brain['description'] ?: $brain['name'];
+            $message .= sprintf('- `%s` : %s (%s)', $brain['slug'], $description, $mode) . "\n";
         }
 
         $this->sendMessage($telegramChatId, $message);
@@ -1451,26 +1535,14 @@ class TelegramService implements QueueDoer
     }
 
     /**
-     * @param array<int, array{slug:string, label:string, type:string}> $workflows
+     * @param array<int, array{slug:string, label:string}> $workflows
      */
     private function sendWorkflowListMessage(int $telegramChatId, array $workflows): void
     {
-        $telegramUserId = (string) $telegramChatId;
-        $settings = $this->getUserSettings($telegramUserId);
-
-        if ($settings === null) {
-            $this->sendMessage($telegramChatId, 'Erreur : utilisateur non trouvé.');
-            return;
-        }
-
-        $currentWorkflow = (string) ($settings['comfyui_workflow'] ?? '');
+        $currentWorkflow = $this->currentWorkflow();
         $message = '**Workflow ComfyUI actuel : ';
-
-        if ($currentWorkflow !== '' && $this->comfyUIWorkflowRegistry->has($currentWorkflow)) {
-            $message .= $this->comfyUIWorkflowRegistry->getMeta($currentWorkflow)['label'];
-        } else {
-            $message .= 'non défini';
-        }
+        $message .= array_column($workflows, 'label', 'slug')[$currentWorkflow]
+            ?? 'Indisponible. Choisissez un workflow avec /comfyui.';
 
         $message .= "**\n\n---\n_Workflows disponibles_ :\n";
         foreach ($workflows as $workflow) {

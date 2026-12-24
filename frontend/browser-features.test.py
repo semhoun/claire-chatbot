@@ -7,6 +7,7 @@ Requires Playwright Python and Chromium; artifacts stay under /tmp/kilo.
 
 import json
 import os
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -23,7 +24,7 @@ ARTIFACTS.mkdir(exist_ok=True)
 
 INIT = """
 const token = 'header.' + btoa(JSON.stringify({aud: 'session', exp: Date.now()/1000+3600})) + '.signature';
-sessionStorage.setItem('claire_session_token', JSON.stringify({token, expiresAt: Date.now()+3600000}));
+sessionStorage.setItem('claire.session.v2', JSON.stringify({token}));
 window.streams = [];
 window.EventSource = class {
   listeners = new Map();
@@ -48,17 +49,24 @@ def run_case(browser, mode, viewport):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     requests = []
+    writes = []
+    addons = [{"id": "42", "slug": "coach", "family": "brain", "active": True, "version": 2,
+               "definition": {"name": "Coach", "instruction": "Aider", "welcomes": ["Bonjour"]}}]
+    deadline = int(time.time()) + 3600
     config = {
         "mode": mode, "baseUrl": BASE, "acceptedExt": ".txt", "threadId": "thread-1", "sessionId": "session-1",
-        "brainInfo": {"name": "Claire", "description": "Assistant", "avatar": "",
+        "brainInfo": {"name": "Coach", "description": "Assistant", "avatar": "",
                       "theme": {"preset": "cyberpunk", "tokens": {}, "variants": {}}},
-        "currentBrain": "claire", "brains": [], "comfyuiEnabled": False, "workflows": [], "currentWorkflow": "",
+        "currentBrain": "coach", "brains": [], "comfyuiEnabled": False, "workflows": [], "currentWorkflow": "",
         "longTermMemoryEnabled": False, "layoutMode": "full", "audioAvailable": False, "audioEnabled": False,
         "audioAutoGenerate": False, "audioDictationMode": "review", "audioVoice": "", "audioVoices": [],
         "audioTranscriptionModel": "", "audioSpeechModel": "", "audioMaxRecordingSeconds": 60,
         "user": None, "refreshBeforeExpire": 120, "refreshMinInterval": 30,
         "stopAvailable": True, "semanticMemoryAvailable": True, "semanticMemoryEnabled": False,
+        "admin": False, "adminSubject": "person-1", "adminExpiresAt": None,
     }
+
+    config["brains"] = [{**config["brainInfo"], "slug": "coach", "type": "agent"}]
 
     def route_request(route):
         request = route.request
@@ -71,19 +79,47 @@ def run_case(browser, mode, viewport):
             route.fulfill(path=asset, content_type="text/css" if asset.suffix == ".css" else "text/javascript")
         elif path == "/image/background.png":
             route.fulfill(status=204)
-        elif path == "/synthetic":
+        elif path in {"/synthetic", "/auth/sso"}:
             if mode == "normal":
+                data = {"page": "app", "baseUrl": BASE}
+                if path == "/auth/sso":
+                    assert url.query == "reauth=1"
+                    config.update(admin=True, adminExpiresAt=deadline - 3000)
+                    data.update(page="callback", sessionToken="renewed", redirectUrl="/synthetic")
                 body = (f'<link rel="stylesheet" href="/public/build/{CSS}">'
                         '<div id="claire-vue-app"></div>'
                         '<script id="claire-page-data" type="application/json">'
-                        + json.dumps({"page": "app", "baseUrl": BASE})
+                        + json.dumps(data)
                         + '</script><script type="module" src="/public/build/js/app.js"></script>')
             else:
                 body = ('<div id="host">Host page</div><script src="/public/js/embed.js"></script>'
-                        '<script>window.claireEmbed({baseUrl: location.origin});</script>')
+                        '<script>window.claireEmbed({baseUrl: location.origin, sessionToken: "widget"});</script>')
             route.fulfill(content_type="text/html", body='<meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8">' + body)
         elif path in {"/", "/embed"}:
             route.fulfill(json=config)
+        elif path == "/auth/status":
+            headers = {"X-Claire-Admin-Check": "1"} if mode == "normal" and not config["admin"] else {}
+            route.fulfill(headers=headers, json={"authenticated": True, "transport": "header", "idleExpiresAt": deadline,
+                                "absoluteExpiresAt": deadline, "tokenExpiresAt": deadline, "tokenRefreshAt": deadline-60})
+        elif path == "/auth/admin-check":
+            assert mode == "normal" and request.method == "POST" and request.headers.get("x-claire-auth")
+            config.update(admin=True, adminExpiresAt=deadline - 3000)
+            route.fulfill(status=204)
+        elif path == "/admin/addons":
+            assert mode == "normal" and request.method == "GET"
+            route.fulfill(json={"addons": addons, "themes": ["cyberpunk", "neon"]})
+        elif path == "/admin/addons/42":
+            writes.append((request.method, request.post_data_json))
+            if len(writes) == 1:
+                route.fulfill(status=403, json={"error": "forbidden"})
+            elif request.method == "PUT":
+                addons[0].update(version=3, definition=request.post_data_json["definition"])
+                config["brains"][0]["type"] = addons[0]["definition"]["type"]
+                route.fulfill(json=addons[0])
+            else:
+                addons.clear()
+                config.update(brains=[], brainUnavailable=True)
+                route.fulfill(json={})
         elif path == "/auth/resource-token":
             route.fulfill(json={"token": "synthetic", "expiresAt": 9999999999})
         elif path == "/brain/stop":
@@ -110,7 +146,7 @@ def run_case(browser, mode, viewport):
         raise
     if mode == "embed":
         assert page.locator("claire-chat-widget").evaluate("el => !!el.shadowRoot")
-        page.get_by_role("button", name="Ouvrir la conversation avec Claire").click()
+        page.get_by_role("button", name="Ouvrir la conversation avec Coach").click()
 
     def emit(kind, payload):
         page.evaluate("([kind, payload]) => window.emit(kind, payload)", [kind, payload])
@@ -128,8 +164,8 @@ def run_case(browser, mode, viewport):
     page.screenshot(path=str(ARTIFACTS / f"{mode}-{viewport['width']}-pending.png"))
     assert requests == [("/brain/stop", {"threadId": "thread-1", "generationId": "generation-1"})]
     if mode == "embed":
-        page.get_by_role("button", name="Réduire la conversation avec Claire").click()
-        page.get_by_role("button", name="Ouvrir la conversation avec Claire").click()
+        page.get_by_role("button", name="Réduire la conversation avec Coach").click()
+        page.get_by_role("button", name="Ouvrir la conversation avec Coach").click()
         assert len(requests) == 1
     emit("chat.assistant.stopped", {"messageId": "generation-1", "submissionId": "submission-1",
                                     "turnStatus": "stopped", "generationStatus": "stopped"})
@@ -144,10 +180,12 @@ def run_case(browser, mode, viewport):
                            "submissionId": "submission-1", "turnStatus": "stopped", "generationStatus": "stopped",
                            "messages": [message("user-1", "Question", True), message("generation-1", "Réponse partielle")]})
     if mode == "embed":
-        page.get_by_role("button", name="Ouvrir la conversation avec Claire").click()
+        page.get_by_role("button", name="Ouvrir la conversation avec Coach").click()
     expect(page.get_by_role("textbox", name="Votre message")).to_be_enabled()
     expect(page.get_by_text("Réponse partielle", exact=True)).to_be_visible()
     page.get_by_role("button", name="Préférences" if mode == "embed" else "Ouvrir le menu", exact=True).click()
+    selector = page.locator("#claire-brain-selector")
+    expect(selector).to_contain_text("Coach · Assistant polyvalent")
     preference = page.get_by_role("switch", name="Mémoire sémantique", exact=True)
     expect(preference).not_to_be_checked()
     preference.click()
@@ -157,11 +195,80 @@ def run_case(browser, mode, viewport):
     page.get_by_role("button", name="Effacer la mémoire sémantique", exact=True).click()
     expect(page.get_by_role("dialog")).to_contain_text("profil textuel et les conversations restent inchangés")
     page.get_by_role("button", name="Effacer", exact=True).click()
-    expect(page.get_by_role("dialog")).to_have_count(0)
+    expect(page.locator(".claire-modal")).to_have_count(0)
     assert requests[1:] == [("/config/semantic-memory", {"enabled": True}),
                             ("/config/semantic-memory", {"enabled": False}),
                             ("/config/semantic-memory/clear", None)]
     page.screenshot(path=str(ARTIFACTS / f"{mode}-{viewport['width']}-preferences.png"))
+    admin = page.get_by_text("Administration des addons", exact=True)
+    verify = page.get_by_role("link", name="Vérifier mes droits administrateur")
+    expect(verify).to_have_count(0)
+    if mode == "embed":
+        expect(admin).to_have_count(0)
+    else:
+        admin.click()
+        editor = page.locator("dialog.addon-admin")
+        create_workflow = editor.get_by_role("button", name="Créer un workflow")
+        expect(create_workflow).to_be_visible()
+        assert editor.evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.screenshot(path=str(ARTIFACTS / f"catalog-{viewport['width']}.png"))
+        create_workflow.click()
+        expect(editor.locator('[name=workflow]')).to_be_visible()
+        assert editor.evaluate("el => el.scrollWidth <= el.clientWidth")
+        editor.get_by_text("Annuler").click()
+        editor.get_by_role("button", name="Créer un assistant").click()
+        assistant_type = editor.locator('[name=type]')
+        expect(assistant_type).to_have_value("agent")
+        expect(editor).to_contain_text("Choisit les outils")
+        editor.get_by_text("Annuler").click()
+        editor.get_by_role("button", name="Coach coach Assistant polyvalent Actif").click()
+        assistant_type.select_option("rag")
+        expect(editor).to_contain_text("documents actifs de l’utilisateur")
+        page.screenshot(path=str(ARTIFACTS / f"agent-{viewport['width']}.png"))
+        assert editor.evaluate("el => el.scrollWidth <= el.clientWidth")
+        editor.locator('[name=theme]').select_option('neon')
+        editor.locator('[name=instruction]').fill("## Brouillon")
+        editor.locator('[name=welcome-0]').fill("**Bonjour**")
+        for button in editor.locator('.markdown-field button').all():
+            button.click()
+        expect(editor.locator('.preview h2')).to_have_text('Brouillon')
+        expect(editor.locator('.preview strong')).to_have_text('Bonjour')
+        assert editor.evaluate('el => el.scrollWidth <= el.clientWidth')
+        save = editor.get_by_role("button", name="Enregistrer")
+        save.click()
+        editor.get_by_text("Se reconnecter via SSO").click()
+        expect(editor.locator('[name=instruction]')).to_have_value("## Brouillon")
+        expect(editor.locator('[name=theme]')).to_have_value('neon')
+        expect(assistant_type).to_have_value("rag")
+        assert len(writes) == 1 and writes[0][0] == "PUT" and writes[0][1]["version"] == 2
+        assert writes[0][1]["definition"]["type"] == "rag"
+        save.click()
+        expect(selector).to_contain_text("Coach · Assistant documentaire")
+        editor.get_by_role("button", name="Coach coach Assistant documentaire Actif").click()
+        expect(assistant_type).to_have_value("rag")
+        remove = editor.locator('footer').get_by_role('button', name='Supprimer', exact=True)
+        remove.click()
+        confirmation = editor.get_by_role('dialog', name='Supprimer cet assistant ?')
+        field = confirmation.locator('[name=confirm]')
+        expect(field).to_be_focused()
+        delete = confirmation.get_by_text("Supprimer définitivement")
+        field.fill('Coach')
+        expect(delete).to_be_disabled()
+        page.keyboard.press('Escape')
+        expect(confirmation).not_to_be_visible()
+        expect(remove).to_be_focused()
+        remove.click()
+        expect(field).to_have_value('')
+        field.fill("coach")
+        delete.scroll_into_view_if_needed()
+        page.screenshot(path=str(ARTIFACTS / f"admin-{viewport['width']}.png"))
+        delete.click()
+        expect(editor).to_contain_text("suppression effectuée")
+        assert writes[1:] == [writes[0], ("DELETE", {"version": 3, "confirm": "coach"})]
+        editor.get_by_role("button", name="Fermer l’administration").click()
+        expect(selector).to_be_disabled()
+        expect(page.get_by_text("Aucun assistant actif pour le moment.")).to_be_visible()
+        expect(page.get_by_role("textbox", name="Votre message")).to_be_disabled()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
     context.close()

@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services;
 
 use App\Brain\Agent;
-use App\Brain\BrainAvatar;
-use App\Brain\BrainRegistry;
-use App\Services\ThemeRegistry;
+use App\Test\Support\FixtureBrainRegistry;
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Entity\TelegramSession as SessionEntity;
 use App\Repository\TelegramSessionRepository;
@@ -55,6 +53,53 @@ final class TelegramSessionLifecycleTest extends TestCase
         $service->processUpdate($this->update('/start'));
         self::assertStringStartsWith(UserChatHistory::CHAT_TELEGRAM, $entity->getSessionData()['threadId']);
         self::assertSame(['Welcome'], $service->sent);
+    }
+
+    public function testTelegramRejectsRecreatedWorkflowOnceAndNextOpeningUsesPinnedAgent(): void
+    {
+        [$service, $entity] = $this->service();
+        $selection = $service->captureUpdate($this->update('/start'));
+        self::assertSame('brain-1', $selection['brainId']);
+        self::assertSame('test', $selection['workflow']);
+        $payload = ['telegramUserId' => '42', 'generationId' => 'failed',
+            'addons' => ['workflowId' => 'previous-instance'] + $selection];
+        $job = new \App\Job\Telegram\StartThreadJob(new NullLogger(), $service);
+        try {
+            $job->handle($payload);
+            self::fail('Replacement workflow accepted');
+        } catch (\App\Services\Queue\NonRetryableJobException $error) {
+            self::assertInstanceOf(\App\Services\AddonUnavailable::class, $error->getPrevious());
+        }
+        $service->failed($payload);
+        self::assertCount(1, $service->sent);
+        self::assertStringContainsString('/comfyui', $service->sent[0]);
+        self::assertArrayNotHasKey('threadId', $entity->getSessionData());
+        $entity->setSessionData(['brain_avatar' => 'gone'] + $entity->getSessionData());
+        $job->handle(['telegramUserId' => '42', 'generationId' => 'next', 'addons' => $selection]);
+        self::assertSame('Welcome', $service->sent[1]);
+        self::assertSame('gone', $entity->getSessionData()['brain_avatar']);
+    }
+
+    public function testWebhookUnavailableAgentDoesNotEnterInferenceOrRepeatNotice(): void
+    {
+        $provider = new FakeAIProvider(new AssistantMessage('Must not run'));
+        [$service] = $this->service(provider: $provider);
+        $selection = $service->captureUpdate($this->update('hello'));
+        $payload = [
+            'update_json' => '{"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":42,"type":"private"},'
+                . '"from":{"id":42,"is_bot":false,"first_name":"Test"},"text":"hello"}}',
+            'addons' => ['brain' => 'disabled', 'brainId' => 'missing'] + $selection,
+        ];
+        try {
+            $service->handle($payload);
+            self::fail('Disabled agent invoked');
+        } catch (\App\Services\Queue\NonRetryableJobException $error) {
+            self::assertInstanceOf(\App\Services\AddonUnavailable::class, $error->getPrevious());
+        }
+        $service->failed($payload);
+        self::assertCount(1, $service->sent);
+        self::assertStringContainsString('/brain', $service->sent[0]);
+        self::assertSame(0, $provider->getCallCount());
     }
 
     public function testWorkflowCommandSavesThenFinalizes(): void
@@ -118,6 +163,23 @@ final class TelegramSessionLifecycleTest extends TestCase
         self::assertTrue($service->manageSession('42'));
         self::assertSame('voice_3137', $service->getUserSettings('42')[$key]);
         self::assertSame('voice_3137', $entity->getSessionData()[$key]);
+    }
+
+    public function testUnavailableSelectionsRequireExplicitReplacement(): void
+    {
+        [$service, $entity] = $this->service();
+        $entity->setSessionData([...$entity->getSessionData(),
+            'brain_avatar' => 'local', 'comfyui_workflow' => 'old', 'threadId' => 'previous',
+        ]);
+        self::assertTrue($service->manageSession('42'));
+        self::assertStringContainsString('Assistant', $service->selectionError());
+        self::assertSame('local', $entity->getSessionData()['brain_avatar']);
+        self::assertTrue($service->updateUserSetting('brain_avatar', 'second'));
+        self::assertStringContainsString('Workflow', $service->selectionError());
+        self::assertSame('old', $entity->getSessionData()['comfyui_workflow']);
+        self::assertTrue($service->updateUserSetting('comfyui_workflow', 'test'));
+        self::assertNull($service->selectionError());
+        self::assertSame('previous', $entity->getSessionData()['threadId']);
     }
 
     public function testTextAndPhotoDeliveryRetriesBypassAgentAndPhotoDownload(): void
@@ -512,8 +574,8 @@ final class TelegramSessionLifecycleTest extends TestCase
         \App\Test\Support\ChatTurnSqlSchema::create($connection);
         $manager->method('getConnection')->willReturn($connection);
         $settings = new Settings([
-            'llm' => ['brains' => ['first' => LifecycleBrain::class, 'second' => LifecycleBrain::class]],
-            'tools' => ['comfyui' => ['enabled' => true]],
+            'tools' => ['comfyui' => ['enabled' => true, 'default_workflow' => 'test']],
+            'session' => ['defaultParams' => ['brain_avatar' => 'first']],
             'redis' => ['prefix' => 'test:'],
             'telegram' => ['bot_token' => 'test'],
         ]);
@@ -526,12 +588,21 @@ final class TelegramSessionLifecycleTest extends TestCase
             \Psr\Log\LoggerInterface::class => new NullLogger(),
             default => throw new \LogicException('Unexpected test dependency: ' . $class),
         });
-        $registry = new BrainRegistry($settings, $container, new ThemeRegistry($settings));
-        new ReflectionProperty($registry, 'yamlBrainsCache')->setValue($registry, []);
-        $workflows = new ComfyUIWorkflowRegistry($settings);
-        new ReflectionProperty($workflows, 'cache')->setValue($workflows, [
-            'test' => ['label' => 'Test', 'workflow' => 'unused.json'],
+        $connection->executeStatement('CREATE TABLE addon (id TEXT PRIMARY KEY, version INTEGER, active INTEGER)');
+        foreach (['test', 'brain-1', 'brain-2'] as $id) {
+            $connection->insert('addon', ['id' => $id, 'version' => 1, 'active' => 1]);
+        }
+        $addons = $this->createStub(\App\Repository\AddonRepository::class);
+        $addons->method('active')->willReturnMap([
+            ['brain', [
+                'first' => ['id' => 'brain-1', 'definition' => ['name' => 'First', 'instruction' => 'Test']],
+                'second' => ['id' => 'brain-2', 'definition' => ['name' => 'Second', 'instruction' => 'Test']],
+            ]],
+            ['workflow', ['test' => ['id' => 'test', 'definition' => ['label' => 'Test', 'workflow' => 'unused.json']]]],
         ]);
+        require_once Settings::getAppRoot() . '/test/Support/FixtureBrainRegistry.php';
+        $registry = new FixtureBrainRegistry($settings, $container, $addons, LifecycleBrain::class);
+        $workflows = new ComfyUIWorkflowRegistry($settings, $addons);
         $service = new ReflectionClass(LifecycleTelegramService::class)->newInstanceWithoutConstructor();
         if ($cachedResponse !== null) {
             $record = ['userId' => 'user-42', 'threadId' => 'stable-thread', 'botId' => 'test',
@@ -589,7 +660,7 @@ final class LifecycleTelegramService extends TelegramService
     }
 }
 
-final class LifecycleBrain extends Agent implements BrainAvatar
+final class LifecycleBrain extends Agent
 {
     public function __construct(ContainerInterface $container, SessionInterface $session, ?string $threadId = null)
     {

@@ -8,21 +8,29 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ## [Unreleased]
 
 ### Added
+- **Administration des addons** : depuis le site principal, les administrateurs peuvent créer, modifier et désactiver les assistants et les workflows ComfyUI. La suppression exige la saisie du slug dans une boîte de dialogue et reste bloquée si un compte, une session Telegram ou la configuration utilise encore l’addon.
+- **Éditeur d’assistants** : les instructions et les messages d’accueil disposent d’un aperçu Markdown. Une liste permet de choisir le thème sans perdre les personnalisations avancées.
+- **Assistant documentaire** : ce mode recherche automatiquement les passages pertinents dans les documents actifs de l’utilisateur. Le mode **Assistant polyvalent** choisit ses outils selon la demande.
+- **Accès administrateur** : le site vérifie le groupe OpenID Connect au chargement et tente une vérification silencieuse après restauration de session ou expiration du droit. L’accès est limité à 15 minutes par preuve. Les traces OpenTelemetry indiquent le motif de la décision sans exposer les groupes ni les jetons.
 - **Connexion au chat** : dans le navigateur et la PWA, Claire distingue les problèmes de connexion des erreurs du serveur et propose de réessayer si le chargement échoue. Si la réception d'un message reste incertaine après 10 secondes, Claire vérifie la connexion sans interrompre l'envoi ni renvoyer le message.
 
 ### Changed
+- **Catalogue en base** : tous les assistants, y compris Claire et Einstein, et les workflows ComfyUI sont désormais modifiables sans redémarrage. Les assistants existants restent polyvalents. `DEFAULT_BRAIN` définit l’assistant par défaut (`claire` si non renseigné).
 - **Mémoire de conversation** : Claire transmet la mémoire longue durée au modèle comme contexte, séparément des consignes système, sans l'ajouter à l'historique des messages.
 - **Environnement Docker** : les images de compilation et d'exécution utilisent FrankenPHP 1.14.2 sur Debian Trixie et suivent les mises à jour correctives de PHP 8.6.
 - **Dépendances** : mise à jour des paquets Composer et npm, notamment Neuron AI, Slim, Symfony, Vue et Vite. Rector cible désormais PHP 8.6 et ses règles de modernisation ont été appliquées au code serveur.
 
 ### Fixed
+- **Choix indisponible** : le chat web, le widget et Telegram demandent de choisir un autre assistant ou workflow sans masquer l’historique. Une demande en attente ne bascule plus vers un autre addon, même si le même slug est recréé.
 - **Historique du chat** : les messages marqués comme internes restent masqués, y compris dans les anciennes conversations, sans dépendre des balises `[OC]`.
 - **Telegram** : les mentions littérales de `[OC]` ne sont plus supprimées des réponses ni des légendes.
 - **Image Docker** : les extensions PHP Redis `6.4.0` et OpenTelemetry `1.5.0` sont compilées directement depuis leurs archives pour éviter l'échec de la construction en l'absence de la commande `pecl`.
 
 ### Migration
 - **PHP 8.6 minimum** : hors Docker, mettez à jour PHP avant de lancer `composer install`. Avec Docker, reconstruisez l'image et recréez les conteneurs applicatifs.
-- Aucune migration SQL. Avant de mettre à jour les workers, laisser se terminer les envois Telegram en cours : la reprise d'une réponse contenant `[OC]` pourrait renvoyer des fragments déjà livrés.
+- **Migration SQL requise** : sauvegardez la base et les anciens fichiers d’addons. Suspendez les nouvelles demandes et laissez finir les travaux en cours, notamment les envois Telegram contenant `[OC]`, dont la reprise pourrait renvoyer des fragments déjà livrés. Exécutez `./console migrations:migrate`, puis déployez ensemble le frontend, le serveur HTTP, le service SSE et les workers.
+- **Fichiers YAML** : les migrations installent six assistants et deux workflows officiels. Les variantes locales ne sont pas importées, même à slug identique. Retirez les montages dédiés aux addons et recréez vos variantes depuis l’administration. Voir la [procédure de bascule](README.md#bascule-vers-les-addons-sql).
+- **OpenID Connect** : renseignez `OPENID_ADMIN_GROUP` avec l’identifiant exact du groupe présent dans l’ID token. Adaptez si nécessaire `OPENID_GROUPS_CLAIM` (par défaut `groups`) et `OPENID_GROUPS_SCOPE`. Sans groupe configuré, l’administration reste désactivée.
 
 ## [2.3.0] - 2026-12-02
 

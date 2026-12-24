@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Job\Web;
 
 use App\Brain\Agent;
-use App\Brain\BrainRegistry;
+use App\Brain\RagBrain;
+use App\Services\AddonUnavailable;
+use App\Services\QueuedAddons;
 use App\Renderer\ChatDataRenderer;
 use App\Services\Auth;
 use App\Services\ChatStreamPublisher;
@@ -40,13 +42,13 @@ final class StartThreadJob implements QueueDoer
 
     private string $sessionId = '';
 
-    private ?Agent $agent = null;
+    private Agent|RagBrain|null $agent = null;
 
     private string $userId = '';
 
     public function __construct(
         private readonly ChatDataRenderer $chatDataRenderer,
-        private readonly BrainRegistry $brainRegistry,
+        private readonly QueuedAddons $queuedAddons,
         private readonly ChatStreamPublisher $chatStreamPublisher,
         private readonly Connection $connection,
     ) {
@@ -109,9 +111,6 @@ final class StartThreadJob implements QueueDoer
             }
 
             $inMemorySession = new InMemorySession($payload['session']);
-            if (! $this->brainRegistry->has($inMemorySession->get('brain_avatar'))) {
-                throw new \InvalidArgumentException('Unknown opening assistant');
-            }
 
             $chatThreadLock->assertHeld();
             $turn = $chatTurnJournal->begin(
@@ -129,7 +128,7 @@ final class StartThreadJob implements QueueDoer
             $attempted = true;
             $chatGenerationState->set($this->userId, $this->threadId, $messageId, 'running', true);
             $chatThreadLock->assertHeld();
-            $this->agent = $this->brainRegistry->get($inMemorySession->get('brain_avatar'), $inMemorySession, $this->threadId);
+            $this->agent = $this->queuedAddons->load($payload['addons'] ?? [], $inMemorySession, $this->threadId);
             $messages = $this->startNewStream($chatThreadLock);
             $chatThreadLock->assertHeld();
             $chatTurnJournal->succeed($messageId, $this->userId);
@@ -227,6 +226,7 @@ final class StartThreadJob implements QueueDoer
             'rollbackConfirmed' => $rollbackConfirmed,
             'turnStatus' => $rollbackConfirmed ? 'rolled_back' : null,
             'message' => 'Impossible de démarrer la conversation.',
+            ...($throwable instanceof AddonUnavailable ? AddonUnavailable::ERROR : []),
         ]);
     }
 }

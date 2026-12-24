@@ -4,73 +4,29 @@ declare(strict_types=1);
 
 namespace App\Brain;
 
+use App\Repository\AddonRepository;
 use App\Services\Session\SessionInterface;
 use App\Services\Settings;
 use App\Services\ThemeRegistry;
+use InvalidArgumentException;
 use Psr\Container\ContainerInterface;
-use Symfony\Component\Yaml\Yaml;
 
-final class BrainRegistry
+readonly class BrainRegistry
 {
-    /** @var array<string, array{name:string, description:string, avatar:string, theme:array{preset:string, tokens:array<string, string>, variants:array<string, string>}, welcomes:array<string>, instruction:string}>|null */
-    private ?array $yamlBrainsCache = null;
-
     public function __construct(
-        private readonly Settings $settings,
-        private readonly ContainerInterface $container,
-        private readonly ThemeRegistry $themeRegistry,
+        Settings $settings,
+        private ContainerInterface $container,
+        private ThemeRegistry $themeRegistry,
+        private AddonRepository $addons,
     ) {
     }
 
-    /**
-     * Retourne la liste complète des assistants disponibles avec leurs métadonnées.
-     *
-     * @return array<int, array{slug:string, class:string, name:string, description:string, avatar:string, theme:array{preset:string, tokens:array<string, string>, variants:array<string, string>}}>
-     */
+    /** @return list<array{slug:string, type:string, name:string, description:string, avatar:string, theme:array}> */
     public function list(): array
     {
-        $brains = (array) $this->settings->get('llm.brains');
         $out = [];
-        foreach ($brains as $slug => $class) {
-            if (! is_string($slug)) {
-                continue;
-            }
-
-            if (! is_string($class)) {
-                continue;
-            }
-
-            if (! class_exists($class)) {
-                continue;
-            }
-
-            // Valider l'implémentation
-            if (! is_subclass_of($class, BrainAvatar::class)) {
-                continue;
-            }
-
-            /** @var class-string<BrainAvatar> $class */
-            $out[] = [
-                'slug' => $slug,
-                'class' => $class,
-                'name' => $class::NAME,
-                'description' => $class::DESCRIPTION,
-                'avatar' => $class::AVATAR,
-                'theme' => $this->themeRegistry->resolve($class::THEME),
-            ];
-        }
-
-        // Charger les brains YAML
-        $yamlBrains = $this->loadYamlBrains();
-        foreach ($yamlBrains as $slug => $config) {
-            $out[] = [
-                'slug' => $slug,
-                'class' => YamlBrain::class,
-                'name' => $config['name'],
-                'description' => $config['description'],
-                'avatar' => $config['avatar'] ?? '',
-                'theme' => $config['theme'],
-            ];
+        foreach ($this->addons->active('brain') as $slug => $row) {
+            $out[] = ['slug' => $slug] + $this->metadata($row['definition']);
         }
 
         return $out;
@@ -78,134 +34,53 @@ final class BrainRegistry
 
     public function has(string $slug): bool
     {
-        $brains = (array) $this->settings->get('llm.brains');
-        $class = $brains[$slug] ?? null;
-        if (is_string($class) && class_exists($class) && is_subclass_of($class, BrainAvatar::class)) {
-            return true;
-        }
-
-        // Vérifier si c'est un brain YAML
-        $yamlBrains = $this->loadYamlBrains();
-        return isset($yamlBrains[$slug]);
+        return $this->instanceId($slug) !== null;
     }
 
-    public function get(string $slug, SessionInterface $session, ?string $threadId = null): Agent
+    public function instanceId(string $slug): ?string
     {
-        $brains = (array) $this->settings->get('llm.brains');
-        $class = (string) ($brains[$slug] ?? '');
-        if ($class === '' || ! class_exists($class) || ! is_subclass_of($class, BrainAvatar::class)) {
-            // Vérifier si c'est un brain YAML
-            $yamlBrains = $this->loadYamlBrains();
-            if (isset($yamlBrains[$slug])) {
-                return new YamlBrain($yamlBrains[$slug], $this->container, $session, $threadId);
-            }
-
-            throw new \InvalidArgumentException('Assistant inconnu: ' . $slug);
-        }
-
-        $instance = new $class($this->container, $session, $threadId);
-        assert($instance instanceof Agent);
-        return $instance;
+        return $this->addons->active('brain')[$slug]['id'] ?? null;
     }
 
-    /**
-     * @return array{name:string, description:string, avatar:string, class:string, theme:array{preset:string, tokens:array<string, string>, variants:array<string, string>}}
-     */
-    public function getMeta(string $slug): array
-    {
-        $brains = (array) $this->settings->get('llm.brains');
-        $class = (string) ($brains[$slug] ?? '');
-        if ($class === '' || ! class_exists($class) || ! is_subclass_of($class, BrainAvatar::class)) {
-            // Vérifier si c'est un brain YAML
-            $yamlBrains = $this->loadYamlBrains();
-            if (isset($yamlBrains[$slug])) {
-                $config = $yamlBrains[$slug];
-                return [
-                    'name' => $config['name'],
-                    'description' => $config['description'],
-                    'avatar' => $config['avatar'] ?? '',
-                    'class' => YamlBrain::class,
-                    'theme' => $config['theme'],
-                ];
-            }
+    public function get(
+        string $slug,
+        SessionInterface $session,
+        ?string $threadId = null,
+        ?string $instanceId = null,
+    ): Agent|RagBrain {
+        $definition = $this->resolve($slug, $instanceId);
+        return match ($definition['type'] ?? 'agent') {
+            'agent' => new YamlBrain($definition, $this->container, $session, $threadId),
+            'rag' => new RagBrain($definition, $this->container, $session, $threadId),
+            default => throw new InvalidArgumentException('Type inconnu pour cet assistant: ' . $slug),
+        };
+    }
 
-            throw new \InvalidArgumentException('Assistant inconnu: ' . $slug);
+    /** @return array{name:string, description:string, avatar:string, type:string, theme:array} */
+    public function getMeta(string $slug, ?string $instanceId = null): array
+    {
+        return $this->metadata($this->resolve($slug, $instanceId));
+    }
+
+    /** @return array<string, mixed> */
+    private function resolve(string $slug, ?string $instanceId): array
+    {
+        $row = $this->addons->active('brain')[$slug] ?? null;
+        if ($row === null || ($instanceId !== null && $instanceId !== $row['id'])) {
+            throw new InvalidArgumentException('Assistant inconnu: ' . $slug);
         }
 
-        /** @var class-string<BrainAvatar> $class */
+        return $row['definition'];
+    }
+
+    private function metadata(array $definition): array
+    {
         return [
-            'name' => $class::NAME,
-            'description' => $class::DESCRIPTION,
-            'avatar' => $class::AVATAR,
-            'class' => $class,
-            'theme' => $this->themeRegistry->resolve($class::THEME),
+            'name' => $definition['name'],
+            'description' => $definition['description'] ?? '',
+            'avatar' => $definition['avatar'] ?? '',
+            'type' => $definition['type'] ?? 'agent',
+            'theme' => $this->themeRegistry->resolve($definition['theme'] ?? BrainAvatar::THEME),
         ];
-    }
-
-    /**
-     * @return array<string, array{name:string, description:string, avatar:string, theme:array{preset:string, tokens:array<string, string>, variants:array<string, string>}, welcomes:array<string>, instruction:string}>
-     */
-    private function loadYamlBrains(): array
-    {
-        if ($this->yamlBrainsCache !== null) {
-            return $this->yamlBrainsCache;
-        }
-
-        $this->yamlBrainsCache = [];
-        $files = $this->findYamlBrainFiles();
-
-        foreach ($files as $file) {
-            $brain = $this->parseBrainFile($file);
-            if ($brain !== null) {
-                $this->yamlBrainsCache[$brain['slug']] = $brain['data'];
-            }
-        }
-
-        return $this->yamlBrainsCache;
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function findYamlBrainFiles(): array
-    {
-        $path = $this->settings->get('llm.yamlBrains.path');
-
-        if (! is_dir($path)) {
-            return [];
-        }
-
-        $files = glob($path . '/*.yaml');
-
-        return $files !== false ? $files : [];
-    }
-
-    /**
-     * @return array{slug:string, data:array<string, mixed>}|null
-     */
-    private function parseBrainFile(string $file): ?array
-    {
-        try {
-            $data = Yaml::parseFile($file);
-            if (! is_array($data)) {
-                return null;
-            }
-
-            $slug = basename($file, '.yaml');
-
-            return [
-                'slug' => $slug,
-                'data' => [
-                    'name' => (string) ($data['name'] ?? $slug),
-                    'description' => (string) ($data['description'] ?? ''),
-                    'avatar' => (string) ($data['avatar'] ?? ''),
-                    'theme' => $this->themeRegistry->resolve($data['theme'] ?? null),
-                    'welcomes' => (array) ($data['welcomes'] ?? []),
-                    'instruction' => (string) ($data['instruction'] ?? ''),
-                ],
-            ];
-        } catch (\Throwable) {
-            return null;
-        }
     }
 }

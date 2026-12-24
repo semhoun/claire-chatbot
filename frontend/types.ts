@@ -6,12 +6,14 @@ export interface Theme {
   variants: Record<string, string>
 }
 
-export interface BrainOption {
+export const assistantTypes = {
+  agent: 'Assistant polyvalent',
+  rag: 'Assistant documentaire',
+}
+export type AssistantType = keyof typeof assistantTypes
+
+export interface BrainOption extends BrainInfo {
   slug: string
-  name: string
-  description: string
-  avatar: string
-  theme: Theme
 }
 
 export interface PageData {
@@ -31,6 +33,7 @@ export interface WorkflowOption {
 }
 
 export interface BrainInfo {
+  type?: AssistantType
   name: string
   description: string
   avatar: string
@@ -52,6 +55,11 @@ export interface AudioVoice {
 }
 
 export interface ClaireBootstrap {
+  admin?: boolean
+  adminExpiresAt?: number | null
+  adminSubject?: string
+  brainUnavailable?: boolean
+  workflowUnavailable?: boolean
   mode: DisplayMode
   baseUrl: string
   acceptedExt: string
@@ -112,6 +120,7 @@ export interface ChatMessage {
 }
 
 export interface SseUpdate {
+  error?: string
   code?: string
   generation?: { messageId: string; status: 'queued' | 'running' | 'done' | 'stopped' | 'error' | '' }
   generationMessageId?: string | null

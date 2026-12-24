@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
-use App\Brain\BrainAvatar;
 use App\Brain\BrainRegistry;
-use App\Brain\Claire;
-use App\Brain\Einstein;
 use App\Services\Settings;
 use App\Services\ThemeRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -25,13 +22,8 @@ final class ThemeRegistryTest extends TestCase
     {
         $this->path = sys_get_temp_dir() . '/claire-themes-' . bin2hex(random_bytes(8));
         mkdir($this->path);
-        mkdir($this->path . '/agents');
         $this->settings = new Settings([
             'themes' => ['path' => $this->path],
-            'llm' => [
-                'brains' => ['claire' => Claire::class, 'einstein' => Einstein::class],
-                'yamlBrains' => ['path' => $this->path . '/agents'],
-            ],
         ]);
         file_put_contents($this->path . '/contract.json', json_encode([
             'tokens' => ['--claire-accent', '--claire-bg-main'],
@@ -47,10 +39,6 @@ final class ThemeRegistryTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (glob($this->path . '/agents/*') ?: [] as $file) {
-            unlink($file);
-        }
-        rmdir($this->path . '/agents');
         foreach (glob($this->path . '/*') ?: [] as $file) {
             unlink($file);
         }
@@ -258,9 +246,12 @@ final class ThemeRegistryTest extends TestCase
         ], new ThemeRegistry($this->settings)->resolve('neon'));
     }
 
-    public function testBrainMetadataNormalizesPhpAndYamlAndIgnoresLegacyCss(): void
+    public function testBrainMetadataNormalizesAddonThemesAndIgnoresLegacyCss(): void
     {
+        $rows = [];
         foreach ([
+            'claire' => [],
+            'einstein' => ['type' => 'rag', 'theme' => 'neon'],
             'scalar' => ['theme' => 'energy'],
             'object' => ['theme' => [
                 'preset' => 'light', 'tokens' => ['--claire-accent' => 'pink', ':root' => 'bad'],
@@ -269,14 +260,16 @@ final class ThemeRegistryTest extends TestCase
             'legacy' => ['css' => ['malformed'], 'css_inline' => ['malformed']],
             'unknown' => ['theme' => 'missing'],
         ] as $slug => $data) {
-            file_put_contents($this->path . '/agents/' . $slug . '.yaml', Yaml::dump($data + [
+            $rows[$slug] = ['id' => $slug, 'definition' => $data + [
                 'name' => $slug, 'instruction' => "Keep instructions exactly.\n",
-            ]));
+            ]];
         }
+        $addons = $this->createStub(\App\Repository\AddonRepository::class);
+        $addons->method('active')->willReturn($rows);
         $themes = new ThemeRegistry($this->settings);
-        $brains = new BrainRegistry($this->settings, $this->createStub(ContainerInterface::class), $themes);
-        self::assertSame('cyberpunk', BrainAvatar::THEME);
-        self::assertFalse(defined(BrainAvatar::class . '::CSS'));
+        $brains = new BrainRegistry($this->settings, $this->createStub(ContainerInterface::class), $themes, $addons);
+        self::assertSame('agent', $brains->getMeta('claire')['type']);
+        self::assertSame('rag', $brains->getMeta('einstein')['type']);
         self::assertSame($themes->resolve('cyberpunk'), $brains->getMeta('claire')['theme']);
         self::assertSame($themes->resolve('neon'), $brains->getMeta('einstein')['theme']);
         self::assertSame($themes->resolve('energy'), $brains->getMeta('scalar')['theme']);
@@ -289,7 +282,7 @@ final class ThemeRegistryTest extends TestCase
         self::assertCount(6, $brains->list());
         foreach ($brains->list() as $brain) {
             self::assertSame($brain['theme'], $brains->getMeta($brain['slug'])['theme']);
-            foreach (['css', 'css_inline', 'cssInline'] as $key) {
+            foreach (['css', 'css_inline', 'cssInline', 'class', 'instruction'] as $key) {
                 self::assertArrayNotHasKey($key, $brain);
                 self::assertArrayNotHasKey($key, $brains->getMeta($brain['slug']));
             }

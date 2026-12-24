@@ -39,6 +39,33 @@ final class ThemeRegistry
         ];
     }
 
+    /** @return list<string> */
+    public function presets(): array
+    {
+        $this->loadCatalog();
+        return array_map('strval', array_keys($this->catalog));
+    }
+
+    public function accepts(mixed $theme): bool
+    {
+        $this->loadCatalog();
+        if (is_string($theme)) {
+            return isset($this->catalog[$theme]);
+        }
+        if (! is_array($theme) || $theme === [] || array_diff(array_keys($theme), ['preset', 'tokens', 'variants'])) {
+            return false;
+        }
+        if (array_key_exists('preset', $theme)
+            && (! is_string($theme['preset']) || ! isset($this->catalog[$theme['preset']]))) {
+            return false;
+        }
+
+        // Unlike runtime resolution, do not silently discard invalid overrides on save.
+        $theme += ['tokens' => [], 'variants' => []];
+        $filtered = $this->filter($theme);
+        return $filtered['tokens'] === $theme['tokens'] && $filtered['variants'] === $theme['variants'];
+    }
+
     private function loadCatalog(): void
     {
         if ($this->catalog !== null) {

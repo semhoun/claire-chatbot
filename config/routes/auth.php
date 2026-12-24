@@ -13,6 +13,7 @@ return static function (App $app): void {
     // OpenID Connect (SSO)
     $app->group('/auth', static function (Group $group): void {
         $group->post('/remember', [AuthController::class, 'remember'])->setName('auth.remember');
+        $group->post('/admin-check', [AuthController::class, 'adminCheck'])->setName('auth.admin_check');
         $group->get('/status', [AuthController::class, 'status'])
             ->setName('auth.status');
         $group->post('/refresh', [AuthController::class, 'refresh'])

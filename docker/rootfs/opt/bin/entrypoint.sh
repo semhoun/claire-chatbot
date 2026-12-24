@@ -33,12 +33,6 @@ if [ ! -d "/opt/www/var/cache/proxy" ]; then
   su www-data -c "./console app:generate-proxies"
 fi
 
-# Init addons if needed
-if [ ! -d "${ADDONS_PATH}/agents" ]; then
-  cp -R /opt/dist/addons/* "${ADDONS_PATH}/"
-  chown -R www-data:www-data "${ADDONS_PATH}"
-fi
-
 TRACING_BLOCK=''
 # Match the same base path used by stream capability validation without rewriting it.
 BASE_PATH=$(php -r 'echo rtrim((string) parse_url(getenv("BASE_URL") ?: "", PHP_URL_PATH), "/");')

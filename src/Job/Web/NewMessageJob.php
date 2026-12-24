@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Job\Web;
 
 use App\Brain\Agent;
-use App\Brain\BrainRegistry;
+use App\Brain\RagBrain;
+use App\Services\AddonUnavailable;
+use App\Services\QueuedAddons;
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Brain\Summary;
 use App\Renderer\ChatDataRenderer;
@@ -77,7 +79,7 @@ final class NewMessageJob implements QueueDoer
 
     private InMemorySession $inMemorySession;
 
-    private ?Agent $agent = null;
+    private Agent|RagBrain|null $agent = null;
 
     private ?GenerationStopToken $generationStopToken = null;
 
@@ -97,7 +99,7 @@ final class NewMessageJob implements QueueDoer
     public function __construct(
         private readonly Logger $logger,
         private readonly ChatDataRenderer $chatDataRenderer,
-        private readonly BrainRegistry $brainRegistry,
+        private readonly QueuedAddons $queuedAddons,
         private readonly ChatStreamPublisher $chatStreamPublisher,
         private readonly ChatAudioPublisher $chatAudioPublisher,
         private readonly Connection $connection,
@@ -180,7 +182,8 @@ final class NewMessageJob implements QueueDoer
                 return;
             }
 
-            if ($this->turnStatus === 'rolled_back') {
+            if ($this->turnStatus === 'rolled_back' && (($previous['messageId'] ?? '') !== $this->messageId
+                || ($previous['status'] ?? '') !== 'error')) {
                 $this->handleChatError(new \RuntimeException('Interrupted chat attempt'));
             }
 
@@ -236,11 +239,6 @@ final class NewMessageJob implements QueueDoer
         $responseText = '';
         $semanticDocumentId = null;
         try {
-            $brain = (string) $this->inMemorySession->get('brain_avatar');
-            if (! $preStopped && ! $this->brainRegistry->has($brain)) {
-                throw new \InvalidArgumentException('Assistant inconnu: ' . $brain);
-            }
-
             $chatTurnJournal->begin(
                 $this->messageId,
                 $this->userId,
@@ -256,8 +254,8 @@ final class NewMessageJob implements QueueDoer
                 }
             );
             if (! $preStopped) {
-                $this->agent = $this->brainRegistry->get(
-                    $this->inMemorySession->get('brain_avatar'),
+                $this->agent = $this->queuedAddons->load(
+                    $payload['addons'] ?? [],
                     $this->inMemorySession,
                     $this->threadId
                 );
@@ -725,6 +723,7 @@ final class NewMessageJob implements QueueDoer
             'sessionId' => $this->sessionId,
             'messageId' => $this->messageId,
             'message' => 'Désolé, une erreur est survenue lors du traitement de votre message.',
+            ...($throwable instanceof AddonUnavailable ? AddonUnavailable::ERROR : []),
         ]);
     }
 

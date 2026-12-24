@@ -6,8 +6,7 @@ namespace App\Test\Unit\Brain;
 
 use App\Brain\Agent;
 use App\Brain\ChatHistory\UserChatHistory;
-use App\Brain\Claire;
-use App\Brain\Einstein;
+use App\Brain\YamlBrain;
 use App\Brain\Middleware\SemanticRecall;
 use App\Brain\Tools\MessagePostProcessorInterface;
 use App\Services\Auth;
@@ -180,9 +179,11 @@ final class SemanticRecallTest extends TestCase
     public function testRecallIsSharedAcrossAvatarsButNeverAcrossOwners(): void
     {
         $this->seedSource();
-        foreach ([Claire::class, Einstein::class] as $index => $class) {
+        foreach (['Claire', 'Einstein'] as $index => $name) {
             $provider = new FakeAIProvider(new AssistantMessage('Answer'));
-            $this->agent($provider, 'avatar-' . $index, class: $class)->chat(new UserMessage('Shared question'));
+            $agent = $this->agent($provider, 'avatar-' . $index, name: $name);
+            self::assertStringContainsString("You are $name.", $agent->getInstructions()->getContent());
+            $agent->chat(new UserMessage('Shared question'));
             self::assertStringContainsString('ONLY_MEMORY', $provider->getRecorded()[0]->messages[0]->getContent());
         }
         self::assertSame(['Shared question', 'Shared question'], $this->queries);
@@ -322,12 +323,11 @@ final class SemanticRecallTest extends TestCase
         $this->queries = [];
     }
 
-    /** @param class-string<Agent> $class */
     private function agent(
         FakeAIProvider $provider,
         string $thread = 'current',
         ?bool $enabled = true,
-        string $class = Claire::class,
+        string $name = 'Claire',
         string $owner = 'alice',
         int $budget = 6000,
     ): Agent {
@@ -351,8 +351,8 @@ final class SemanticRecallTest extends TestCase
                 default => throw new \RuntimeException('Unexpected service: ' . $id),
             };
         });
-        $agent = new $class($container, new InMemorySession([
-            Auth::USERID => $owner, 'semantic_memory_enabled' => true,
+        $agent = new YamlBrain(['name' => $name, 'instruction' => "You are $name."], $container, new InMemorySession([
+            Auth::USERID => $owner, 'semantic_memory_enabled' => true, 'brain_avatar' => strtolower($name),
         ]), $thread);
         return $agent->setAiProvider($provider)->setTools([]);
     }

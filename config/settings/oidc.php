@@ -9,6 +9,12 @@ Env::require([
     'OPENID_CLIENT_ID',
 ]);
 
+$scopes = ['openid', 'profile', 'email'];
+$groupsScope = Env::get('OPENID_GROUPS_SCOPE', '');
+if (is_string($groupsScope) && trim($groupsScope) !== '') {
+    $scopes[] = trim($groupsScope);
+}
+
 return [
     'well_known_url' => Env::get('OPENID_WELLKNOWN_URL'),
     'client_id' => Env::get('OPENID_CLIENT_ID'),
@@ -17,5 +23,7 @@ return [
         trim(...),
         explode(',', (string) Env::get('OPENID_ACCESS_TOKEN_CLIENT_IDS', Env::get('OPENID_CLIENT_ID'))),
     ), static fn (string $id): bool => $id !== '')),
-    'scopes' => ['openid', 'profile', 'email'],
+    'scopes' => array_values(array_unique($scopes)),
+    'groups_claim' => Env::get('OPENID_GROUPS_CLAIM', 'groups'),
+    'admin_group' => Env::get('OPENID_ADMIN_GROUP', ''),
 ];

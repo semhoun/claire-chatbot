@@ -67,11 +67,6 @@ final readonly class Settings
         return Env::get('DATA_PATH', self::getAppRoot() . '/var/data');
     }
 
-    public static function getAddonsPath(): string
-    {
-        return Env::get('ADDONS_PATH', self::getAppRoot() . '/var/addons');
-    }
-
     private function hasSetting(mixed $settings, string $key): bool
     {
         return is_array($settings) && (isset($settings[$key]) || array_key_exists($key, $settings));

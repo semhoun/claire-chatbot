@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services\Observability;
 
 use OpenTelemetry\API\Trace\SpanKind;
+use OpenTelemetry\API\Trace\TraceFlags;
 use PHPUnit\Framework\TestCase;
 
 final class SqlAutoInstrumentationTest extends TestCase
@@ -77,8 +78,9 @@ final class SqlAutoInstrumentationTest extends TestCase
         self::assertSame(SpanKind::KIND_CONSUMER, $job['kind']);
         self::assertSame($http['trace'], $job['trace']);
         self::assertSame($result['dispatchSpanId'], $job['parent']);
+        self::assertSame(TraceFlags::SAMPLED, $result['dispatchTraceFlags'] & TraceFlags::SAMPLED);
         self::assertSame(
-            '00-' . $http['trace'] . '-' . $result['dispatchSpanId'] . '-01',
+            sprintf('00-%s-%s-%02x', $http['trace'], $result['dispatchSpanId'], $result['dispatchTraceFlags']),
             $result['storedTraceparent'],
         );
 

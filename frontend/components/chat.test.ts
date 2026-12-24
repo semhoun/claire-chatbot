@@ -244,10 +244,10 @@ describe.each<DisplayMode>(['normal', 'embed'])('draft protection (%s)', mode =>
   let sessionSwitchStatus: number
 
   beforeEach(async () => {
+    const brainInfo = { name: 'Coach', description: '', avatar: '', theme: { preset: 'cyberpunk', tokens: {}, variants: {} } }
     const config: ClaireBootstrap = {
       mode, baseUrl: 'https://claire.test', acceptedExt: '.txt', threadId: 'original', sessionId: 'session',
-      brainInfo: { name: 'Claire', description: '', avatar: '', theme: { preset: 'cyberpunk', tokens: {}, variants: {} } },
-      currentBrain: 'claire', brains: [], comfyuiEnabled: false, workflows: [], currentWorkflow: '',
+      brainInfo, currentBrain: 'coach', brains: [{ ...brainInfo, slug: 'coach' }], comfyuiEnabled: false, workflows: [], currentWorkflow: '',
       longTermMemoryEnabled: false, layoutMode: 'full', audioAvailable: true, audioEnabled: true,
       audioAutoGenerate: false, audioDictationMode: 'auto_send', audioVoice: '', audioVoices: [],
       audioTranscriptionModel: '', audioSpeechModel: '', audioMaxRecordingSeconds: 60,

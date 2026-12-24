@@ -161,6 +161,9 @@ final readonly class TelegramGeneration
                     try {
                         $prepared = $prepare === null || ($stopRequested !== null && $stopRequested())
                             ? null : $prepare($stopRequested);
+                    } catch (AddonUnavailable $error) {
+                        // Enter the journal before rejecting, so stops and notifications are finalized once.
+                        $prepared = $error;
                     } catch (\Throwable $error) {
                         if ($stopRequested === null || ! $stopRequested()) {
                             throw $error;
@@ -193,6 +196,8 @@ final readonly class TelegramGeneration
                             }
 
                             $record['response'] = '';
+                        } elseif ($prepared instanceof AddonUnavailable) {
+                            throw $prepared;
                         } else {
                             $record['response'] = $generate($threadId, $lock->assertHeld(...), $prepared, $stopRequested);
                         }
@@ -229,7 +234,7 @@ final readonly class TelegramGeneration
                         if (! in_array($chatTurnJournal->get($id)['status'] ?? '', ['succeeded', 'stopped'], true)) {
                             $chatTurnJournal->rollback($id, $userId);
                             $this->project($userId, $threadId, $id, 'error');
-                            $this->notifyFailure($id, $notifyFailure);
+                            $this->notifyFailure($id, $notifyFailure === null ? null : fn () => $notifyFailure($error));
                             throw new NonRetryableJobException('Telegram attempt failed after agent entry', 0, $error);
                         }
 

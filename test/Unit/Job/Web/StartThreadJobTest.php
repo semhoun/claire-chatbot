@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Test\Unit\Job\Web;
 
 use App\Brain\Agent;
-use App\Brain\BrainRegistry;
+use App\Test\Support\FixtureBrainRegistry;
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Job\Web\StartThreadJob;
 use App\Renderer\ChatDataRenderer;
@@ -18,7 +18,6 @@ use App\Services\RedisClient;
 use App\Services\Rendering\GeneratedFileProcessor;
 use App\Services\Session\InMemorySession;
 use App\Services\Settings;
-use App\Services\ThemeRegistry;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\UserMessage;
 use Doctrine\DBAL\Connection;
@@ -27,16 +26,8 @@ use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 
-final class GeneratedOpeningTestAgent extends Agent implements \App\Brain\BrainAvatar
+final class GeneratedOpeningTestAgent extends Agent
 {
-    public const string NAME = 'Test';
-
-    public const string DESCRIPTION = 'Test';
-
-    public const string AVATAR = '';
-
-    public const string THEME = 'cyberpunk';
-
     private readonly \Closure $opening;
 
     public function __construct(
@@ -104,10 +95,7 @@ final class StartThreadJobTest extends TestCase
             return 'Bienvenue générée';
         };
         $settings = new Settings([
-            'llm' => [
-                'brains' => ['claire' => GeneratedOpeningTestAgent::class],
-                'yamlBrains' => ['path' => '/tmp/missing-brains'],
-            ],
+            'tools' => ['comfyui' => ['enabled' => false]],
             'redis' => ['prefix' => 'claire:'],
         ]);
         $container = $this->createStub(ContainerInterface::class);
@@ -124,7 +112,12 @@ final class StartThreadJobTest extends TestCase
                 return ($this->opening)($history);
             };
         });
-        $brainRegistry = new BrainRegistry($settings, $container, new ThemeRegistry($settings));
+        require_once Settings::getAppRoot() . '/test/Support/FixtureBrainRegistry.php';
+        $addons = $this->createStub(\App\Repository\AddonRepository::class);
+        $addons->method('active')->willReturnMap([['brain', [
+            'claire' => ['id' => 'brain-42', 'definition' => ['name' => 'Claire', 'instruction' => 'Test']],
+        ]]]);
+        $brainRegistry = new FixtureBrainRegistry($settings, $container, $addons, GeneratedOpeningTestAgent::class);
         $redis = $this->createStub(RedisClient::class);
         $redis->method('hgetall')->willReturnCallback(fn (): array => $this->state);
         $redis->method('hset')->willReturnCallback(function (string $key, array $values): int {
@@ -160,7 +153,67 @@ final class StartThreadJobTest extends TestCase
         $chatDataRenderer = new ChatDataRenderer(
             new GeneratedFileProcessor($settings, $entityManager)
         );
-        $this->job = new StartThreadJob($chatDataRenderer, $brainRegistry, $chatStreamPublisher, $this->connection);
+        $workflows = new \App\Services\ComfyUIWorkflowRegistry($settings, $this->createStub(\App\Repository\AddonRepository::class));
+        $this->job = new StartThreadJob($chatDataRenderer,
+            new \App\Services\QueuedAddons($brainRegistry, $workflows, $settings), $chatStreamPublisher, $this->connection);
+    }
+
+    public function testOpeningRejectsUnavailableAgentOnce(): void
+    {
+        $payload = $this->payload();
+        $payload['addons'] = ['brain' => 'removed', 'brainId' => 'former-instance'];
+        try {
+            $this->job->handle($payload);
+            self::fail('Opening invoked replacement agent');
+        } catch (\App\Services\Queue\NonRetryableJobException $error) {
+            self::assertInstanceOf(\App\Services\AddonUnavailable::class, $error->getPrevious());
+        }
+        $this->job->handle($payload);
+        self::assertSame(0, $this->calls);
+        self::assertSame('error', $this->state['status']);
+        self::assertCount(1, $this->events);
+        self::assertSame('addon_unavailable', $this->events[0]['payload']['error']);
+    }
+
+    public function testWebSubmissionPinsWorkflowAndRunningAgentRetainsLoadedGraph(): void
+    {
+        $settings = new Settings([
+            'tools' => ['comfyui' => ['enabled' => true, 'default_workflow' => 'test',
+                'url' => 'https://example.invalid/', 'timeout' => 1]],
+        ]);
+        $rows = ['test' => ['id' => 'original', 'definition' => ['label' => 'Test', 'workflow' => '{}']]];
+        $repository = $this->createStub(\App\Repository\AddonRepository::class);
+        $repository->method('active')->willReturnCallback(static function () use (&$rows): array {
+            return $rows;
+        });
+        $workflows = new \App\Services\ComfyUIWorkflowRegistry($settings, $repository);
+        $registry = new \ReflectionProperty($this->job, 'queuedAddons')->getValue($this->job);
+        $brains = new \ReflectionProperty($registry, 'brains')->getValue($registry);
+        $addons = new \App\Services\QueuedAddons($brains, $workflows, $settings);
+        $backend = $this->createMock(\App\Services\Queue\QueueBackendInterface::class);
+        $backend->expects(self::once())->method('dispatch')->willReturnCallback(
+            static function (string $job, array $payload) use (&$selection): string {
+                $selection = $payload['addons'];
+                return 'job';
+            }
+        );
+        new \App\Services\Queue\ChatQueueDispatcher($backend, $addons)
+            ->dispatch(StartThreadJob::class, $this->payload(), 'default');
+        self::assertSame('original', $selection['workflowId']);
+        $rows['test']['definition']['workflow'] = '{"prompt":"{{PROMPT}}","seed":{{SEED}}}';
+        $session = new InMemorySession($this->payload()['session']);
+        $addons->load($selection, $session, 'web-thread-1');
+        $rows = [];
+        self::assertNull($addons->capture($this->payload()['session'])['workflow']);
+        $comfy = new \App\Services\ComfyUIService($settings, $this->createStub(\League\Flysystem\Filesystem::class),
+            $workflows, $this->createStub(\Doctrine\ORM\EntityManagerInterface::class), new \Psr\Log\NullLogger());
+        $prompt = "\"quoted\"\n\\ {{SEED}}";
+        $graph = new \ReflectionMethod($comfy, 'getWorkflow')->invoke($comfy, $session, $prompt, 'test');
+        self::assertSame($prompt, $graph['prompt']);
+        self::assertIsInt($graph['seed']);
+        self::assertArrayNotHasKey('workflow', $session->all());
+        $this->expectException(\App\Services\AddonUnavailable::class);
+        $addons->load($selection, new InMemorySession([]), 'new-thread');
     }
 
     public function testSupersededOpeningAcknowledgesWithoutAgentOrEvents(): void
@@ -362,6 +415,7 @@ final class StartThreadJobTest extends TestCase
     {
         return [
             'threadId' => 'web-thread-1', 'sessionId' => 'session-1',
+            'addons' => ['brain' => 'claire', 'brainId' => 'brain-42'],
             'session' => [Auth::USERID => 'user-1', 'brain_avatar' => 'claire'],
         ];
     }

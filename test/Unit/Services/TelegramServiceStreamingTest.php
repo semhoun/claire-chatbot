@@ -5,8 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services;
 
 use App\Brain\Agent;
-use App\Brain\BrainAvatar;
-use App\Brain\BrainRegistry;
+use App\Test\Support\FixtureBrainRegistry;
 use App\Brain\Middleware\ToolCalls;
 use App\Entity\TelegramSession as SessionEntity;
 use App\Repository\TelegramSessionRepository;
@@ -25,7 +24,6 @@ use App\Services\TelegramGeneration;
 use App\Services\TelegramJournal;
 use App\Services\TelegramMarkdown;
 use App\Services\TelegramService;
-use App\Services\ThemeRegistry;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Schema\Schema;
@@ -46,7 +44,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
 
-final class StoppedTelegramTestAgent extends Agent implements BrainAvatar
+final class StoppedTelegramTestAgent extends Agent
 {
     public function __construct(ContainerInterface $container, SessionInterface $session, ?string $threadId = null)
     {
@@ -136,9 +134,10 @@ final class TelegramServiceStreamingTest extends TestCase
         $session = new TelegramSession($manager);
         $session->load('42');
         $settings = new Settings(['telegram' => ['bot_token' => '123:synthetic'], 'redis' => ['prefix' => 'test:'],
+            'tools' => ['comfyui' => ['enabled' => false]],
             'queue' => ['defaultQueue' => 'served-default'],
-            'llm' => ['brains' => ['test' => StoppedTelegramTestAgent::class], 'stop' => ['enabled' => true],
-                'semanticMemory' => ['enabled' => true], 'yamlBrains' => ['path' => '/tmp/kilo/no-brains']]]);
+            'llm' => ['stop' => ['enabled' => true],
+                'semanticMemory' => ['enabled' => true]]]);
         $container = $this->createStub(ContainerInterface::class);
         $container->method('get')->willReturnCallback(fn (string $name): mixed => match ($name) {
             Connection::class => $this->sql,
@@ -148,7 +147,12 @@ final class TelegramServiceStreamingTest extends TestCase
             'test.tools' => $tools,
             default => throw new \LogicException('Unexpected dependency ' . $name),
         });
-        $registry = new BrainRegistry($settings, $container, new ThemeRegistry($settings));
+        require_once Settings::getAppRoot() . '/test/Support/FixtureBrainRegistry.php';
+        $addons = $this->createStub(\App\Repository\AddonRepository::class);
+        $addons->method('active')->willReturnMap([['brain', [
+            'test' => ['id' => 'brain-1', 'definition' => ['name' => 'Test', 'instruction' => 'Test']],
+        ]]]);
+        $registry = new FixtureBrainRegistry($settings, $container, $addons, StoppedTelegramTestAgent::class);
         $redis = $this->createStub(RedisClient::class);
         $redis->method('hgetall')->willReturnCallback(fn (string $key): array => $this->states[$key] ?? []);
         $redis->method('hset')->willReturnCallback(function (string $key, array $value): int {
@@ -182,6 +186,8 @@ final class TelegramServiceStreamingTest extends TestCase
         $this->service = new \ReflectionClass(TelegramService::class)->newInstanceWithoutConstructor();
         foreach ([
             'logger' => $logger ?? new NullLogger(), 'settings' => $settings, 'brainRegistry' => $registry,
+            'comfyUIWorkflowRegistry' => new \App\Services\ComfyUIWorkflowRegistry($settings,
+                $this->createStub(\App\Repository\AddonRepository::class)),
             'entityManager' => $manager, 'telegramSession' => $session, 'telegramBotApi' => $api,
             'audioService' => $audio, 'telegramAudioService' => new TelegramAudioService(
                 $api, $audio, new NullLogger(), $this->createStub(\App\Services\Audio\SpeechEmotionResolver::class),

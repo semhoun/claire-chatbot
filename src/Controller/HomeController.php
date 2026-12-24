@@ -40,37 +40,36 @@ final readonly class HomeController
         }
 
         $session = $this->getSession($request);
-        $sessionId = uniqid('sess-', true);
-        $userId = (string) $session->get(Auth::USERID);
-        $entityRepository = $this->entityManager->getRepository(ChatHistoryEntity::class);
-
-        $entityRepository->deleteEmptyConversations($userId);
-
-        $currentThreadId = (string) $session->get('threadId');
-        $history = $currentThreadId !== ''
-            ? $entityRepository->getCurrentUserChatHistory($session, $currentThreadId)
-            : null;
-        $history ??= $entityRepository->getLatestHistory($userId);
-        $threadId = $history?->getThreadId()
-            ?? uniqid(UserChatHistory::CHAT_WEB, true);
-
-        $session->set('threadId', $threadId);
+        $choicesOnly = ($request->getQueryParams()['choices'] ?? '') === '1';
+        $sessionId = $choicesOnly ? '' : uniqid('sess-', true);
+        $threadId = (string) $session->get('threadId');
+        if (! $choicesOnly) {
+            $userId = (string) $session->get(Auth::USERID);
+            $entityRepository = $this->entityManager->getRepository(ChatHistoryEntity::class);
+            $entityRepository->deleteEmptyConversations($userId);
+            $history = $threadId !== ''
+                ? $entityRepository->getCurrentUserChatHistory($session, $threadId)
+                : null;
+            $history ??= $entityRepository->getLatestHistory($userId);
+            $threadId = $history?->getThreadId() ?? uniqid(UserChatHistory::CHAT_WEB, true);
+            $session->set('threadId', $threadId);
+        }
         $config = $this->frontendConfigFactory->create(
             $session,
             'normal',
             $threadId,
             $sessionId
         );
-        if ($history === null) {
-            $this->queueDispatcher->dispatch(
-                StartThreadJob::class,
-                [
-                    'threadId' => $threadId,
-                    'sessionId' => $sessionId,
-                    'session' => $session->all(),
-                ],
-                $this->settings->get('queue.defaultQueue')
-            );
+        if (! $choicesOnly && $history === null && ! $config['brainUnavailable'] && ! $config['workflowUnavailable']) {
+            try {
+                $this->queueDispatcher->dispatch(
+                    StartThreadJob::class,
+                    ['threadId' => $threadId, 'sessionId' => $sessionId, 'session' => $session->all()],
+                    $this->settings->get('queue.defaultQueue')
+                );
+            } catch (\App\Services\AddonUnavailable) {
+                $config = $this->frontendConfigFactory->create($session, 'normal', $threadId, $sessionId);
+            }
         }
 
         $config['baseUrl'] = (string) $request->getAttribute('base_url');

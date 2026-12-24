@@ -149,7 +149,9 @@ try {
         ServerRequestInterface $serverRequest,
         ResponseInterface $response,
     ) use ($backend, $connection, &$result): ResponseInterface {
-        $result['dispatchSpanId'] = Span::getCurrent()->getContext()->getSpanId();
+        $context = Span::getCurrent()->getContext();
+        $result['dispatchSpanId'] = $context->getSpanId();
+        $result['dispatchTraceFlags'] = $context->getTraceFlags();
         $connection->executeQuery('SELECT 40')->fetchOne();
         $result['jobId'] = $backend->dispatch(SqlAutoInstrumentationJob::class, [], 'integration');
         return $response->withStatus(202);

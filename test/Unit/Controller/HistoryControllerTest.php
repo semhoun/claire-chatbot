@@ -155,8 +155,6 @@ final class HistoryControllerTest extends TestCase
         $settings = new Settings([
             'llm' => [
                 'openai' => ['contextWindow' => 50000],
-                'brains' => [],
-                'yamlBrains' => ['path' => '/tmp/brains'],
             ],
             'redis' => ['prefix' => 'claire:'],
         ]);
@@ -259,8 +257,6 @@ final class HistoryControllerTest extends TestCase
         $settings = new Settings([
             'llm' => [
                 'openai' => ['contextWindow' => 50000],
-                'brains' => [],
-                'yamlBrains' => ['path' => '/tmp/brains'],
             ],
             'redis' => [
                 'prefix' => 'claire:',
@@ -324,8 +320,6 @@ final class HistoryControllerTest extends TestCase
         $settings = new Settings([
             'llm' => [
                 'openai' => ['contextWindow' => 50000],
-                'brains' => [],
-                'yamlBrains' => ['path' => '/tmp/brains'],
             ],
             'redis' => [
                 'prefix' => 'claire:',

@@ -238,6 +238,7 @@ final class ChatTurnRecovery
         }
 
         if ($turn['channel'] === 'web' && $turn['status'] === 'rolled_back'
+            && (($previous['messageId'] ?? '') !== $turn['id'] || ($previous['status'] ?? '') !== 'error')
             && isset($turn['notification']['sessionId'])) {
             $this->chatStreamPublisher->publish($turn['notification']['sessionId'], 'chat.error', [
                 'threadId' => $turn['threadId'], 'sessionId' => $turn['notification']['sessionId'],

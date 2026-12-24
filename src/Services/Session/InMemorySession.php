@@ -8,6 +8,9 @@ use RuntimeException;
 
 final class InMemorySession implements SessionInterface
 {
+    // Execution only: never serialize the loaded graph into follow-up jobs or persistent preferences.
+    public ?string $workflow = null;
+
     /** @param array<string, mixed> $values */
     public function __construct(private array $values)
     {

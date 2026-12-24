@@ -35,12 +35,14 @@ final readonly class EmbedController
             return $response->withStatus(401);
         }
 
-        $sessionId = uniqid('sess-', true);
-        $threadId = uniqid(UserChatHistory::CHAT_WEB, true);
-
-        $this->entityManager
-            ->getRepository(ChatHistoryEntity::class)
-            ->deleteEmptyConversations((string) $session->get(Auth::USERID));
+        $choicesOnly = ($request->getQueryParams()['choices'] ?? '') === '1';
+        $sessionId = $choicesOnly ? '' : uniqid('sess-', true);
+        $threadId = $choicesOnly ? '' : uniqid(UserChatHistory::CHAT_WEB, true);
+        if (! $choicesOnly) {
+            $this->entityManager
+                ->getRepository(ChatHistoryEntity::class)
+                ->deleteEmptyConversations((string) $session->get(Auth::USERID));
+        }
 
         $config = $this->frontendConfigFactory->create(
             $session,
@@ -48,15 +50,17 @@ final readonly class EmbedController
             $threadId,
             $sessionId
         );
-        $this->queueDispatcher->dispatch(
-            StartThreadJob::class,
-            [
-                'threadId' => $threadId,
-                'sessionId' => $sessionId,
-                'session' => $session->all(),
-            ],
-            $this->settings->get('queue.defaultQueue')
-        );
+        if (! $choicesOnly && ! $config['brainUnavailable'] && ! $config['workflowUnavailable']) {
+            try {
+                $this->queueDispatcher->dispatch(
+                    StartThreadJob::class,
+                    ['threadId' => $threadId, 'sessionId' => $sessionId, 'session' => $session->all()],
+                    $this->settings->get('queue.defaultQueue')
+                );
+            } catch (\App\Services\AddonUnavailable) {
+                $config = $this->frontendConfigFactory->create($session, 'embed', $threadId, $sessionId);
+            }
+        }
 
         $config['baseUrl'] = (string) $request->getAttribute('base_url');
         $response->getBody()->write(json_encode($config, JSON_THROW_ON_ERROR));

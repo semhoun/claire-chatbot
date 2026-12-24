@@ -46,7 +46,11 @@ final readonly class StartThreadJob implements QueueDoer
                 throw new \InvalidArgumentException('Thread ID cannot be empty');
             }
 
-            $this->telegramService->startNewChatForUser($telegramUserId, (string) ($payload['generationId'] ?? ''));
+            $this->telegramService->startNewChatForUser(
+                $telegramUserId,
+                (string) ($payload['generationId'] ?? ''),
+                $payload['addons'] ?? [],
+            );
         } catch (\Throwable $throwable) {
             $this->logger->error('Telegram start new thread processing error', ['throwable' => $throwable]);
             throw $throwable;

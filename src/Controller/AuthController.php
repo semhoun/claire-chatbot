@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use OpenTelemetry\API\Trace\Span;
+
 use App\Entity\ChatHistory;
 use App\Entity\File;
 use App\Middleware\HttpSessionMiddleware;
@@ -45,7 +47,9 @@ final readonly class AuthController
     {
         $session = $this->getSession($request);
 
-        $authUrl = $this->oidcClient->getAuthorizationUrl($session);
+        $reauth = ($request->getQueryParams()['reauth'] ?? null) === '1';
+        Span::getCurrent()->setAttribute('claire.auth.reauth', $reauth);
+        $authUrl = $this->oidcClient->getAuthorizationUrl($session, $reauth);
         $cookie = $this->oidcTransaction->issue((string) $session->get('oidc_state'));
         $session->delete('oidc_state');
         $session->delete('oidc_state_expires');
@@ -54,8 +58,49 @@ final readonly class AuthController
             ->withHeader('Cache-Control', 'no-store')->withStatus(302);
     }
 
+    public function adminCheck(Request $request, Response $response): Response
+    {
+        $session = $this->getSession($request);
+        $remember = $this->rememberSession->cookieId($request->getCookieParams()[RememberSession::COOKIE] ?? null);
+        if (! $session instanceof HttpSession || $session->get(Auth::AUTHENTICATED) !== true
+            || ! $this->rememberSession->allows($request) || $remember === null
+            || $session->get(RememberSession::ID) !== $remember || ! $this->oidcClient->adminConfigured()) {
+            return $response->withStatus(403);
+        }
+
+        $response = $response->withHeader('Cache-Control', 'no-store');
+        $subject = (string) $session->get(Auth::USERID);
+        $context = $session->context();
+        $pending = $context->get('oidc_check');
+        if (is_string($pending) && $subject !== '') {
+            $deadline = $this->oidcTransaction->takeProof($pending, $subject);
+            if ($deadline !== null) {
+                $session->grantAdmin($subject, $deadline);
+                $context->set('oidc_check', null);
+                Span::getCurrent()->setAttributes([
+                    'claire.auth.admin.granted' => true, 'claire.auth.admin.reason' => 'granted',
+                ]);
+                return $response->withStatus(204);
+            }
+        }
+        if ($subject === '' || $session->adminExpiresAt() > time() || $context->get('oidc_check_after') > time()) {
+            return $response->withStatus(204);
+        }
+
+        // Keep the rendezvous secret outside preferences, URLs and queue snapshots.
+        $check = bin2hex(random_bytes(32));
+        $transaction = new InMemorySession([]);
+        $url = $this->oidcClient->getAuthorizationUrl($transaction, silent: true);
+        $cookie = $this->oidcTransaction->issue($transaction->get('oidc_state'), $check);
+        $context->set('oidc_check', $check);
+        $context->set('oidc_check_after', time() + 900);
+        return $this->jsonResponse($response->withAddedHeader('Set-Cookie', $cookie), ['url' => $url], 200);
+    }
+
     public function ssoCallback(Request $request, Response $response): Response
     {
+        $span = Span::getCurrent();
+        $span->setAttribute('claire.auth.method', 'oidc');
         $response = $response->withAddedHeader('Set-Cookie', $this->oidcTransaction->clearCookie())
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('Referrer-Policy', 'no-referrer');
@@ -67,18 +112,36 @@ final readonly class AuthController
         $session->delete('oidc_state');
         $session->delete('oidc_state_expires');
 
-        $state = $this->oidcTransaction->consume($request->getCookieParams()[OidcTransaction::COOKIE] ?? null);
-        if ($state === null) {
+        $transaction = $this->oidcTransaction->consumeTransaction(
+            $request->getCookieParams()[OidcTransaction::COOKIE] ?? null,
+        );
+        if ($transaction === null) {
             return $this->vueShell->respond($response->withStatus(403), [
                 'page' => 'error', 'code' => 403, 'title' => 'Session de connexion expirée ou invalide.',
                 'baseUrl' => (string) $request->getAttribute('base_url'),
             ]);
         }
 
-        $session->set('oidc_state', $state);
+        $session->set('oidc_state', $transaction['state']);
         $session->set('oidc_state_expires', time() + OidcTransaction::TTL);
 
         $result = $this->oidcClient->handleCallback($session, $request->getQueryParams());
+
+        if (isset($transaction['check'])) {
+            $span->setAttribute('claire.auth.silent', true);
+            if ($result['logged'] ?? false) {
+                $span->setAttribute('claire.auth.callback.reason', 'success');
+                if (isset($result['adminExpiresAt'])) {
+                    $this->oidcTransaction->publishProof(
+                        $transaction['check'], $result['id'], $result['adminExpiresAt'],
+                    );
+                    $span->setAttribute('claire.auth.admin.reason', 'proof_pending');
+                } else {
+                    $span->setAttribute('claire.auth.admin.granted', false);
+                }
+            }
+            return $response->withHeader('Location', '/')->withStatus(302);
+        }
 
         if (! ($result['logged'] ?? false)) {
             // If the OAuth provider returned an error, display an error page
@@ -109,6 +172,15 @@ final readonly class AuthController
         }
         $session->create();
         $this->auth->login($session, $result['id'], $result['data']);
+        $session->context()->set('oidc_check_after', $result['adminExpiresAt'] ?? time() + 900);
+        if (isset($result['adminExpiresAt'])) {
+            $session->grantAdmin($result['id'], $result['adminExpiresAt']);
+            $span->setAttribute('claire.auth.admin.reason', 'granted');
+        }
+        $span->setAttributes([
+            'claire.auth.callback.reason' => 'success',
+            'claire.auth.admin.granted' => isset($result['adminExpiresAt']),
+        ]);
 
         $this->rememberSession->revoke($request->getCookieParams()[RememberSession::COOKIE] ?? null);
         $response = $response->withAddedHeader('Set-Cookie', $this->rememberSession->issue($session));
@@ -155,6 +227,7 @@ final readonly class AuthController
 
     public function remember(Request $request, Response $response): Response
     {
+        Span::getCurrent()->setAttribute('claire.auth.method', 'remember');
         if (! $this->rememberSession->allows($request)) {
             return $this->jsonResponse($response, ['error' => 'forbidden'], 403);
         }
@@ -186,8 +259,12 @@ final readonly class AuthController
 
         $session->set(RememberSession::ID, $id);
         $session->set(RememberSession::EXPIRES, $data['expires']);
+        Span::getCurrent()->setAttributes([
+            'claire.auth.admin.granted' => false,
+            'claire.auth.admin.reason' => 'remember_restored',
+        ]);
         // The new context is bounded by the original remember deadline.
-        return $response->withStatus(204)->withHeader('Cache-Control', 'no-store');
+        return $this->withAdminCheck($session, $response->withStatus(204)->withHeader('Cache-Control', 'no-store'));
     }
 
     public function embedExchange(Request $request, Response $response): Response
@@ -271,7 +348,22 @@ final readonly class AuthController
 
     public function status(Request $request, Response $response): Response
     {
+        $session = $request->getAttribute('session');
+        if ($session instanceof HttpSession && $request->getMethod() === 'GET') {
+            $response = $this->withAdminCheck($session, $response);
+        }
         return $response->withHeader(\Semhoun\SlimSession\Http\SessionMiddleware::METADATA_RESPONSE, '1');
+    }
+
+    private function withAdminCheck(HttpSession $session, Response $response): Response
+    {
+        if ($session->has(RememberSession::ID) && $this->oidcClient->adminConfigured()
+            && $session->adminExpiresAt() <= time()
+            && ($session->context()->get('oidc_check') !== null || $session->context()->get('oidc_check_after') <= time())) {
+            return $response->withHeader('X-Claire-Admin-Check', '1');
+        }
+
+        return $response;
     }
 
     public function refresh(Request $request, Response $response): Response

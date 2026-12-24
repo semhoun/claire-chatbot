@@ -5,9 +5,11 @@ import { connectionMessage, ping, TransportError } from '../services/connection'
 import { completeAuthCallback, loadNormalBootstrap } from '../services/page-bootstrap'
 import type { ClaireBootstrap, PageData } from '../types'
 import ClaireApp from './ClaireApp.vue'
+import AddonAdmin from './AddonAdmin.vue'
 
 const props = defineProps<{ data: PageData }>()
 const config = ref<ClaireBootstrap | null>(null)
+const admin = ref<InstanceType<typeof AddonAdmin> | null>(null)
 const loading = ref(props.data.page !== 'error')
 const error = ref(props.data.page === 'error' ? props.data : null)
 const base = new URL(props.data.baseUrl || window.location.origin, window.location.origin)
@@ -41,7 +43,16 @@ onMounted(load)
 </script>
 
 <template>
-  <ClaireApp v-if="config" :config="config" />
+  <ClaireApp v-if="config" :config="config">
+    <template #adminButton>
+      <button v-if="config.admin === true || config.adminExpiresAt" class="claire-options-item" type="button" @click="admin?.open()">
+        <span class="claire-options-item__label">Administration des addons</span>
+      </button>
+    </template>
+    <template #administration="{ client, refresh }">
+      <AddonAdmin ref="admin" :config="config" :client="client" @changed="refresh" />
+    </template>
+  </ClaireApp>
   <div v-else class="claire-app-base"><main class="welcome-page" :style="{ backgroundImage: `url(${safeBase}/image/background.png)` }">
     <section v-if="error" class="claire-error-panel">
       <h1 v-if="error.code" class="claire-error-title">{{ error.code }}</h1><p class="claire-error-subtitle">{{ error.title }}</p>
