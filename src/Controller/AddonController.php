@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
-use DomainException;
+use App\Repository\AddonFieldConflict;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -61,8 +61,8 @@ final readonly class AddonController
             $row = $this->addons->create($family, $slug, $data['active'], $data['definition']);
         } catch (UniqueConstraintViolationException) {
             return $this->invalid($response, ['slug' => 'Ce slug existe déjà dans cette famille.'], 409);
-        } catch (DomainException $e) {
-            return $this->invalid($response, ['theme' => $e->getMessage()], 409);
+        } catch (AddonFieldConflict $e) {
+            return $this->invalid($response, [$e->field => $e->getMessage()], 409);
         }
 
         return $this->json($response, $row, 201);
@@ -93,8 +93,8 @@ final readonly class AddonController
         }
         try {
             $saved = $this->addons->revise($id, $row['version'], $data['active'], $data['definition']);
-        } catch (DomainException $e) {
-            return $this->invalid($response, ['theme' => $e->getMessage()], 409);
+        } catch (AddonFieldConflict $e) {
+            return $this->invalid($response, [$e->field => $e->getMessage()], 409);
         }
         if (! $saved) {
             return $this->json($response, ['message' => self::CONFLICT], 409);

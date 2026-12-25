@@ -12,6 +12,25 @@ use RuntimeException;
 
 final class RagUrlFetcherTest extends TestCase
 {
+    public function testBinaryTransferPreservesBytesAndSharesBudgetAcrossRedirects(): void
+    {
+        $transport = $this->createMock(RagUrlTransport::class);
+        $transport->expects(self::exactly(2))->method('resolve')->willReturn(['93.184.216.34']);
+        $limits = [];
+        $transport->expects(self::exactly(2))->method('get')->willReturnCallback(
+            static function ($url, $host, $port, $ip, $timeout, $budget) use (&$limits): array {
+                $limits[] = [$timeout, $budget];
+                return count($limits) === 1
+                    ? ['status' => 302, 'location' => '/next', 'body' => 'abc']
+                    : ['status' => 200, 'location' => '', 'body' => "\0 image\n"];
+            }
+        );
+        self::assertSame("\0 image\n", (new RagUrlFetcher($transport))->fetchAvatar('https://example.com'));
+        self::assertLessThanOrEqual(10, $limits[0][0]);
+        self::assertLessThanOrEqual($limits[0][0], $limits[1][0]);
+        self::assertSame([5242880, 5242877], array_column($limits, 1));
+    }
+
     public static function unsafeUrls(): iterable
     {
         foreach (['file:///etc/passwd', 'ftp://example.com/a', 'http://user:pass@example.com',
@@ -198,7 +217,7 @@ final class RagUrlFetcherTest extends TestCase
                 {
                 }
 
-                public function resolve(string $host): array
+                public function resolve(string $host, float $deadline): array
                 {
                     TestCase::assertSame('example.com', $host);
                     return ['93.184.216.34'];

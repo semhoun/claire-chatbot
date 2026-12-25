@@ -45,7 +45,11 @@ $sseCommand = $commandParts[0] !== '' && str_starts_with('sse', $commandParts[0]
 // With an omitted namespace, "ser" is unique; "s" and "se" also match other commands.
 $sseCommand = $sseCommand || (count($commandParts) === 2 && $commandParts[0] === ''
     && in_array($commandParts[1], ['ser', 'serv', 'serve'], true));
-if ($sseCommand) {
+// Automatic cURL spans must not export legacy portrait URLs (including signed queries).
+$migrationAction = $commandParts[1] ?? $commandParts[0];
+$avatarImport = (!isset($commandParts[1]) || str_starts_with('migrations', $commandParts[0]))
+    && (str_starts_with('migrate', $migrationAction) || str_starts_with('execute', $migrationAction));
+if ($sseCommand || ($commandName !== null && $avatarImport)) {
     putenv('OTEL_PHP_AUTOLOAD_ENABLED=false');
     $_ENV['OTEL_PHP_AUTOLOAD_ENABLED'] = 'false';
     $_SERVER['OTEL_PHP_AUTOLOAD_ENABLED'] = 'false';

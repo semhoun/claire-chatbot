@@ -39,7 +39,7 @@ final class WebBootstrapControllerTest extends TestCase
         $addons->method('active')->willReturnMap([
             ['brain', ['test' => ['id' => 'brain-1', 'definition' => [
                 'name' => '<script>Claire</script>', 'type' => 'rag', 'instruction' => 'Test',
-                'avatar' => 'https://example.org/avatar.png',
+                'avatarId' => str_repeat('a', 32),
             ]]]],
             ['workflow', []],
         ]);
@@ -170,6 +170,7 @@ final class WebBootstrapControllerTest extends TestCase
     {
         $settings = new Settings([
             'name' => 'My <Chat> & "AI"',
+            'base_url' => 'https://claire.test/service/',
             'tools' => ['comfyui' => ['enabled' => false]],
             'files' => ['upload' => ['acceptedExt' => '.txt']],
             'session' => [
@@ -246,7 +247,9 @@ final class WebBootstrapControllerTest extends TestCase
         self::assertSame($queued['threadId'], $data['threadId']);
         self::assertSame($queued['sessionId'], $data['sessionId']);
         self::assertSame('<script>Claire</script>', $data['brainInfo']['name']);
-        self::assertSame('https://example.org/avatar.png', $data['brainInfo']['avatar']);
+        self::assertSame('https://claire.test/service/avatars/' . str_repeat('a', 32), $data['brainInfo']['avatar']);
+        self::assertSame($data['brainInfo']['avatar'], $data['brains'][0]['avatar']);
+        self::assertArrayNotHasKey('avatarId', $data['brains'][0]);
         self::assertSame('rag', $data['brainInfo']['type']);
         self::assertSame('rag', $data['brains'][0]['type']);
         self::assertSame('cyberpunk', $data['brainInfo']['theme']['preset']);

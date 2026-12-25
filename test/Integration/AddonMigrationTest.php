@@ -64,6 +64,7 @@ final class AddonMigrationTest extends TestCase
     {
         $this->migrate(BackfillAddons::class);
         $this->migrate(VerifyAddons::class);
+        $this->migrate(\Migrations\Version20261225213000::class);
         $row = $this->db->fetchAssociative("SELECT * FROM addon WHERE id = 'brain'");
         self::assertArrayNotHasKey('definition', $row);
         self::assertSame('t', $row['theme_id']);
@@ -74,7 +75,10 @@ final class AddonMigrationTest extends TestCase
         self::assertSame(5, $brain['version']);
         self::assertFalse($brain['active']);
         self::assertSame(self::WORKFLOW, $addons->byId('workflow')['definition']);
-        foreach (self::BRAIN as $key => $value) {
+        $definition = self::BRAIN;
+        unset($definition['avatar']);
+        $definition['avatarId'] = null;
+        foreach ($definition as $key => $value) {
             self::assertSame($value, $brain['definition'][$key]);
         }
 
@@ -83,7 +87,7 @@ final class AddonMigrationTest extends TestCase
             BEGIN SELECT RAISE(ABORT, 'forced failure'); END
             SQL);
         try {
-            $addons->revise('brain', 5, true, ['welcomes' => ['a', 'b']] + self::BRAIN);
+            $addons->revise('brain', 5, true, ['welcomes' => ['a', 'b']] + $definition);
             self::fail('Expected child insert to fail');
         } catch (Exception $exception) {
             self::assertStringContainsString('forced failure', $exception->getMessage());
@@ -91,7 +95,7 @@ final class AddonMigrationTest extends TestCase
         self::assertSame($brain, $addons->byId('brain'));
         $edit = ['name' => 'New', 'instruction' => 'Test', 'welcomes' => ['last']];
         self::assertTrue($addons->revise('brain', 5, true, $edit));
-        self::assertFalse($addons->revise('brain', 5, false, self::BRAIN));
+        self::assertFalse($addons->revise('brain', 5, false, $definition));
         $updated = $addons->active('brain')['custom']['definition'];
         self::assertSame(['last'], $updated['welcomes']);
         self::assertArrayNotHasKey('theme', $updated);

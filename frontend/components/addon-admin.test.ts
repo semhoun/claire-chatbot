@@ -10,7 +10,7 @@ const config = {
   adminExpiresAt: Math.floor(Date.now() / 1000) + 600,
 } as ClaireBootstrap
 const brain = { id: 'a/b', version: 3, family: 'brain', slug: 'coach', active: true,
-  definition: { name: 'Coach', description: '', avatar: '', theme: 'neon', welcomes: ['Hi\nthere'], instruction: 'Help' } }
+  definition: { name: 'Coach', description: '', avatarId: null, theme: 'neon', welcomes: ['Hi\nthere'], instruction: 'Help' } }
 const workflow = { id: 'w', version: 5, family: 'workflow', slug: 'graph', active: false,
   definition: { label: 'Graph', workflow: '{"text":"{{PROMPT}}"}' } }
 const catalog = { addons: [brain, workflow], themes: ['cyberpunk', 'light', 'neon'] }
@@ -32,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   request.mockReset()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   sessionStorage.clear()
   vi.useRealTimers()
 })
@@ -45,35 +46,85 @@ async function setup(restore = false) {
 }
 
 describe('instance addon editor', () => {
-  it('enlarges the draft avatar without submitting the editor', async () => {
+  const avatar = { id: 'shared', name: 'Coach.png', width: 120, height: 100, usageCount: 2, activeCount: 1 }
+
+  it('imports multipart, reuses public portraits and only saves the chosen id on submit', async () => {
     const wrapper = await setup()
+    request.mockImplementation(async (path, init) => path === '/admin/avatars'
+      ? Response.json(init?.method === 'POST' ? { avatar } : { avatars: [avatar] }) : new Response('png'))
     await wrapper.get('.row').trigger('click')
-    const avatar = 'https://example.test/coach.png'
-    await wrapper.get('input[name=avatar]').setValue(avatar)
-    const dialog = wrapper.get<HTMLDialogElement>('.avatar-dialog')
     await wrapper.get('.avatar-field button').trigger('click')
-    expect(vi.mocked(dialog.element.showModal).mock.contexts.at(-1)).toBe(dialog.element)
-    expect(dialog.get('img').attributes('src')).toBe(avatar)
-    await dialog.get('button').trigger('click')
-    expect(vi.mocked(dialog.element.close).mock.contexts.at(-1)).toBe(dialog.element)
-    expect(request).toHaveBeenCalledTimes(2)
+    await flushPromises()
+    const file = new File(['png'], 'Coach.png', { type: 'image/png' })
+    const input = wrapper.get('input[type=file]')
+    Object.defineProperty(input.element, 'files', { value: [file] })
+    await input.trigger('change')
+    await flushPromises()
+    const upload = request.mock.calls.find(([, init]) => init?.method === 'POST')![1]!
+    expect((upload.body as FormData).get('file')).toBe(file)
+    expect(upload.headers).toBeUndefined()
+    expect(wrapper.findAll('.tiles button')).toHaveLength(1)
+    expect(wrapper.get('.tiles').text()).toContain('2 usages')
+    expect(wrapper.get('.gallery').text()).not.toMatch(/public|privé|actif/i)
+    expect(wrapper.get('.gallery .preview').text()).toContain('120 × 100')
+    expect(wrapper.find('.gallery .delete').exists()).toBe(false)
+    await wrapper.get('.gallery .preview button').trigger('click')
+    expect(request.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    const index = request.mock.calls.findIndex(([, init]) => init?.method === 'PUT')
+    expect(body(index).definition.avatarId).toBe('shared')
+    expect(body(index).definition).not.toHaveProperty('avatar')
   })
 
-  it('updates the avatar preview after a failed image and when cleared', async () => {
+  it('releases private catalog and draft blobs and falls back on decode failure', async () => {
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = () => 'blob:private'
+      static revokeObjectURL = revoke
+    })
+    request.mockResolvedValueOnce(Response.json({ ...catalog, addons: [{ ...brain, definition: { ...brain.definition, avatarId: 'shared' } }] }))
+    const wrapper = await setup()
+    expect(request.mock.calls[2][0]).toBe('/admin/avatars/shared')
+    expect(wrapper.get('.row img').attributes('src')).toBe('blob:private')
+    await wrapper.get('.row').trigger('click')
+    await flushPromises()
+    expect(revoke).toHaveBeenCalledWith('blob:private')
+    await wrapper.get('.portrait img').trigger('error')
+    expect(wrapper.find('.portrait img').exists()).toBe(false)
+    await wrapper.get('.avatar-field button:last-of-type').trigger('click')
+    expect(revoke).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([false, true])('preserves pending imports unless explicitly removed: %s', async remove => {
+    request.mockResolvedValueOnce(Response.json({ ...catalog, addons: [{ ...brain, avatarImportPending: true }] }))
     const wrapper = await setup()
     await wrapper.get('.row').trigger('click')
-    const input = wrapper.get('input[name=avatar]')
-    const preview = wrapper.get('.identity .portrait')
-    await input.setValue('https://example.test/missing.png')
-    await preview.get('img').trigger('error')
-    expect(preview.get('img').element.hidden).toBe(true)
-    const avatar = 'data:image/png;base64,iVBORw0KGgo='
-    await input.setValue(avatar)
-    expect(preview.get('img').attributes('src')).toBe(avatar)
-    expect(preview.get('img').element.hidden).toBe(false)
-    await input.setValue('')
-    expect(preview.find('img').exists()).toBe(false)
-    expect(preview.text()).toBe('C')
+    expect(wrapper.get('.avatar-field').text()).toContain('non importé')
+    if (remove) await wrapper.get('.avatar-field button:last-of-type').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    if (remove) expect(body().definition.avatarId).toBeNull()
+    else expect(body().definition).not.toHaveProperty('avatarId')
+  })
+
+  it('confirms deletion only for free portraits and retains the draft on conflict', async () => {
+    const wrapper = await setup()
+    await wrapper.get('.row').trigger('click')
+    await wrapper.get('[name=name]').setValue('Draft')
+    request.mockResolvedValueOnce(Response.json({ avatars: [{ ...avatar, usageCount: 0, activeCount: 0 }] }))
+    await wrapper.get('.avatar-field button').trigger('click')
+    await flushPromises()
+    await wrapper.get('.tiles button').trigger('click')
+    await flushPromises()
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    const del = wrapper.get('.gallery .delete')
+    await del.trigger('click')
+    expect(request.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+    request.mockResolvedValueOnce(Response.json({}, { status: 409 }))
+    await del.trigger('click')
+    await flushPromises()
+    expect(body(request.mock.calls.length - 1)).toEqual({ confirm: 'shared' })
+    expect(wrapper.get('.gallery [role=alert]').text()).toContain('utilisé')
+    expect(wrapper.get<HTMLInputElement>('[name=name]').element.value).toBe('Draft')
   })
 
   it('scopes each thumbnail to its validated theme without extra requests', async () => {

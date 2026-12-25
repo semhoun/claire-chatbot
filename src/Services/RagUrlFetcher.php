@@ -16,7 +16,17 @@ final readonly class RagUrlFetcher
 
     public function fetch(string $url): string
     {
-        $deadline = microtime(true) + 15;
+        return trim($this->download($url, 15, RagUrlTransport::MAX_BYTES));
+    }
+
+    public function fetchAvatar(string $url): string
+    {
+        return $this->download($url, 10, 5 * 1024 * 1024);
+    }
+
+    private function download(string $url, int $seconds, int $budget): string
+    {
+        $deadline = hrtime(true) / 1e9 + $seconds;
         for ($redirects = 0; $redirects <= 3; ++$redirects) {
             if (preg_match('/[\x00-\x20\x7f\\\\]/', $url) || strlen($url) > 8192) {
                 throw new RuntimeException('Invalid RAG URL.');
@@ -28,7 +38,11 @@ final readonly class RagUrlFetcher
                 throw new RuntimeException('Only HTTP(S) URLs without credentials are allowed.');
             }
 
-            $host = trim($parts['host'], '[]');
+            $host = $parts['host'];
+            if (str_starts_with($host, '[') && str_ends_with($host, ']')
+                && filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+                $host = substr($host, 1, -1);
+            }
             $port = $parts['port'] ?? ($parts['scheme'] === 'https' ? 443 : 80);
             if ($port < 1 || $port > 65535) {
                 throw new RuntimeException('Invalid RAG port.');
@@ -42,7 +56,7 @@ final readonly class RagUrlFetcher
                     throw new RuntimeException('Invalid RAG hostname.');
                 }
 
-                $addresses = $this->ragUrlTransport->resolve($host);
+                $addresses = $this->ragUrlTransport->resolve($host, $deadline);
             }
 
             if ($addresses === []) {
@@ -55,12 +69,16 @@ final readonly class RagUrlFetcher
                 }
             }
 
-            $remaining = $deadline - microtime(true);
+            $remaining = $deadline - hrtime(true) / 1e9;
             if ($remaining <= 0) {
                 throw new RuntimeException('RAG fetch timed out.');
             }
 
-            $result = $this->ragUrlTransport->get($url, $host, $port, $addresses[0], $remaining);
+            $result = $this->ragUrlTransport->get($url, $host, $port, $addresses[0], $remaining, $budget);
+            $budget -= strlen($result['body']);
+            if ($budget < 0 || hrtime(true) / 1e9 >= $deadline) {
+                throw new RuntimeException('Transfer exceeded its limits.');
+            }
             if (in_array($result['status'], [301, 302, 303, 307, 308], true)) {
                 // URI normalization can erase empty userinfo; reject it before resolving.
                 $redirectParts = parse_url($result['location']);
@@ -78,7 +96,7 @@ final readonly class RagUrlFetcher
                 throw new RuntimeException('RAG server returned an unsuccessful response.');
             }
 
-            return trim($result['body']);
+            return $result['body'];
         }
 
         throw new RuntimeException('RAG fetch failed.');

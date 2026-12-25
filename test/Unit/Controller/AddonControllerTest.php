@@ -21,6 +21,7 @@ use App\Entity\Theme;
 use App\Entity\User;
 use App\Repository\AddonRepository;
 use App\Services\AddonValidator;
+use App\Services\AvatarLibrary;
 use App\Services\Settings;
 use App\Test\Support\FixtureThemes;
 
@@ -36,6 +37,8 @@ final class AddonControllerTest extends TestCase
     private EntityManager $em;
     private AddonController $controller;
     private AddonRepository $addons;
+    private AvatarLibrary $avatars;
+    private string $dataPath;
 
     protected function setUp(): void
     {
@@ -46,6 +49,7 @@ final class AddonControllerTest extends TestCase
         (new SchemaTool($this->em))->createSchema(array_map(
             $this->em->getClassMetadata(...),
             [Addon::class, AddonWelcome::class, Theme::class, User::class, TelegramSession::class,
+                \App\Entity\Avatar::class, \App\Entity\AvatarImportPending::class,
                 \App\Entity\AccountPreference::class],
         ));
         $this->addons = $this->em->getRepository(Addon::class);
@@ -54,7 +58,51 @@ final class AddonControllerTest extends TestCase
             'tools' => ['comfyui' => ['default_workflow' => 'flux']],
         ]);
         $themes = FixtureThemes::registry(array_fill_keys(['neon', 'cyberpunk'], ['tokens' => [], 'variants' => []]));
-        $this->controller = new AddonController($this->addons, new AddonValidator($themes), $settings, $themes);
+        $this->dataPath = sys_get_temp_dir() . '/addon-' . bin2hex(random_bytes(8));
+        $this->avatars = new AvatarLibrary($db, $this->dataPath);
+        $validator = new AddonValidator($themes, $this->avatars);
+        $this->controller = new AddonController($this->addons, $validator, $settings, $themes);
+    }
+
+    protected function tearDown(): void
+    {
+        if (is_dir($this->dataPath)) {
+            foreach (glob($this->dataPath . '/avatars/*') as $path) {
+                unlink($path);
+            }
+            rmdir($this->dataPath . '/avatars');
+            rmdir($this->dataPath);
+        }
+    }
+
+    public function testPortraitOmissionReplacementAndRemovalAreVersioned(): void
+    {
+        $db = $this->em->getConnection();
+        $bytes = base64_decode(\Migrations\Version20261225213000::THANOS_PNG_BASE64, true);
+        $portrait = $this->avatars->import($bytes, 'agent.png')['id'];
+        $input = self::INPUT;
+        $input['definition']['avatar'] = 'https://example.org/private';
+        self::assertSame(422, $this->send('POST', $input)->getStatusCode());
+        $id = $this->addons->create('brain', 'custom', true, self::INPUT['definition'])['id'];
+        $db->insert('avatar_import_pending', ['addon_id' => $id, 'source' => 'secret-source']);
+        self::assertSame(204, $this->send('PUT', ['version' => 1] + self::INPUT, $id)->getStatusCode());
+        $row = $this->addons->catalog()[0];
+        self::assertTrue($row['avatarImportPending']);
+        self::assertStringNotContainsString('secret-source', json_encode($row, JSON_THROW_ON_ERROR));
+        $edit = self::INPUT;
+        $edit['definition']['avatarId'] = $portrait;
+        self::assertSame(409, $this->send('PUT', ['version' => 1] + $edit, $id)->getStatusCode());
+        self::assertTrue($this->addons->catalog()[0]['avatarImportPending']);
+        self::assertSame(204, $this->send('PUT', ['version' => 2] + $edit, $id)->getStatusCode());
+        self::assertFalse($this->addons->catalog()[0]['avatarImportPending']);
+        self::assertSame(204, $this->send('PUT', ['version' => 3] + self::INPUT, $id)->getStatusCode());
+        self::assertSame($portrait, $this->addons->byId($id)['definition']['avatarId']);
+        $edit['definition']['avatarId'] = null;
+        self::assertSame(204, $this->send('PUT', ['version' => 4] + $edit, $id)->getStatusCode());
+        self::assertNull($this->addons->byId($id)['definition']['avatarId']);
+        $db->insert('avatar_import_pending', ['addon_id' => $id, 'source' => 'unavailable']);
+        self::assertSame(204, $this->send('PUT', ['version' => 5] + $edit, $id)->getStatusCode());
+        self::assertFalse($this->addons->catalog()[0]['avatarImportPending']);
     }
 
     public function testRejectsEvenAnObjectContainingOnlyAnActivePreset(): void

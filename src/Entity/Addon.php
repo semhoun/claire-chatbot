@@ -33,8 +33,9 @@ class Addon
         public ?string $name = null,
         #[ORM\Column(type: 'text', nullable: true)]
         public ?string $description = null,
-        #[ORM\Column(type: 'text', nullable: true)]
-        public ?string $avatar = null,
+        #[ORM\ManyToOne(targetEntity: Avatar::class)]
+        #[ORM\JoinColumn(name: 'avatar_id', onDelete: 'RESTRICT')]
+        public ?Avatar $portrait = null,
         #[ORM\Column(type: 'text', nullable: true)]
         public ?string $instruction = null,
         #[ORM\ManyToOne(targetEntity: Theme::class)]

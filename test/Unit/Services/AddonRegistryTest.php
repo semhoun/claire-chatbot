@@ -40,7 +40,7 @@ final class AddonRegistryTest extends TestCase
         $em = new EntityManager($db, $config);
         $versions = [Version20261223220000::class, Version20261223220100::class, Version20261224173000::class,
             Version20261224210000::class, Version20261224210100::class,
-            BackfillAddons::class, VerifyAddons::class];
+            BackfillAddons::class, VerifyAddons::class, \Migrations\Version20261225213000::class];
         foreach ($versions as $version) {
             $migration = new $version($db, new NullLogger());
             $migration->up(new Schema());
@@ -59,7 +59,8 @@ final class AddonRegistryTest extends TestCase
         self::assertSame(['calliope', 'claire', 'coach', 'einstein', 'thanos', 'waifu'],
             array_column($brains->list(), 'slug'));
         self::assertSame(['flux', 'zit'], array_column($workflows->list(), 'slug'));
-        $validator = new \App\Services\AddonValidator($themes);
+        $validator = new \App\Services\AddonValidator($themes, new \App\Services\AvatarLibrary($db));
+        self::assertSame('', $brains->getMeta('claire')['avatar']);
         foreach (['claire' => 'cyberpunk', 'einstein' => 'neon'] as $slug => $preset) {
             $row = $addons->active('brain')[$slug];
             self::assertSame([], $validator->errors('brain', $row['definition']), $slug);

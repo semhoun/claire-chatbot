@@ -38,7 +38,8 @@ final class ThemeControllerTest extends TestCase
         $config->enableNativeLazyObjects(true);
         $em = new EntityManager($this->db, $config);
         (new SchemaTool($em))->createSchema(array_map(
-            $em->getClassMetadata(...), [Theme::class, Addon::class, AddonWelcome::class],
+            $em->getClassMetadata(...), [Theme::class, Addon::class, AddonWelcome::class,
+                \App\Entity\Avatar::class, \App\Entity\AvatarImportPending::class],
         ));
         $this->themes = $em->getRepository(Theme::class);
         $this->addons = $em->getRepository(Addon::class);

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use DOMDocument;
 use JsonException;
 use stdClass;
 
@@ -12,7 +11,7 @@ final readonly class AddonValidator
 {
     private const int MAX_BYTES = 1_048_576;
 
-    public function __construct(private ThemeRegistry $themes)
+    public function __construct(private ThemeRegistry $themes, private AvatarLibrary $avatars)
     {
     }
 
@@ -24,7 +23,7 @@ final readonly class AddonValidator
     public function errors(string $family, array $definition): array
     {
         $fields = match ($family) {
-            'brain' => ['type', 'name', 'description', 'avatar', 'theme', 'welcomes', 'instruction'],
+            'brain' => ['type', 'name', 'description', 'avatarId', 'theme', 'welcomes', 'instruction'],
             'workflow' => ['label', 'workflow'],
         };
         $errors = [];
@@ -42,7 +41,7 @@ final readonly class AddonValidator
             return $errors;
         }
 
-        $definition += ['type' => 'agent', 'description' => '', 'avatar' => '', 'welcomes' => []];
+        $definition += ['type' => 'agent', 'description' => '', 'welcomes' => []];
         if (! in_array($definition['type'], ['agent', 'rag'], true)) {
             $errors['type'] = 'Choisissez un assistant polyvalent ou documentaire.';
         }
@@ -55,8 +54,9 @@ final readonly class AddonValidator
         if ($definition['description'] !== '' && ! $this->text($definition['description'], 2000)) {
             $errors['description'] = 'La description doit être un texte de 2 000 caractères maximum.';
         }
-        if (! $this->avatar($definition['avatar'])) {
-            $errors['avatar'] = 'Utilisez une URL HTTP(S) ou une image intégrée de 1 Mio maximum.';
+        $id = $definition['avatarId'] ?? null;
+        if ($id !== null && (! is_string($id) || ! preg_match('/^[a-f0-9]{32}$/D', $id) || ! $this->avatars->exists($id))) {
+            $errors['avatarId'] = 'Choisissez un portrait disponible dans la bibliothèque.';
         }
         $welcomes = $definition['welcomes'];
         if (! is_array($welcomes) || ! array_is_list($welcomes) || count($welcomes) > 50
@@ -73,42 +73,6 @@ final readonly class AddonValidator
     {
         return is_string($value) && mb_strlen($value) <= $max && preg_match('/\S/u', $value) === 1
             && ! str_contains($value, "\0");
-    }
-
-    private function avatar(mixed $value): bool
-    {
-        if (! is_string($value) || strlen($value) > self::MAX_BYTES) {
-            return false;
-        }
-        if ($value === '' || (preg_match('~^https?://~i', $value) && filter_var($value, FILTER_VALIDATE_URL))) {
-            return true;
-        }
-        if (preg_match('~^data:(image/(?:png|jpeg|gif|webp));base64,~', $value, $match)) {
-            $image = base64_decode(substr($value, strlen($match[0])), true);
-            return $image !== false && (@getimagesizefromstring($image)['mime'] ?? null) === $match[1];
-        }
-        // The bundled SVG avatar uses only static shapes, without links, styles or events.
-        if (! str_starts_with($value, 'data:image/svg+xml,')) {
-            return false;
-        }
-        $svg = rawurldecode(substr($value, strlen('data:image/svg+xml,')));
-        $document = new DOMDocument();
-        if (! str_starts_with($svg, '<svg ') || str_contains($svg, '<!') || str_contains($svg, '<?')
-            || str_contains($svg, "\0") || ! @$document->loadXML($svg, LIBXML_NONET)) {
-            return false;
-        }
-        foreach ($document->getElementsByTagName('*') as $element) {
-            if (! in_array($element->tagName, ['svg', 'path', 'circle', 'rect'], true)) {
-                return false;
-            }
-            foreach ($element->attributes as $attribute) {
-                if (! preg_match('/^(viewBox|width|height|r|rx|cx|cy|d|fill|stroke(-width|-linecap|-linejoin)?)$/D',
-                    $attribute->name) || preg_match('/[():\\\\]/', $attribute->value)) {
-                    return false;
-                }
-            }
-        }
-        return true;
     }
 
     private function graphError(mixed $workflow): ?string

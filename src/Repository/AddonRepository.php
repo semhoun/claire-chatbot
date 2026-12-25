@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Repository;
 
-use DomainException;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityRepository;
 use App\Entity\Addon;
@@ -20,7 +19,7 @@ class AddonRepository extends EntityRepository
 
     public function catalog(): array
     {
-        return array_values($this->rows('1 = 1'));
+        return array_values($this->rows('1 = 1', catalog: true));
     }
 
     public function byId(string $id): ?array
@@ -28,13 +27,17 @@ class AddonRepository extends EntityRepository
         return $this->rows('a.id = ?', [$id])[$id] ?? null;
     }
 
-    private function rows(string $where, array $params = []): array
+    private function rows(string $where, array $params = [], bool $catalog = false): array
     {
         $db = $this->getEntityManager()->getConnection();
+        $pending = $catalog ? ', p.addon_id AS pending_id' : '';
+        $join = $catalog ? 'LEFT JOIN avatar_import_pending p ON p.addon_id = a.id' : '';
         $sql = <<<SQL
-            SELECT a.*, t.slug AS theme, w.message
+            SELECT a.id, a.family, a.slug, a.active, a.version, a.label, a.workflow, a.brain_type,
+                   a.name, a.description, a.avatar_id, a.instruction, t.slug AS theme, w.message $pending
             FROM addon a LEFT JOIN theme t ON t.id = a.theme_id
             LEFT JOIN addon_welcome w ON w.addon_id = a.id
+            $join
             WHERE $where ORDER BY a.family, a.slug, w.ordinal
             SQL;
         $rows = [];
@@ -45,13 +48,16 @@ class AddonRepository extends EntityRepository
                     ? ['label' => $row['label'], 'workflow' => $row['workflow']]
                     : array_filter([
                         'type' => $row['brain_type'], 'name' => $row['name'], 'description' => $row['description'],
-                        'avatar' => $row['avatar'], 'instruction' => $row['instruction'], 'theme' => $row['theme'],
+                        'instruction' => $row['instruction'], 'theme' => $row['theme'],
                         'welcomes' => [],
-                    ], static fn (mixed $value): bool => $value !== null);
+                    ], static fn (mixed $value): bool => $value !== null) + ['avatarId' => $row['avatar_id']];
                 $rows[$id] = [
                     'id' => $id, 'family' => $row['family'], 'slug' => $row['slug'],
                     'active' => (bool) $row['active'], 'version' => (int) $row['version'], 'definition' => $definition,
                 ];
+                if ($catalog) {
+                    $rows[$id]['avatarImportPending'] = $row['pending_id'] !== null;
+                }
             }
             if ($row['message'] !== null) {
                 $rows[$id]['definition']['welcomes'][] = $row['message'];
@@ -64,6 +70,9 @@ class AddonRepository extends EntityRepository
     public function create(string $family, string $slug, bool $active, array $definition): array
     {
         $id = bin2hex(random_bytes(16));
+        if ($family === 'brain') {
+            $definition += ['avatarId' => null];
+        }
         $row = compact('id', 'family', 'slug', 'active', 'definition') + ['version' => 1];
         $db = $this->getEntityManager()->getConnection();
         $db->transactional(function () use ($db, $id, $family, $slug, $active, $definition): void {
@@ -89,6 +98,9 @@ class AddonRepository extends EntityRepository
                 return false;
             }
             if ($family === 'brain') {
+                if (array_key_exists('avatarId', $definition)) {
+                    $db->delete('avatar_import_pending', ['addon_id' => $id]);
+                }
                 $db->delete('addon_welcome', ['addon_id' => $id]);
                 $this->insertWelcomes($db, $id, $definition['welcomes'] ?? []);
             }
@@ -98,27 +110,46 @@ class AddonRepository extends EntityRepository
 
     private function fields(Connection $db, string $family, array $definition): array
     {
+        if (array_key_exists('avatar', $definition)) {
+            throw new AddonFieldConflict('avatarId', 'Choisissez un portrait de la bibliothèque.');
+        }
         if ($family === 'workflow') {
             return ['label' => $definition['label'], 'workflow' => $definition['workflow']];
+        }
+
+        $portrait = [];
+        if (array_key_exists('avatarId', $definition)) {
+            $id = $definition['avatarId'];
+            if ($id !== null) {
+                // Serialize with deletion before the first consistent read, even without SQLite FKs.
+                if (! is_string($id) || ! preg_match('/^[a-f0-9]{32}$/D', $id)) {
+                    throw new AddonFieldConflict('avatarId', 'Identifiant de portrait invalide.');
+                }
+                $db->executeStatement('UPDATE avatar SET name = name WHERE id = ?', [$id]);
+                if (! $db->fetchOne('SELECT 1 FROM avatar WHERE id = ?', [$id])) {
+                    throw new AddonFieldConflict('avatarId', 'Ce portrait n’est plus disponible. Rechargez la liste.');
+                }
+            }
+            $portrait['avatar_id'] = $id;
         }
 
         $themeId = null;
         if (array_key_exists('theme', $definition)) {
             $slug = $definition['theme'];
             if (! is_string($slug)) {
-                throw new DomainException('Slug de thème requis.');
+                throw new AddonFieldConflict('theme', 'Slug de thème requis.');
             }
             $db->executeStatement('UPDATE theme SET version = version WHERE slug = ?', [$slug]);
             $theme = $db->fetchAssociative('SELECT id, slug FROM theme WHERE slug = ? AND active = TRUE', [$slug]);
             if ($theme === false || $theme['slug'] !== $slug) {
-                throw new DomainException('Ce thème n’est plus disponible. Rechargez la liste.');
+                throw new AddonFieldConflict('theme', 'Ce thème n’est plus disponible. Rechargez la liste.');
             }
             $themeId = $theme['id'];
         }
 
-        return [
+        return $portrait + [
             'brain_type' => $definition['type'] ?? 'agent', 'name' => $definition['name'] ?? null,
-            'description' => $definition['description'] ?? null, 'avatar' => $definition['avatar'] ?? null,
+            'description' => $definition['description'] ?? null,
             'instruction' => $definition['instruction'] ?? null, 'theme_id' => $themeId,
         ];
     }
@@ -163,6 +194,7 @@ class AddonRepository extends EntityRepository
             }
 
             // SQLite connections may have foreign key enforcement disabled.
+            $db->delete('avatar_import_pending', ['addon_id' => $id]);
             $db->delete('addon_welcome', ['addon_id' => $id]);
             $db->delete('addon', ['id' => $id, 'version' => $version]);
             return null;

@@ -14,7 +14,7 @@ use Psr\Container\ContainerInterface;
 readonly class BrainRegistry
 {
     public function __construct(
-        Settings $settings,
+        private Settings $settings,
         private ContainerInterface $container,
         private ThemeRegistry $themeRegistry,
         private AddonRepository $addons,
@@ -81,10 +81,13 @@ readonly class BrainRegistry
 
     private function metadata(array $definition, array $theme): array
     {
+        $base = rtrim((string) $this->settings->get('base_url', ''), '/');
+        $id = $definition['avatarId'] ?? '';
         return [
             'name' => $definition['name'],
             'description' => $definition['description'] ?? '',
-            'avatar' => $definition['avatar'] ?? '',
+            'avatar' => preg_match('~^https?://[^/]+~i', $base) && preg_match('/^[a-f0-9]{32}$/D', $id)
+                ? $base . '/avatars/' . $id : '',
             'type' => $definition['type'] ?? 'agent',
             'theme' => $theme,
         ];

@@ -82,7 +82,7 @@ final class HttpSessionSecurityTest extends TestCase
         $clock = new SystemClock();
         $settings = new Settings([
             'debug' => false, 'name' => 'Claire',
-            'security' => ['public_routes' => ['/auth'], 'cors' => ['allowed_origins' => ['https://claire.test']]],
+            'security' => require dirname(__DIR__, 3) . '/config/settings/security.php',
             'session' => [
                 'namespace' => 'stack-test', 'idle_lifetime' => 86400, 'absolute_lifetime' => 604800,
                 'issuer' => 'claire-session-v2', 'audience' => 'claire-http-session-v2',
@@ -94,6 +94,9 @@ final class HttpSessionSecurityTest extends TestCase
         $builder->addDefinitions(dirname(__DIR__, 3) . '/config/dependencies.php');
         $builder->addDefinitions([
             Settings::class => $settings,
+            \Doctrine\DBAL\Connection::class => \Doctrine\DBAL\DriverManager::getConnection([
+                'driver' => 'pdo_sqlite', 'memory' => true,
+            ]),
             ClockInterface::class => $clock,
             SessionStore::class => new InMemorySessionStore($clock),
             RedisClient::class => $this->createStub(RedisClient::class),
@@ -103,6 +106,8 @@ final class HttpSessionSecurityTest extends TestCase
         $app = \DI\Bridge\Slim\Bridge::create($builder->build());
         $app->addBodyParsingMiddleware();
         (require dirname(__DIR__, 3) . '/config/middleware.php')($app);
+        (require dirname(__DIR__, 3) . '/config/routes/base.php')($app);
+        (require dirname(__DIR__, 3) . '/config/routes/admin.php')($app);
         $app->get('/private', static fn ($request, $response) => $response->withStatus(204))->setName('private');
         $app->get('/auth/status', static fn ($request, $response) => $response
             ->withHeader(SessionMiddleware::METADATA_RESPONSE, '1'));
@@ -112,6 +117,14 @@ final class HttpSessionSecurityTest extends TestCase
         self::assertSame(200, $response->getStatusCode());
         self::assertSame(false, json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR)['authenticated']);
         self::assertFalse($response->hasHeader('X-Claire-Token'));
+        $avatar = new ServerRequestFactory()->createServerRequest('GET', 'https://claire.test/avatars/invalid')
+            ->withHeader('X-Claire-Auth', 'Bearer invalid');
+        $response = $app->handle($avatar);
+        self::assertSame(404, $response->getStatusCode());
+        self::assertContains('no-store', explode(', ', $response->getHeaderLine('Cache-Control')));
+        self::assertFalse($response->hasHeader('X-Claire-Token'));
+        $private = $avatar->withUri(new \Slim\Psr7\Uri('https', 'claire.test', null, '/admin/avatars/invalid'));
+        self::assertSame(401, $app->handle($private)->getStatusCode());
     }
 
     private function library(SessionStore $store, ClockInterface $clock, JwtService $jwt): SessionMiddleware

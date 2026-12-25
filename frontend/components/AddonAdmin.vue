@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { SessionClient } from '../services/session-client'
 import { assistantTypes, type AssistantType, type ClaireBootstrap } from '../types'
 import ClaireIcon from './ClaireIcon.vue'
+import AdminAvatar from './AdminAvatar.vue'
+import AvatarGallery from './AvatarGallery.vue'
 import MarkdownField from './MarkdownField.vue'
 import ThemeEditor from './ThemeEditor.vue'
 import { validateTheme, type ThemeDefinition, type ThemeDraft } from './themeEditor'
@@ -16,9 +18,10 @@ interface Metadata {
 }
 interface Addon extends Metadata {
   family: Family
+  avatarImportPending?: boolean
   definition: {
     type?: AssistantType
-    name?: string; description?: string; avatar?: string; theme?: string
+    name?: string; description?: string; avatarId?: string | null; theme?: string
     welcomes?: string[]; instruction?: string; label?: string; workflow?: string
   }
 }
@@ -40,11 +43,12 @@ const deleteTitles = { brain: 'Supprimer cet assistant ?', workflow: 'Supprimer 
 const dialog = ref<HTMLDialogElement>()
 const deleteDialog = ref<HTMLDialogElement>()
 const discardDialog = ref<HTMLDialogElement>()
-const avatarDialog = ref<HTMLDialogElement>()
-const enlargedAvatar = ref('')
+const gallery = ref(false)
 const closeAfterDiscard = ref(false)
 const catalog = ref<Catalog>()
 const draft = ref<Draft>()
+const originalAddon = computed(() => catalog.value?.addons.find(item => item.id === draft.value?.id))
+const pendingAvatar = computed(() => draft.value?.family === 'brain' && draft.value.avatarId === undefined && originalAddon.value?.avatarImportPending)
 const conflict = ref(false)
 const currentTheme = computed(() => catalog.value?.shared.find(item => item.id === draft.value?.id))
 const protectedTheme = computed(() => draft.value?.family === 'theme' && !!draft.value.id &&
@@ -124,7 +128,8 @@ function editor(family: Family, addon?: Addon) {
   const d = addon?.definition
   return {
     family, id: addon?.id, version: addon?.version, slug: addon?.slug ?? '', active: addon?.active ?? false,
-    type: d?.type ?? 'agent', name: d?.name ?? '', description: d?.description ?? '', avatar: d?.avatar ?? '',
+    type: d?.type ?? 'agent', name: d?.name ?? '', description: d?.description ?? '',
+    avatarId: addon?.avatarImportPending ? undefined : d?.avatarId,
     theme: d?.theme ?? '', confirmTheme: false,
     welcomes: [...(d?.welcomes ?? [])], instruction: d?.instruction ?? '',
     label: d?.label ?? '', workflow: d?.workflow ?? '',
@@ -200,11 +205,15 @@ function finishLeaving(close: boolean) {
   draft.value = undefined
   reset()
   if (dialog.value) dialog.value.scrollTop = 0
-  if (close) dialog.value?.close()
+  if (close) {
+    dialog.value?.close()
+    catalog.value = undefined
+  }
   else if (!catalog.value) void refresh()
 }
 
 function expire() {
+  gallery.value = false
   if (discardDialog.value?.open) discardDialog.value.close()
   if (deleteDialog.value?.open) deleteDialog.value.close()
   expired.value = true
@@ -225,7 +234,7 @@ function reauthorize(event: MouseEvent) {
   }
 }
 
-function restore(value: Draft & { customTheme?: boolean; overrides?: string }): Draft | undefined {
+function restore(value: Draft & { customTheme?: boolean; overrides?: string; avatar?: unknown }): Draft | undefined {
   if (value.family === 'theme') {
     const { theme, slug, active, id, version } = value
     if (!theme || !['form', 'json'].includes(theme.mode) || typeof theme.raw !== 'string' ||
@@ -239,7 +248,7 @@ function restore(value: Draft & { customTheme?: boolean; overrides?: string }): 
     return { family: 'theme', theme, slug, active, id, version }
   }
   if (!['brain', 'workflow'].includes(value.family) || !Array.isArray(value.welcomes)) return
-  const { customTheme, overrides, ...fields } = value
+  const { customTheme, overrides, avatar: _legacy, ...fields } = value
   const restored = { ...editor(value.family), ...fields }
   if (value.family === 'brain') {
     let theme: unknown = restored.theme
@@ -333,9 +342,9 @@ async function submit(remove = false) {
       failure.value = validateTheme(definition)
       if (failure.value) return
     } else {
-      const { type, name, description, avatar, welcomes, instruction, theme, label, workflow } = d
+      const { type, name, description, avatarId, welcomes, instruction, theme, label, workflow } = d
       definition = family === 'brain'
-        ? { type, name, description, avatar, welcomes, instruction, theme: theme || undefined }
+        ? { type, name, description, avatarId, welcomes, instruction, theme: theme || undefined }
         : { label, workflow }
     }
     body = id ? { version, active, definition } : { family: family === 'theme' ? undefined : family, slug, active, definition }
@@ -380,16 +389,11 @@ async function submit(remove = false) {
           </label>
           <template v-if="draft.family === 'brain'">
             <label>Description <textarea v-model="draft.description" name="description" rows="3" /><small>{{ errors.description }}</small></label>
-            <div class="avatar-field">
-              <span class="portrait">
-                <img v-if="draft.avatar && /^(https?:\/\/|data:image\/)/i.test(draft.avatar)" :key="draft.avatar"
-                  :src="draft.avatar" alt="Aperçu de l’avatar" referrerpolicy="no-referrer"
-                  @error="($event.target as HTMLImageElement).hidden = true">
-                <b aria-hidden="true">{{ (draft.name || draft.slug).slice(0, 1) }}</b>
-                <button type="button" aria-label="Agrandir l’avatar" aria-haspopup="dialog"
-                  @click="enlargedAvatar = draft.avatar; avatarDialog?.showModal()" />
-              </span>
-              <label>Avatar <span>URL ou image en base64</span><input v-model="draft.avatar" name="avatar" placeholder="https://…"><small>{{ errors.avatar }}</small></label>
+            <div v-if="!expired" class="avatar-field">
+              <span class="portrait"><AdminAvatar :client="client" :id="draft.avatarId" @expired="expire" /></span>
+              <button type="button" class="add" aria-haspopup="dialog" @click="gallery = true">Galerie d’avatars</button>
+              <button v-if="draft.avatarId || pendingAvatar" type="button" class="add" @click="draft.avatarId = null">Retirer</button>
+              <p v-if="pendingAvatar" role="alert">Ancien avatar non importé. La reprise reste en attente sauf si vous le retirez ou le remplacez.</p>
             </div>
             <div>
               <label>Thème
@@ -474,11 +478,9 @@ async function submit(remove = false) {
         <button class="claire-btn claire-btn--primary" :disabled="blocked"><ClaireIcon name="check" />Enregistrer</button>
       </footer>
     </form>
-    <dialog v-if="draft?.family === 'brain'" ref="avatarDialog" class="confirm-dialog avatar-dialog"
-      aria-label="Avatar agrandi" @click="avatarDialog?.close()" @close="enlargedAvatar = ''">
-      <button type="button" class="icon" aria-label="Fermer l’aperçu"><ClaireIcon name="close" /></button>
-      <img v-if="enlargedAvatar" :src="enlargedAvatar" :alt="`Avatar de ${draft.name || draft.slug}`" referrerpolicy="no-referrer">
-    </dialog>
+    <AvatarGallery v-if="gallery && draft?.family === 'brain'" :client="client" :current="draft.avatarId"
+      @expired="expire" @close="gallery = false" @choose="draft.avatarId = $event; gallery = false"
+      @removed="draft.avatarId = originalAddon?.avatarImportPending ? undefined : originalAddon?.definition.avatarId" />
 
     <dialog v-if="draft" ref="discardDialog" class="confirm-dialog" aria-labelledby="discard-title" aria-describedby="discard-description">
       <div class="discard-content">
@@ -512,8 +514,7 @@ async function submit(remove = false) {
           <div v-for="addon in catalog.addons.filter(item => item.family === family)" :key="addon.id" class="entry">
           <button class="row" @click="edit(editor(family, addon))">
             <span v-if="family === 'brain'" class="portrait" aria-hidden="true">
-              {{ (addon.definition.name || addon.slug).slice(0, 1) }}
-              <img v-if="addon.definition.avatar" :src="addon.definition.avatar" alt="" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).hidden = true">
+              <AdminAvatar :client="client" :id="addon.definition.avatarId" @expired="expire" />
             </span>
             <svg v-else class="graph" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7">
               <path d="M13 20h3c7 0 1-10 9-10h2M16 20c7 0 1 10 9 10h2"/><circle cx="10" cy="20" r="3"/><rect x="27" y="7" width="6" height="6" rx="1"/><rect x="27" y="27" width="6" height="6" rx="1"/>
@@ -618,11 +619,8 @@ h3 { font-size: 1.05rem; }
 .row strong.active::before { background: var(--claire-success); border-color: var(--claire-success); }
 .portrait, .graph { position: relative; display: grid; place-items: center; width: 42px; height: 42px; color: var(--claire-accent-light); background: var(--claire-surface-active); border-radius: 50%; overflow: hidden; }
 .portrait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.avatar-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
-.avatar-field img:not([hidden]) + b { display: none; }
-.avatar-field button { display: none; position: absolute; inset: 0; border: 0; background: transparent; cursor: zoom-in; }
-.avatar-field img:not([hidden]) ~ button { display: block; }
-.avatar-field .portrait:focus-within { outline: 2px solid currentColor; outline-offset: 3px; }
+.portrait svg { width: 26px; height: 26px; }
+.avatar-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .graph { border-radius: var(--claire-radius-md); }
 input:not([type=checkbox]), select, textarea {
   background: var(--claire-field-background); color: inherit; border: 1px solid var(--claire-border);
@@ -675,9 +673,6 @@ button { cursor: pointer; }
 button:disabled, .switch input:disabled { cursor: not-allowed; opacity: .6; }
 .confirm-dialog { margin: auto; width: min(28rem, 94vw); padding: var(--pad); color: inherit; background: var(--claire-dialog-background); border: 1px solid var(--claire-border); border-radius: var(--claire-radius-md); box-shadow: var(--claire-dialog-shadow); }
 .confirm-dialog::backdrop { background: var(--claire-overlay-drawer); }
-.avatar-dialog { width: min(40rem, 90vw); padding: 8px; cursor: zoom-out; }
-.avatar-dialog .icon { width: 44px; margin-left: auto; }
-.avatar-dialog img { display: block; width: 100%; max-height: 75dvh; object-fit: contain; }
 .confirm-dialog form, .discard-content { display: grid; gap: 16px; }
 .confirm-dialog .actions { justify-content: flex-end; flex-wrap: wrap; }
 .danger { color: var(--claire-danger); border-color: currentColor; background: transparent; }

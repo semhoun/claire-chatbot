@@ -836,12 +836,13 @@ describe('embed public API', () => {
       new URL(input).pathname === '/auth/resource-token' ? capability() : '0',
     )))
     const config: ClaireBootstrap = { ...bootstrap(), mode, baseUrl: 'https://claire.test' }
-    config.brains.push({ slug: 'other', name: 'Other', description: '', avatar: '/other.png', theme: { preset: 'light', tokens: {}, variants: {} } })
+    config.brainInfo.avatar = 'https://claire.test/avatars/first'
+    config.brains.push({ slug: 'other', name: 'Other', description: '', avatar: 'https://claire.test/avatars/other', theme: { preset: 'light', tokens: {}, variants: {} } })
     const wrapper = mount(ClaireApp, { props: { config } })
     const avatarSelector = mode === 'embed' ? '.claire-embed-toolbar__avatar' : '.claire-chat-header__avatar'
     try {
       await flushPromises()
-      expect(wrapper.get(avatarSelector).attributes('src')).toBe('/avatar.png')
+      expect(wrapper.get(avatarSelector).attributes('src')).toBe(config.brainInfo.avatar)
       expect(wrapper.get('textarea.claire-chat-input__field').attributes()).toMatchObject({
         'aria-label': 'Votre message', placeholder: 'Votre message…',
       })
@@ -850,7 +851,10 @@ describe('embed public API', () => {
       await flushPromises()
       expect(wrapper.findAll('.claire-message')).toHaveLength(2)
       expect(wrapper.find('.claire-message img, .claire-message [class*="avatar"]').exists()).toBe(false)
-      expect(wrapper.get(avatarSelector).attributes('src')).toBe('/avatar.png')
+      expect(wrapper.get(avatarSelector).attributes('src')).toBe(config.brainInfo.avatar)
+      await wrapper.get(avatarSelector).trigger('error')
+      expect(wrapper.find(`img${avatarSelector}`).exists()).toBe(false)
+      expect(wrapper.find(`svg${avatarSelector}`).exists()).toBe(true)
       if (mode === 'embed') {
         await wrapper.get('.claire-embed-toolbar__left').trigger('click')
         expect(wrapper.get('.claire-embed').classes()).not.toContain('is-collapsed')
@@ -858,11 +862,11 @@ describe('embed public API', () => {
       }
       await wrapper.get('#claire-brain-selector').setValue('other')
       await flushPromises()
-      expect(wrapper.get(avatarSelector).attributes('src')).toBe('/other.png')
+      expect(wrapper.get(avatarSelector).attributes('src')).toBe('https://claire.test/avatars/other')
       if (mode === 'embed') {
         await wrapper.get('.claire-embed-toolbar__left').trigger('click')
         expect(wrapper.get('.claire-embed').classes()).toContain('is-collapsed')
-        expect(wrapper.get(avatarSelector).attributes('src')).toBe('/other.png')
+        expect(wrapper.get(avatarSelector).attributes('src')).toBe('https://claire.test/avatars/other')
       }
     } finally { wrapper.unmount() }
   })

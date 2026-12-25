@@ -89,6 +89,13 @@ const choiceNotice = computed(() => {
 const brainInfo = computed(() => currentBrain.value === choices.value.currentBrain
   ? choices.value.brainInfo
   : selectedBrain.value ?? choices.value.brainInfo)
+const portrait = computed(() => {
+  const src = brainInfo.value.avatar
+  const prefix = `${props.config.baseUrl.replace(/\/$/, '')}/avatars/`
+  return selectedBrain.value && src?.startsWith(prefix) && /^[\w-]+$/.test(src.slice(prefix.length)) ? src : ''
+})
+const portraitFailed = ref(false)
+watch(portrait, () => { portraitFailed.value = false })
 const theme = computed<Theme>(() => {
   const value = brainInfo.value.theme
   // The backend validates semantics; malformed transport falls back to common CSS.
@@ -1849,7 +1856,7 @@ onBeforeUnmount(() => {
       <div class="claire-embed" :class="{ 'is-collapsed': collapsed }">
         <nav class="claire-embed-toolbar" aria-label="Menu embed" @click.self="collapsed = !collapsed">
           <button class="claire-embed-toolbar__left" type="button" :aria-label="`${collapsed ? 'Ouvrir' : 'Réduire'} la conversation avec ${brainName}`" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
-            <img v-if="selectedBrain && brainInfo.avatar" class="claire-embed-toolbar__avatar" :src="brainInfo.avatar" alt="" width="32" height="32">
+            <img v-if="portrait && !portraitFailed" :key="portrait" class="claire-embed-toolbar__avatar" :src="portrait" alt="" width="32" height="32" @error="portraitFailed = true">
             <ClaireIcon v-else class="claire-embed-toolbar__avatar" name="user" />
             <span class="claire-embed-toolbar__title">{{ brainName }}</span>
           </button>
@@ -1947,7 +1954,8 @@ onBeforeUnmount(() => {
         <div class="claire-chat-shell" :inert.attr="optionsOpen || modal || lightboxUrl ? true : undefined">
           <header class="claire-chat-header">
             <div class="claire-chat-header__main">
-              <img v-if="selectedBrain && brainInfo.avatar" class="claire-chat-header__avatar" :src="brainInfo.avatar" alt="">
+              <img v-if="portrait && !portraitFailed" :key="portrait" class="claire-chat-header__avatar" :src="portrait" alt="" @error="portraitFailed = true">
+              <ClaireIcon v-else class="claire-chat-header__avatar" name="user" />
               <div class="claire-chat-header__info"><span class="claire-chat-header__title">{{ brainName }}</span><span v-if="selectedBrain" class="claire-chat-header__subtitle">{{ brainInfo.description }}</span></div>
             </div>
             <button class="claire-options-toggle" :class="{ 'claire-is-active': optionsOpen }" type="button" aria-label="Ouvrir le menu" :aria-expanded="optionsOpen" @click="optionsOpen ? closeMenus() : (optionsOpen = true)">

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services;
 
 use App\Services\AddonValidator;
+use App\Services\AvatarLibrary;
+use Doctrine\DBAL\DriverManager;
 use App\Test\Support\FixtureThemes;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -19,7 +21,10 @@ final class AddonValidatorTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->validator = new AddonValidator(FixtureThemes::registry(['light' => ['tokens' => [], 'variants' => []]]));
+        $db = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $db->executeStatement('CREATE TABLE avatar (id TEXT PRIMARY KEY, mime TEXT, fingerprint TEXT, size_bytes INT)');
+        $themes = FixtureThemes::registry(['light' => ['tokens' => [], 'variants' => []]]);
+        $this->validator = new AddonValidator($themes, new AvatarLibrary($db));
     }
 
     public function testBrainSupportsOnlyActiveSlugsAndOmission(): void
@@ -27,23 +32,23 @@ final class AddonValidatorTest extends TestCase
         self::assertSame([], $this->validator->errors('brain', self::BRAIN));
         self::assertSame([], $this->validator->errors('brain', self::BRAIN + [
             'theme' => 'light',
-            'avatar' => 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"%3E%3Cpath/%3E%3C/svg%3E',
+            'avatarId' => null,
         ]));
         self::assertSame([], $this->validator->errors('brain', [
             'name' => str_repeat('é', 120),
-            'avatar' => 'https://example.org/avatar.png',
             'welcomes' => ["Bonjour !\n" . str_repeat('a', 4000)],
         ] + self::BRAIN));
+        self::assertArrayHasKey('definition', $this->validator->errors('brain', self::BRAIN + ['avatar' => null]));
     }
 
     public function testReturnsFlatErrorsForAllInvalidFields(): void
     {
         $errors = $this->validator->errors('brain', [
-            'name' => ' ', 'description' => [], 'avatar' => 'javascript:alert(1)', 'theme' => 'missing',
+            'name' => ' ', 'description' => [], 'avatarId' => 'javascript:alert(1)', 'theme' => 'missing',
             'instruction' => null, 'welcomes' => [' '], 'extra' => true,
         ]);
         self::assertEqualsCanonicalizing([
-            'name', 'description', 'avatar', 'theme', 'instruction', 'welcomes', 'definition',
+            'name', 'description', 'avatarId', 'theme', 'instruction', 'welcomes', 'definition',
         ], array_keys($errors));
         foreach ($errors as $error) {
             self::assertIsString($error);
@@ -68,9 +73,12 @@ final class AddonValidatorTest extends TestCase
         yield ['welcomes', ['key' => 'bonjour']];
         yield ['welcomes', array_fill(0, 51, 'bonjour')];
         yield ['welcomes', [str_repeat('a', 8193)]];
-        yield ['avatar', 'data:image/png;base64,SGVsbG8='];
-        yield ['avatar', 'data:image/svg+xml,<svg onload="alert(1)"></svg>'];
-        yield ['avatar', 'https://example.org/' . str_repeat('a', 1048576)];
+        yield ['avatarId', 'data:image/png;base64,SGVsbG8='];
+        yield ['avatarId', 'https://example.org/test.png'];
+        yield ['avatarId', '../test.png'];
+        yield ['avatarId', str_repeat('a', 32)];
+        yield ['avatarId', ''];
+        yield ['avatarId', []];
         yield ['theme', null];
         yield ['theme', ['preset' => 'light']];
         yield ['theme', ['preset' => ['energy']]];

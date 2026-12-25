@@ -729,11 +729,8 @@
         }
 
         function renderAvatar(container, avatar) {
-            const source = avatar?.trim() ?? '';
-            const url = /^<svg\b/i.test(source)
-                ? `data:image/svg+xml,${encodeURIComponent(source)}`
-                : source;
-            if (!/^(?:https?:\/\/|\/|data:image\/)/i.test(url)) {
+            const prefix = `${baseUrl.replace(/\/$/, '')}/avatars/`;
+            if (!avatar?.startsWith(prefix) || !/^[\w-]+$/.test(avatar.slice(prefix.length))) {
                 container.innerHTML = icons.robot;
                 return;
             }
@@ -742,7 +739,7 @@
             image.addEventListener('error', () => {
                 if (image.parentNode === container) container.innerHTML = icons.robot;
             }, { once: true });
-            image.src = url;
+            image.src = avatar;
             container.replaceChildren(image);
         }
 
@@ -771,7 +768,7 @@
                 option.className = 'claire-option-item';
                 option.classList.toggle('claire-selected', opt.value === selectedValue);
                 option.setAttribute('aria-pressed', String(opt.value === selectedValue));
-                if (opt.avatar || opt.icon) {
+                if ('avatar' in opt || opt.icon) {
                     const avatar = document.createElement('span');
                     avatar.className = 'claire-option-avatar';
                     if (opt.icon) avatar.innerHTML = opt.icon;

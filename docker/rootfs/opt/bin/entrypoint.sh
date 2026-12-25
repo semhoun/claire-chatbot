@@ -22,7 +22,7 @@ else
 fi
 
 # Check and create $VAR_PATH and subfolders
-for dir in "${DATA_PATH}" "${DATA_PATH}/filer" "/opt/www/var/cache" "/opt/www/var/tmp"; do
+for dir in "${DATA_PATH}" "${DATA_PATH}/filer" "${DATA_PATH}/avatars" "/opt/www/var/cache" "/opt/www/var/tmp"; do
   if [ ! -d "$dir" ]; then
     mkdir -p "$dir"
   fi

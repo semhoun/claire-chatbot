@@ -10,8 +10,13 @@ use App\Middleware\PingMiddleware;
 use App\Renderer\HtmlErrorRenderer;
 use App\Renderer\JsonErrorRenderer;
 use App\Services\Settings;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
 use RKA\Middleware\ProxyDetection;
 use Slim\App;
+use Slim\MiddlewareDispatcher;
+use Slim\Routing\RouteContext;
 
 return static function (App $app): void {
     $container = $app->getContainer();
@@ -19,11 +24,21 @@ return static function (App $app): void {
 
     // Must be first because called in reverse order, so Auth must be the last called
     $app->add(AuthMiddleware::class);
-    // Auth inspects RouteContext; resolve routing inside the outer error handler.
+    $app->add(function (
+        ServerRequestInterface $request,
+        RequestHandlerInterface $next,
+    ) use ($container): ResponseInterface {
+        if (RouteContext::fromRequest($request)->getRoute()?->getName() === 'avatar.public') {
+            return $next->handle($request);
+        }
+        $sessions = new MiddlewareDispatcher($next);
+        $sessions->add($container->get(HttpSessionMiddleware::class));
+        $sessions->add($container->get(\Semhoun\SlimSession\Http\SessionMiddleware::class));
+        return $sessions->handle($request);
+    });
+    // Resolve the public image route before opening a session.
     $app->addRoutingMiddleware();
 
-    $app->add(HttpSessionMiddleware::class);
-    $app->add(\Semhoun\SlimSession\Http\SessionMiddleware::class);
     $app->add(\App\Middleware\ResourceCapabilityMiddleware::class);
     $app->add(\App\Middleware\SessionFailureMiddleware::class);
     $app->add(BaseUrlMiddleware::class);

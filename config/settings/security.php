@@ -10,6 +10,7 @@ return [
     ],
     'public_routes' => [
         '/health',
+        '/avatars',
         '/manifest.webmanifest',
         '/embed',
         '/logout',

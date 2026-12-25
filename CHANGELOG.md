@@ -8,15 +8,17 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ## [Unreleased]
 
 ### Added
-- **Administration des assistants** : l’aperçu de l’avatar se met à jour pendant la saisie. Cliquez dessus pour voir l’image en grand, sans recadrage, avant d’enregistrer.
+- **Bibliothèque d’avatars** : les administrateurs peuvent importer des fichiers PNG, JPEG ou WebP (1 Mio maximum), agrandir les aperçus et partager un portrait entre plusieurs assistants. La galerie affiche le nombre d’utilisations et permet de supprimer les images inutilisées.
 
 ### Changed
+- **Migration des avatars** : `./console migrations:migrate` reprend automatiquement les portraits intégrés et tente de télécharger les anciennes images distantes. Sauvegardez la base et le volume ensemble et vérifiez les droits d’écriture sur `DATA_PATH/avatars`. L’éditeur signale les portraits à remplacer en cas d’échec.
 - **Choix de l’assistant** : dans le chat, le widget et la mini-application Telegram, la liste affiche uniquement le nom de chaque assistant, sans son type.
 
 ### Fixed
 - **Appels d’outils** : lorsqu’un outil optionnel est indisponible ou qu’un appel échoue de façon récupérable, Claire peut utiliser les autres outils et poursuivre sa réponse. Le chat et le widget distinguent les échecs des interruptions volontaires, en direct comme dans l’historique ([#5](https://github.com/semhoun/claire-chatbot/issues/5)).
 
 ### Security
+- **Avatars** : le chat, le widget et Telegram chargent les portraits depuis Claire, sans contacter les anciens hébergeurs. Seuls les portraits associés à un assistant actif sont accessibles sans authentification.
 - **Confidentialité** : les outils de Claire ne transmettent plus les messages d’exception bruts au modèle. En cas d’échec de la génération d’une image, les journaux d’erreur ComfyUI n’incluent plus le texte de la demande.
 
 ## [2.4.0] - 2026-12-25
