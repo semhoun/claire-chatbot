@@ -73,6 +73,7 @@ final class TelegramJournalTest extends TestCase
         $stale = $record;
         $record['attempted'] = true;
         $record['response'] = 'answer';
+        $record['deliveries'] = ['text' => ['status' => 'confirmed']];
         $record['delivered'] = true;
         $before = $this->journal->now();
         $this->journal->save('id', $record);
@@ -84,7 +85,28 @@ final class TelegramJournalTest extends TestCase
         } catch (RuntimeException) {
             self::assertSame(1, $stale['_revision']);
             self::assertSame('answer', $this->journal->load('id')['response']);
+            self::assertSame($record['deliveries'], $this->journal->load('id')['deliveries']);
         }
+    }
+
+    public function testChildFailureRollsBackRevisionAndEarlierSteps(): void
+    {
+        $record = ['botId' => '123', 'updateId' => 'update', 'userId' => 'user', 'threadId' => 'thread',
+            'deliveries' => ['text' => ['status' => 'sending']]];
+        $this->journal->save('id', $record);
+        $this->connection->executeStatement("CREATE TRIGGER reject_step BEFORE INSERT ON telegram_generation_delivery
+            BEGIN SELECT RAISE(ABORT, 'reject step'); END");
+        $record['deliveries'] = ['text' => ['status' => 'confirmed'], 'voice' => ['status' => 'sending']];
+        try {
+            $this->journal->save('id', $record);
+            self::fail('Child failure must abort');
+        } catch (\Doctrine\DBAL\Exception $exception) {
+            self::assertStringContainsString('reject step', $exception->getMessage());
+        }
+        $stored = $this->journal->load('id');
+        self::assertSame(1, $record['_revision']);
+        self::assertSame(1, $stored['_revision']);
+        self::assertSame(['text' => ['status' => 'sending']], $stored['deliveries']);
     }
 
     public function testAgentFailureRollsBackBeforeSeparateNoticeAndNeverReplays(): void
@@ -102,14 +124,14 @@ final class TelegramJournalTest extends TestCase
         };
         $generate = function () use (&$calls): string {
             $calls++;
-            $this->connection->executeStatement("UPDATE chat_history SET messages = '[\"partial\"]', display_messages = '[\"tool\"]'");
+            \App\Test\Support\ChatTurnSqlSchema::append($this->connection, 'partial');
             throw new RuntimeException('Provider failed');
         };
         $notice = function () use (&$notices, $id): void {
             $notices++;
             self::assertSame('rolled_back', new \App\Services\ChatTurnJournal($this->connection)->get($id)['status']);
-            self::assertSame('[]', $this->connection->fetchOne('SELECT messages FROM chat_history'));
-            self::assertSame('[]', $this->connection->fetchOne('SELECT display_messages FROM chat_history'));
+            self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection)['messages']);
+            self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection)['display_messages']);
             self::assertArrayNotHasKey('response', $this->journal->load($id));
         };
         try {

@@ -58,8 +58,11 @@ final class SseAccessDoctrineTest extends TestCase
         $entityManager = new EntityManager($connection, $configuration);
         new SchemaTool($entityManager)->createSchema([
             $entityManager->getClassMetadata(User::class),
+            $entityManager->getClassMetadata(\App\Entity\AccountPreference::class),
             $entityManager->getClassMetadata(ChatHistory::class),
         ]);
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::messages($connection->getNativeConnection());
         // Production maps the relation without a database foreign key.
         $connection->executeStatement('PRAGMA foreign_keys = OFF');
         foreach (['user-1', 'user-2'] as $id) {
@@ -70,8 +73,6 @@ final class SseAccessDoctrineTest extends TestCase
         $history = new ChatHistory();
         $history->setUser($entityManager->find(User::class, 'user-1'));
         $history->setThreadId('thread-1');
-        $history->setMessages('[]');
-        $history->setDisplayMessages('[]');
         $entityManager->persist($history);
         $entityManager->flush();
         $entityManager->clear();

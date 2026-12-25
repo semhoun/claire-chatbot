@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
+require_once __DIR__ . '/../../Support/StorageMigrationFixtures.php';
+
 use App\Job\SemanticMemory\IndexTurnJob;
 use App\Job\SemanticMemory\SweepJob;
 use App\Services\SemanticMemoryRegistry;
@@ -108,10 +110,18 @@ final class SemanticMemoryTest extends TestCase
         $execute('CREATE TABLE chat_history (user_id VARCHAR(255), thread_id VARCHAR(128) UNIQUE)');
         $execute('CREATE TABLE chat_turn (id VARCHAR(128) PRIMARY KEY, user_id VARCHAR(255),'
             . ' thread_id VARCHAR(128), status VARCHAR(16), deleted_at BIGINT DEFAULT NULL)');
-        $migration = new Version20260930000200($this->sql, new NullLogger());
-        $migration->up(new Schema());
-        foreach ($migration->getSql() as $query) {
-            $execute($query->getStatement());
+        foreach ([Version20260930000200::class, \App\Test\Support\BackfillSources::class,
+            \App\Test\Support\VerifySources::class] as $class) {
+            $migration = new $class($this->sql, new NullLogger());
+            $migration->up(new Schema());
+            foreach ($migration->getSql() as $query) {
+                $statement = $query->getStatement();
+                if ($driver === 'pdo_mysql') {
+                    // MySQL temporary tables cannot have foreign keys.
+                    $statement = preg_replace('/, FOREIGN KEY .*$/', ')', $statement);
+                }
+                $execute($statement);
+            }
         }
         $this->registry = new SemanticMemoryRegistry($this->sql, enabled: true);
         $this->embeddings = new SyntheticSemanticEmbeddings();
@@ -295,7 +305,8 @@ final class SemanticMemoryTest extends TestCase
         ], $this->registry->preference('alice'));
         self::assertSame(0, (int) $this->sql->fetchOne(
             "SELECT COUNT(*) FROM semantic_memory_excerpt WHERE user_id = ?"
-            . " AND (status <> 'invalid' OR content <> '' OR source_ids <> '[]')", ['alice'],
+            . " AND (status <> 'invalid' OR content <> '' OR EXISTS (SELECT 1 FROM semantic_memory_excerpt_source"
+            . ' WHERE excerpt_id = semantic_memory_excerpt.id))', ['alice'],
         ));
         self::assertSame(3, (int) $this->sql->fetchOne('SELECT COUNT(*) FROM chat_turn WHERE user_id = ?', ['alice']));
         self::assertSame(3, (int) $this->sql->fetchOne('SELECT COUNT(*) FROM chat_history WHERE user_id = ?', ['alice']));
@@ -558,6 +569,20 @@ final class SemanticMemoryTest extends TestCase
         self::assertSame(['u-new', 'a-new'], $row['metadata']['sourceIds']);
         self::assertSame('synthetic/model-v1', $row['metadata']['model']);
         self::assertSame(3, $row['metadata']['dimensions']);
+    }
+
+    public function testMessageInvalidationIsExactAndRollsBackBothLinks(): void
+    {
+        $this->registry->setEnabled('alice', true);
+        $id = $this->turn('links');
+        $this->sql->transactional(fn () => $this->registry->invalidateSources('alice', 'thread-links', ['U-links']));
+        $expected = ['u-links', 'a-links'];
+        self::assertSame($expected, $this->registry->source('alice', $id)['source_ids']);
+        $this->sql->beginTransaction();
+        $this->registry->invalidateSources('alice', 'thread-links', ['a-links']);
+        self::assertSame(0, (int) $this->sql->fetchOne('SELECT COUNT(*) FROM semantic_memory_excerpt_source'));
+        $this->sql->rollBack();
+        self::assertSame($expected, $this->registry->source('alice', $id)['source_ids']);
     }
 
     public function testTurnMustBeCapturedAndSucceededWithinTransactions(): void

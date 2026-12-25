@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Brain\ChatHistory\ChatMessageRows;
 use Doctrine\DBAL\Connection;
 use RuntimeException;
 
@@ -47,14 +48,7 @@ final readonly class ChatTurnJournal
             throw new \InvalidArgumentException('Invalid chat turn channel or submission');
         }
 
-        foreach ($notification as $key => $value) {
-            if (! in_array($key, ['botId', 'updateId', 'chatId', 'messageThreadId', 'replyToMessageId',
-                'messageId', 'sessionId',
-            ], true)
-                || (! is_string($value) && ! is_int($value) && $value !== null)) {
-                throw new \InvalidArgumentException('Invalid chat turn notification context');
-            }
-        }
+        $destination = TurnNotification::columns($notification);
 
         return $this->transaction(function () use (
             $id,
@@ -63,7 +57,7 @@ final readonly class ChatTurnJournal
             $channel,
             $generationId,
             $submissionId,
-            $notification,
+            $destination,
             $atomic,
         ): array {
             $existing = $this->get($id);
@@ -88,8 +82,7 @@ final readonly class ChatTurnJournal
             $history = $this->history($userId, $threadId);
             if ($history === false) {
                 $this->connection->insert('chat_history', [
-                    'user_id' => $userId, 'thread_id' => $threadId, 'messages' => '[]',
-                    'display_messages' => '[]', 'display_messages_count' => 0,
+                    'user_id' => $userId, 'thread_id' => $threadId, 'display_messages_count' => 0,
                     'created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s'),
                 ]);
                 $history = $this->history($userId, $threadId);
@@ -99,23 +92,24 @@ final readonly class ChatTurnJournal
                 throw new RuntimeException('Chat history has an active turn');
             }
 
-            $checkpoint = ['version' => 2, 'history' => array_intersect_key(
-                $history,
-                array_flip(self::CHECKPOINT_FIELDS),
-            ),
-            ];
             $revision = (int) $history['revision'];
             $this->check($this->connection->executeStatement(
                 'UPDATE chat_history SET current_turn_id = ?, revision = revision + 1'
-                . ' WHERE user_id = ? AND thread_id = ? AND revision = ? AND current_turn_id IS NULL',
-                [$id, $userId, $threadId, $revision],
+                . ' WHERE id = ? AND user_id = ? AND thread_id = ? AND revision = ? AND current_turn_id IS NULL',
+                [$id, $history['id'], $userId, $threadId, $revision],
             ));
+            $store = new ChatMessageRows($this->connection->getNativeConnection());
+            $history += ChatMessageRows::checkpoint($store->read((int) $history['id'], true));
+            $checkpoint = ['version' => 2, 'history' => []];
+            foreach (self::CHECKPOINT_FIELDS as $field) {
+                $checkpoint['history'][$field] = $history[$field];
+            }
             $now = time();
             $this->connection->insert('chat_turn', [
                 'id' => $id, 'user_id' => $userId, 'thread_id' => $threadId, 'channel' => $channel,
                 'generation_id' => $generationId, 'submission_id' => $submissionId, 'status' => 'running',
                 'checkpoint' => json_encode($checkpoint, JSON_THROW_ON_ERROR),
-                'notification' => json_encode($notification, JSON_THROW_ON_ERROR),
+                ...$destination,
                 'history_revision' => $revision + 1, 'revision' => 1, 'created_at' => $now, 'updated_at' => $now,
             ]);
             if ($atomic !== null) {
@@ -145,9 +139,9 @@ final readonly class ChatTurnJournal
             throw new RuntimeException('Chat turn identity conflict');
         }
 
-        $record = [];
+        $record = ['notification' => TurnNotification::fromRow($row)];
         foreach ($row as $column => $value) {
-            if ($column === 'checkpoint') {
+            if ($column === 'checkpoint' || str_starts_with($column, 'notification_')) {
                 continue;
             }
 
@@ -155,7 +149,6 @@ final readonly class ChatTurnJournal
             $record[$key] = match ($column) {
                 'revision', 'history_revision', 'created_at', 'updated_at' => (int) $value,
                 'completed_at', 'deleted_at' => $value === null ? null : (int) $value,
-                'notification' => json_decode($value, true, flags: JSON_THROW_ON_ERROR),
                 default => $value,
             };
         }
@@ -219,7 +212,7 @@ final readonly class ChatTurnJournal
         // Deletion is a privacy operation even with memory globally disabled. Probe
         // through savepoints: deployed temporary schemas work, and legacy PG remains usable.
         $missing = 0;
-        foreach (['semantic_memory_preference', 'semantic_memory_excerpt'] as $table) {
+        foreach (SemanticMemoryRegistry::TABLES as $table) {
             try {
                 $this->connection->transactional(function () use ($table): void {
                     $this->connection->executeQuery('SELECT 1 FROM ' . $table . ' WHERE 1 = 0')->free();
@@ -231,7 +224,7 @@ final readonly class ChatTurnJournal
 
         if ($missing === 0) {
             new SemanticMemoryRegistry($this->connection)->invalidateSources($userId, $threadId);
-        } elseif ($missing !== 2) {
+        } elseif ($missing !== count(SemanticMemoryRegistry::TABLES)) {
             throw new RuntimeException('Semantic memory schema is incomplete; refusing source deletion');
         }
 
@@ -299,17 +292,19 @@ final readonly class ChatTurnJournal
                     throw new RuntimeException('Unsupported chat turn checkpoint');
                 }
 
-                $data += $checkpoint['history'];
-                if ($version === 1) {
-                    // A v3 checkpoint has no canonical transcript: rebuild from restored projections on next write.
-                    $data['stored_messages'] = null;
-                }
+                $restore = ChatMessageRows::restore($checkpoint['history'] + $history);
+                $data += array_intersect_key($checkpoint['history'], $history);
             }
 
             $this->check($this->connection->update('chat_history', $data, [
-                'user_id' => $userId, 'thread_id' => $turn['threadId'],
+                'id' => $history['id'], 'user_id' => $userId, 'thread_id' => $turn['threadId'],
                 'revision' => $history['revision'], 'current_turn_id' => $id,
             ]));
+            if (isset($restore)) {
+                $store = new ChatMessageRows($this->connection->getNativeConnection());
+                $historyId = (int) $history['id'];
+                $store->write($historyId, $store->read($historyId, true), $restore);
+            }
             $this->check($this->connection->update('chat_turn', [
                 'status' => $status, 'checkpoint' => null,
                 'revision' => $turn['revision'] + 1, 'updated_at' => time(), 'completed_at' => time(),
@@ -326,7 +321,7 @@ final readonly class ChatTurnJournal
     private function history(string $userId, string $threadId): array|false
     {
         $row = $this->connection->fetchAssociative(
-            'SELECT user_id, thread_id, messages, display_messages, display_messages_count, title, summary, updated_at, stored_messages,'
+            'SELECT id, user_id, thread_id, display_messages_count, title, summary, updated_at,'
             . ' revision, current_turn_id FROM chat_history WHERE user_id = ? AND thread_id = ?',
             [$userId, $threadId],
         );

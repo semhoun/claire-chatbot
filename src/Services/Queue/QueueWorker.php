@@ -171,9 +171,9 @@ final class QueueWorker
             if ($this->container->has(\App\Services\Settings::class)) {
                 $settings = $this->container->get(\App\Services\Settings::class);
                 if ($settings->get('llm.semanticMemory.enabled', false) === true
-                    || $this->container->get(\Doctrine\DBAL\Connection::class)->createSchemaManager()->tablesExist([
-                        'semantic_memory_preference', 'semantic_memory_excerpt',
-                    ])) {
+                    || $this->container->get(\Doctrine\DBAL\Connection::class)->createSchemaManager()->tablesExist(
+                        \App\Services\SemanticMemoryRegistry::TABLES,
+                    )) {
                     $this->container->get(\App\Services\SemanticMemoryService::class)->sweep(5);
                 }
 

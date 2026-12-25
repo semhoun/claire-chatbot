@@ -51,13 +51,11 @@ final readonly class TelegramStopIngress
         }
 
         $botId = explode(':', (string) $this->settings->get('telegram.bot_token'), 2)[0];
-        $session = $this->connection->fetchOne(
-            'SELECT session_data FROM telegram_session WHERE telegram_id = ?',
+        $threadId = $this->connection->fetchOne(
+            'SELECT thread_id FROM telegram_session WHERE telegram_id = ?',
             [(string) $message->from->id]
         );
-        $data = $session === false ? [] : json_decode($session, true, flags: JSON_THROW_ON_ERROR);
-        $threadId = is_array($data) && is_string($data['threadId'] ?? null) ? $data['threadId'] : '';
-        if ($threadId === '') {
+        if (! is_string($threadId) || $threadId === '') {
             $threadId = 'telegram' . TelegramJournal::id($botId, 'update:' . $update->updateId);
         }
 

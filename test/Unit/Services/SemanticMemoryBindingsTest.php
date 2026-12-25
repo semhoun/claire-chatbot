@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
+require_once __DIR__ . '/../../Support/StorageMigrationFixtures.php';
+
 use App\Services\SemanticMemoryRegistry;
 use App\Services\SemanticMemoryService;
 use App\Services\Settings;
@@ -23,10 +25,13 @@ final class SemanticMemoryBindingsTest extends TestCase
     {
         $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         $connection->executeStatement('CREATE TABLE account (id VARCHAR(255) PRIMARY KEY)');
-        $migration = new Version20260930000200($connection, new NullLogger());
-        $migration->up(new Schema());
-        foreach ($migration->getSql() as $query) {
-            $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+        foreach ([Version20260930000200::class, \App\Test\Support\BackfillSources::class,
+            \App\Test\Support\VerifySources::class] as $class) {
+            $migration = new $class($connection, new NullLogger());
+            $migration->up(new Schema());
+            foreach ($migration->getSql() as $query) {
+                $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+            }
         }
         $builder = new ContainerBuilder();
         $builder->addDefinitions(Settings::getAppRoot() . '/config/dependencies.php');
@@ -48,10 +53,13 @@ final class SemanticMemoryBindingsTest extends TestCase
         $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         $connection->executeStatement('CREATE TABLE account (id VARCHAR(255) PRIMARY KEY)');
         $connection->insert('account', ['id' => 'synthetic-owner']);
-        $migration = new Version20260930000200($connection, new NullLogger());
-        $migration->up(new Schema());
-        foreach ($migration->getSql() as $query) {
-            $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+        foreach ([Version20260930000200::class, \App\Test\Support\BackfillSources::class,
+            \App\Test\Support\VerifySources::class] as $class) {
+            $migration = new $class($connection, new NullLogger());
+            $migration->up(new Schema());
+            foreach ($migration->getSql() as $query) {
+                $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+            }
         }
         $embeddings = $this->createMock(EmbeddingsProviderInterface::class);
         $embeddings->expects(self::never())->method('embedText');

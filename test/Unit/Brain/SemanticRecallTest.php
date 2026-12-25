@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Brain;
 
+require_once __DIR__ . '/../../Support/StorageMigrationFixtures.php';
+
 use App\Brain\Agent;
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Brain\YamlBrain;
@@ -51,19 +53,18 @@ final class SemanticRecallTest extends TestCase
         foreach (['alice', 'mallory'] as $owner) {
             $this->connection->insert('account', ['id' => $owner]);
         }
-        $this->connection->executeStatement('CREATE TABLE chat_history (
-            user_id TEXT NOT NULL, thread_id TEXT PRIMARY KEY, messages TEXT NOT NULL,
-            display_messages TEXT NOT NULL, stored_messages TEXT NULL,
-            display_messages_count INTEGER DEFAULT 0, title TEXT, summary TEXT,
-            revision INTEGER DEFAULT 0, current_turn_id TEXT NULL
-        )');
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($this->connection->getNativeConnection());
         $this->connection->executeStatement('CREATE TABLE chat_turn (
             id TEXT PRIMARY KEY, user_id TEXT, thread_id TEXT, status TEXT, deleted_at INTEGER DEFAULT NULL
         )');
-        $migration = new Version20260930000200($this->connection, new NullLogger());
-        $migration->up(new Schema());
-        foreach ($migration->getSql() as $query) {
-            $this->connection->executeStatement($query->getStatement());
+        foreach ([Version20260930000200::class, \App\Test\Support\BackfillSources::class,
+            \App\Test\Support\VerifySources::class] as $class) {
+            $migration = new $class($this->connection, new NullLogger());
+            $migration->up(new Schema());
+            foreach ($migration->getSql() as $query) {
+                $this->connection->executeStatement($query->getStatement());
+            }
         }
         $this->registry = new SemanticMemoryRegistry($this->connection, enabled: true);
         $embeddings = $this->createStub(EmbeddingsProviderInterface::class);
@@ -163,7 +164,7 @@ final class SemanticRecallTest extends TestCase
             self::assertSame($user->getId(), $request->messages[0]->getId());
         }
         self::assertStringNotContainsString('ONLY_MEMORY', serialize($state));
-        $row = $this->connection->fetchAssociative('SELECT * FROM chat_history WHERE thread_id = ?', ['current']);
+        $row = \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection, 'current');
         foreach (['messages', 'display_messages', 'stored_messages'] as $column) {
             self::assertStringNotContainsString('ONLY_MEMORY', $row[$column]);
         }

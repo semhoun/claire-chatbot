@@ -282,7 +282,7 @@ final readonly class SemanticMemoryService
             ->setSourceType(SemanticMemoryRetrieval::SOURCE_TYPE)->setSourceName($source['thread_id'])
             ->setEmbedding($embedding)->setMetadata([
                 'owner' => $source['user_id'], 'turn' => $source['turn_id'],
-                'sourceIds' => json_decode($source['source_ids'], true, flags: JSON_THROW_ON_ERROR),
+                'sourceIds' => $source['source_ids'],
                 'consentRevision' => (int) $source['consent_revision'],
                 'indexVersion' => (int) $source['index_version'],
                 'model' => $source['model'] ?? $this->model,

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
+require_once __DIR__ . '/../../Support/StorageMigrationFixtures.php';
+
 use App\Brain\Agent;
 use App\Test\Support\FixtureBrainRegistry;
 use App\Brain\Middleware\ToolCalls;
@@ -109,7 +111,8 @@ final class TelegramServiceStreamingTest extends TestCase
         $this->sql->executeStatement('CREATE TABLE account (id VARCHAR(255) PRIMARY KEY)');
         $this->sql->insert('account', ['id' => 'owner']);
         foreach ([\Migrations\Version20260930000100::class, \Migrations\Version20260930000200::class,
-            \Migrations\Version20260930000300::class] as $class) {
+            \Migrations\Version20260930000300::class, \App\Test\Support\BackfillSources::class,
+            \App\Test\Support\VerifySources::class] as $class) {
             $migration = new $class($this->sql, new NullLogger());
             $migration->up(new Schema());
             foreach ($migration->getSql() as $query) {
@@ -264,7 +267,7 @@ final class TelegramServiceStreamingTest extends TestCase
         $this->runGeneration(voice: true);
         self::assertSame(0, $provider->getCallCount());
         self::assertSame('stopped', $this->sql->fetchOne('SELECT status FROM chat_turn'));
-        $display = json_decode($this->sql->fetchOne('SELECT display_messages FROM chat_history'), true, flags: JSON_THROW_ON_ERROR);
+        $display = json_decode(\App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['display_messages'], true, flags: JSON_THROW_ON_ERROR);
         self::assertCount(1, $display);
         self::assertSame('user', $display[0]['role']);
         self::assertSame('user-' . $this->id, $display[0]['__meta']['claire_submission_id']);
@@ -327,7 +330,7 @@ final class TelegramServiceStreamingTest extends TestCase
         $this->stop();
         $this->runGeneration(static function (): string { self::fail('Queued voice was transcribed'); }, true);
         self::assertSame(0, $provider->getCallCount());
-        self::assertSame('[]', $this->sql->fetchOne('SELECT display_messages FROM chat_history'));
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['display_messages']);
         self::assertSame('stopped', $this->sql->fetchOne('SELECT status FROM chat_turn'));
     }
 
@@ -348,7 +351,7 @@ final class TelegramServiceStreamingTest extends TestCase
         self::assertSame(7, $this->sent[0]['message_thread_id']);
         self::assertSame(42, $this->sent[0]['chat_id']);
         self::assertSame(0, $provider->getCallCount());
-        $display = json_decode($this->sql->fetchOne('SELECT display_messages FROM chat_history'), true, flags: JSON_THROW_ON_ERROR);
+        $display = json_decode(\App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['display_messages'], true, flags: JSON_THROW_ON_ERROR);
         self::assertCount(1, $display);
         self::assertSame('user', $display[0]['role']);
         $this->service->failed($payload);
@@ -432,7 +435,7 @@ final class TelegramServiceStreamingTest extends TestCase
         self::assertSame(1, $counter->calls);
         self::assertSame(0, $counter->postprocess);
         self::assertSame(1, $provider->getCallCount());
-        self::assertStringContainsString('CANCELLED', $this->sql->fetchOne('SELECT stored_messages FROM chat_history'));
+        self::assertStringContainsString('CANCELLED', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['stored_messages']);
         self::assertSame('stopped', $this->sql->fetchOne('SELECT status FROM chat_turn'));
         $this->runGeneration();
         self::assertSame(1, $counter->calls);
@@ -465,7 +468,10 @@ final class TelegramServiceStreamingTest extends TestCase
         self::assertSame('succeeded', $this->sql->fetchOne('SELECT status FROM chat_turn'));
         $excerpt = $this->sql->fetchAssociative('SELECT * FROM semantic_memory_excerpt');
         self::assertSame('pending', $excerpt['status']);
-        self::assertSame(['user-' . $this->id, 'assistant-' . $this->id], json_decode($excerpt['source_ids'], true, flags: JSON_THROW_ON_ERROR));
+        self::assertSame(['user-' . $this->id, 'assistant-' . $this->id], $this->sql->fetchFirstColumn(
+            'SELECT message_id FROM semantic_memory_excerpt_source WHERE excerpt_id = ? ORDER BY source_position',
+            [$excerpt['id']],
+        ));
         $this->stop();
         self::assertSame('succeeded', $this->sql->fetchOne('SELECT status FROM chat_stop_request'));
         $this->runGeneration();
@@ -492,7 +498,7 @@ final class TelegramServiceStreamingTest extends TestCase
         }
         self::assertSame('rolled_back', $this->sql->fetchOne('SELECT status FROM chat_turn'));
         self::assertSame('rolled_back', $this->sql->fetchOne('SELECT status FROM chat_stop_request'));
-        self::assertSame('[]', $this->sql->fetchOne('SELECT display_messages FROM chat_history'));
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['display_messages']);
         self::assertSame(0, (int) $this->sql->fetchOne("SELECT COUNT(*) FROM semantic_memory_excerpt WHERE status='pending'"));
         $this->runGeneration();
         self::assertSame(1, $provider->calls);

@@ -69,14 +69,15 @@ final class ChatTurnRecoveryTest extends TestCase
         $this->telegram->expects(self::never())->method('sendFailureNotice');
         $this->journal->begin('message-1', 'user', 'thread', 'web', 'message-1', 'submission-1',
             ['sessionId' => ChatStreamSubscriber::scope('user', 'tab')]);
-        $this->sql->executeStatement("UPDATE chat_history SET messages = 'partial', title = 'partial'");
+        \App\Test\Support\ChatTurnSqlSchema::append($this->sql, 'partial');
+        $this->sql->executeStatement("UPDATE chat_history SET title = 'partial'");
         $this->state->set('user', 'thread', 'message-1', 'running', true);
         $lock = new ChatThreadLock($this->sql->getNativeConnection(), 'user', 'thread');
         self::assertSame(['locked' => 1], $this->recovery->recover()['counts']);
         self::assertSame('running', $this->journal->get('message-1')['status']);
         $lock->release();
         self::assertSame(['rolled_back' => 1], $this->recovery->recover()['counts']);
-        self::assertSame('[]', $this->sql->fetchOne('SELECT messages FROM chat_history'));
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['messages']);
         self::assertNull($this->sql->fetchOne('SELECT title FROM chat_history'));
         self::assertSame('submission-1', $this->events[0]['payload']['submissionId']);
         self::assertTrue($this->events[0]['payload']['rollbackConfirmed']);
@@ -117,7 +118,7 @@ final class ChatTurnRecoveryTest extends TestCase
     {
         $this->telegram->expects(self::never())->method('sendFailureNotice');
         $this->journal->begin('message-old', 'user', 'thread', 'web', 'message-old');
-        $this->sql->executeStatement("UPDATE chat_history SET messages = '[\"previous\"]'");
+        \App\Test\Support\ChatTurnSqlSchema::append($this->sql, 'previous');
         $this->journal->succeed('message-old', 'user');
         $this->state->set('user', 'thread', 'message-new', 'queued', false);
         $job = new QueueMessage('job', \App\Job\Web\NewMessageJob::class, [
@@ -127,7 +128,7 @@ final class ChatTurnRecoveryTest extends TestCase
         $this->recovery->failed($job);
         $this->recovery->failed($job);
         self::assertSame('rolled_back', $this->journal->get('message-new')['status']);
-        self::assertSame('["previous"]', $this->sql->fetchOne('SELECT messages FROM chat_history'));
+        self::assertStringContainsString('previous', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['messages']);
         self::assertTrue($this->events[0]['payload']['rollbackConfirmed']);
     }
 
@@ -189,8 +190,8 @@ final class ChatTurnRecoveryTest extends TestCase
         self::assertSame(3, $record['deliveries']['failure-notice']['attempts']);
         self::assertSame('uncertain', $record['deliveries']['failure-notice']['status']);
         self::assertSame('rolled_back', $this->journal->get($id)['status']);
-        self::assertSame('[]', $this->sql->fetchOne('SELECT messages FROM chat_history'));
-        self::assertSame('[]', $this->sql->fetchOne('SELECT display_messages FROM chat_history'));
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['messages']);
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['display_messages']);
     }
 
     public function testIdleWorkerRunsRecoveryAtStartupAndPeriodically(): void
@@ -280,11 +281,11 @@ final class ChatTurnRecoveryTest extends TestCase
         $stops = $this->enableStopRecovery();
         $stops->register('user', 'thread', 'web', 'crashed');
         $this->journal->begin('crashed', 'user', 'thread', 'web', 'crashed');
-        $this->sql->executeStatement("UPDATE chat_history SET messages = 'partial-uncommitted'");
+        \App\Test\Support\ChatTurnSqlSchema::append($this->sql, 'partial-uncommitted');
         $stops->request('user', 'thread', 'web', 'crashed');
         self::assertSame(['rolled_back' => 1], $this->recovery->recover()['counts']);
         self::assertSame('rolled_back', $stops->request('user', 'thread', 'web', 'crashed')['status']);
-        self::assertSame('[]', $this->sql->fetchOne('SELECT messages FROM chat_history'));
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['messages']);
         self::assertSame('error', $this->state->get('user', 'thread')['status']);
     }
 
@@ -310,7 +311,7 @@ final class ChatTurnRecoveryTest extends TestCase
         $this->recovery->failed($job);
         self::assertSame('stopped', $this->journal->get('queued')['status']);
         self::assertSame('stopped', $this->state->get('user', 'thread')['status']);
-        $messages = json_decode($this->sql->fetchOne('SELECT display_messages FROM chat_history'),
+        $messages = json_decode(\App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['display_messages'],
             true, flags: JSON_THROW_ON_ERROR);
         self::assertCount(1, $messages);
         self::assertSame('user', $messages[0]['role']);

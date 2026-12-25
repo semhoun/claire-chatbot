@@ -10,6 +10,10 @@ use RuntimeException;
 /** SQL is the authority; vector files are disposable, untrusted projections. */
 final readonly class SemanticMemoryRegistry
 {
+    public const array TABLES = [
+        'semantic_memory_preference', 'semantic_memory_excerpt', 'semantic_memory_excerpt_source',
+    ];
+
     public function __construct(
         private Connection $connection,
         private bool $enabled = false,
@@ -94,7 +98,7 @@ final readonly class SemanticMemoryRegistry
         $this->connection->insert('semantic_memory_excerpt', [
             'id' => $id, 'user_id' => $userId, 'thread_id' => $turn['thread_id'], 'turn_id' => $turnId,
             'consent_revision' => $pref['revision'], 'index_version' => $pref['indexVersion'],
-            'source_ids' => '[]', 'content' => '', 'status' => 'captured',
+            'content' => '', 'status' => 'captured',
             'created_at' => time(), 'updated_at' => time(),
         ]);
     }
@@ -115,7 +119,9 @@ final readonly class SemanticMemoryRegistry
         $this->lock($userId);
         $pref = $this->preference($userId);
         if (! $pref['enabled'] || trim($userText) === '' || trim($assistantText) === ''
-            || $userMessageId === '' || $assistantMessageId === '') {
+            || $userMessageId === '' || $assistantMessageId === ''
+            || mb_strlen($userMessageId) > 255 || mb_strlen($assistantMessageId) > 255
+            || str_contains($userMessageId, "\0") || str_contains($assistantMessageId, "\0")) {
             return null;
         }
 
@@ -132,17 +138,25 @@ final readonly class SemanticMemoryRegistry
         $assistantText = mb_substr($assistantText, 0, $this->maxCharacters - 18 - mb_strlen($userText));
         $id = hash('sha256', json_encode([$userId, $turnId, $pref['revision']], JSON_THROW_ON_ERROR));
         $affected = $this->connection->executeStatement(
-            "UPDATE semantic_memory_excerpt SET status = 'pending', content = ?, source_ids = ?, updated_at = ?"
+            "UPDATE semantic_memory_excerpt SET status = 'pending', content = ?, updated_at = ?"
             . ' WHERE user_id = ? AND turn_id = ? AND consent_revision = ? AND index_version = ?'
             . " AND status = 'captured' AND id = ?"
             . ' AND ' . $this->exactIdentity('user_id', '?')
             . ' AND ' . $this->exactIdentity('turn_id', '?'),
             ['User: ' . $userText . "\nAssistant: " . $assistantText,
-                json_encode([$userMessageId, $assistantMessageId], JSON_THROW_ON_ERROR), time(),
+                time(),
                 $userId, $turnId, $pref['revision'], $pref['indexVersion'], $id, $userId, $turnId,
             ],
         );
-        return $affected === 1 ? $id : null;
+        if ($affected !== 1) {
+            return null;
+        }
+        foreach ([$userMessageId, $assistantMessageId] as $position => $messageId) {
+            $this->connection->insert('semantic_memory_excerpt_source', [
+                'excerpt_id' => $id, 'source_position' => $position, 'message_id' => $messageId,
+            ]);
+        }
+        return $id;
     }
 
     /** Disable retains indexed data. Erasure invalidates every source and fences all in-flight work. */
@@ -159,7 +173,13 @@ final readonly class SemanticMemoryRegistry
                 [$userId],
             );
             $this->connection->executeStatement(
-                "UPDATE semantic_memory_excerpt SET status = 'invalid', content = '', source_ids = '[]',"
+                'DELETE FROM semantic_memory_excerpt_source WHERE excerpt_id IN ('
+                . 'SELECT id FROM semantic_memory_excerpt WHERE user_id = ? AND '
+                . $this->exactIdentity('user_id', '?') . ')',
+                [$userId, $userId],
+            );
+            $this->connection->executeStatement(
+                "UPDATE semantic_memory_excerpt SET status = 'invalid', content = '',"
                 . ' updated_at = ? WHERE user_id = ? AND ' . $this->exactIdentity('user_id', '?'),
                 [time(), $userId, $userId],
             );
@@ -173,32 +193,36 @@ final readonly class SemanticMemoryRegistry
             return;
         }
 
-        $rows = $this->connection->fetchAllAssociative(
-            'SELECT id, user_id, thread_id, source_ids, status FROM semantic_memory_excerpt'
-            . ' WHERE user_id = ? AND thread_id = ?'
-            . " AND status <> 'invalid'" . $this->currentRead(),
-            [$userId, $threadId],
+        $scope = ' WHERE e.user_id = ? AND e.thread_id = ? AND ' . $this->exactIdentity('e.user_id', '?')
+            . ' AND ' . $this->exactIdentity('e.thread_id', '?');
+        $params = [$userId, $threadId, $userId, $threadId];
+        // Captured turns have no links yet and must be fenced on any message deletion.
+        $ids = $this->connection->fetchFirstColumn(
+            'SELECT e.id FROM semantic_memory_excerpt e' . $scope
+            . ($messageIds === null ? " AND e.status <> 'invalid'" : " AND e.status = 'captured'")
+            . $this->currentRead(), $params,
         );
-        $invalidated = false;
-        foreach ($rows as $row) {
-            if ($row['user_id'] !== $userId || $row['thread_id'] !== $threadId) {
-                continue;
+        foreach (array_chunk($messageIds ?? [], 500) as $chunk) {
+            $matches = $this->connection->fetchAllAssociative(
+                'SELECT e.id, s.message_id FROM semantic_memory_excerpt_source s'
+                . ' JOIN semantic_memory_excerpt e ON e.id = s.excerpt_id' . $scope
+                . ' AND s.message_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')'
+                . $this->currentRead(), [...$params, ...$chunk],
+            );
+            foreach ($matches as $match) {
+                if (in_array($match['message_id'], $chunk, true)) {
+                    $ids[] = $match['id'];
+                }
             }
-
-            $sources = json_decode($row['source_ids'], true, flags: JSON_THROW_ON_ERROR);
-            if ($messageIds !== null && $row['status'] !== 'captured'
-                && array_intersect($messageIds, $sources) === []) {
-                continue;
-            }
-
-            $this->connection->update('semantic_memory_excerpt', [
-                'status' => 'invalid', 'content' => '', 'source_ids' => '[]', 'updated_at' => time(),
-            ], ['id' => $row['id']]);
-            $invalidated = true;
         }
-
-        if (! $invalidated) {
+        if ($ids === []) {
             return;
+        }
+        foreach (array_unique($ids) as $id) {
+            $this->connection->delete('semantic_memory_excerpt_source', ['excerpt_id' => $id]);
+            $this->connection->update('semantic_memory_excerpt', [
+                'status' => 'invalid', 'content' => '', 'updated_at' => time(),
+            ], ['id' => $id]);
         }
 
         $this->connection->executeStatement(
@@ -282,7 +306,8 @@ final readonly class SemanticMemoryRegistry
             . ' WHERE a.id IS NULL AND (p.enabled <> 0 OR EXISTS ('
             . 'SELECT 1 FROM semantic_memory_excerpt e WHERE e.user_id = p.user_id'
             . ' AND ' . $this->exactIdentity('e.user_id', 'p.user_id')
-            . " AND (e.status <> 'invalid' OR e.content <> '' OR e.source_ids <> '[]')))"
+            . " AND (e.status <> 'invalid' OR e.content <> '' OR EXISTS ("
+            . 'SELECT 1 FROM semantic_memory_excerpt_source s WHERE s.excerpt_id = e.id))))'
             . ' ORDER BY p.user_id LIMIT ' . clamp($limit, 1, 1000),
         );
     }
@@ -304,9 +329,10 @@ final readonly class SemanticMemoryRegistry
             }
 
             $source = $this->connection->fetchOne(
-                'SELECT id FROM semantic_memory_excerpt WHERE user_id = ?'
+                'SELECT id FROM semantic_memory_excerpt e WHERE user_id = ?'
                 . ' AND ' . $this->exactIdentity('user_id', '?')
-                . " AND (status <> 'invalid' OR content <> '' OR source_ids <> '[]') LIMIT 1"
+                . " AND (status <> 'invalid' OR content <> '' OR EXISTS ("
+                . 'SELECT 1 FROM semantic_memory_excerpt_source s WHERE s.excerpt_id = e.id)) LIMIT 1'
                 . $this->currentRead(),
                 [$userId, $userId],
             );
@@ -358,7 +384,12 @@ final readonly class SemanticMemoryRegistry
             return null;
         }
 
-        return array_intersect_key($source, $row);
+        $ids = $this->connection->fetchFirstColumn(
+            'SELECT message_id FROM semantic_memory_excerpt_source WHERE excerpt_id = ? AND '
+            . $this->exactIdentity('excerpt_id', '?') . ' ORDER BY source_position',
+            [$id, $id],
+        );
+        return $ids === [] ? null : array_intersect_key($source, $row) + ['source_ids' => $ids];
     }
 
     /** @return list<string> Server-derived allowlist, never supplied by the client. */

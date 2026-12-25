@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Services;
 
+require_once __DIR__ . '/../../Support/StorageMigrationFixtures.php';
+
 use App\Brain\BrainRegistry;
 use App\Entity\Addon;
 use App\Entity\Theme;
@@ -22,6 +24,8 @@ use Migrations\Version20261223220100;
 use Migrations\Version20261224173000;
 use Migrations\Version20261224210000;
 use Migrations\Version20261224210100;
+use App\Test\Support\BackfillAddons;
+use App\Test\Support\VerifyAddons;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
@@ -35,7 +39,8 @@ final class AddonRegistryTest extends TestCase
         $config->enableNativeLazyObjects(true);
         $em = new EntityManager($db, $config);
         $versions = [Version20261223220000::class, Version20261223220100::class, Version20261224173000::class,
-            Version20261224210000::class, Version20261224210100::class];
+            Version20261224210000::class, Version20261224210100::class,
+            BackfillAddons::class, VerifyAddons::class];
         foreach ($versions as $version) {
             $migration = new $version($db, new NullLogger());
             $migration->up(new Schema());

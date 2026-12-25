@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Controller;
 
+require_once __DIR__ . '/../../Support/StorageMigrationFixtures.php';
+
 use App\Brain\BrainRegistry;
 use App\Controller\ConfigController;
 use App\Entity\User;
@@ -170,10 +172,13 @@ final class ConfigControllerTest extends TestCase
         $sql = \Doctrine\DBAL\DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         $sql->executeStatement('CREATE TABLE account (id VARCHAR(255) PRIMARY KEY)');
         $sql->insert('account', ['id' => 'user-123']);
-        $migration = new \Migrations\Version20260930000200($sql, new \Psr\Log\NullLogger());
-        $migration->up(new \Doctrine\DBAL\Schema\Schema());
-        foreach ($migration->getSql() as $query) {
-            $sql->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+        foreach ([\Migrations\Version20260930000200::class, \App\Test\Support\BackfillSources::class,
+            \App\Test\Support\VerifySources::class] as $class) {
+            $migration = new $class($sql, new \Psr\Log\NullLogger());
+            $migration->up(new \Doctrine\DBAL\Schema\Schema());
+            foreach ($migration->getSql() as $query) {
+                $sql->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
+            }
         }
         $this->entityManager->method('getConnection')->willReturn($sql);
         $settings = new Settings(['llm' => ['semanticMemory' => ['enabled' => true]],

@@ -34,9 +34,8 @@ final class UserChatHistoryTelemetryTest extends TestCase
             new TracerProvider(new SimpleSpanProcessor($this->inMemoryExporter))
         )->activate();
         $this->pdo = new PDO('sqlite::memory:');
-        $this->pdo->exec('CREATE TABLE chat_history (user_id TEXT, thread_id TEXT PRIMARY KEY,
-            messages TEXT, display_messages TEXT, display_messages_count INTEGER,
-            stored_messages TEXT, revision INTEGER, current_turn_id TEXT, title TEXT, summary TEXT)');
+        require_once __DIR__ . '/../../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($this->pdo);
         $this->pdo->exec('CREATE TABLE chat_turn (id TEXT, user_id TEXT, thread_id TEXT, status TEXT,
             history_revision INTEGER)');
         $this->session = $this->createStub(SessionInterface::class);
@@ -114,7 +113,7 @@ final class UserChatHistoryTelemetryTest extends TestCase
         try {
             new UserChatHistory($this->session, $this->pdo, threadId: 'thread');
             [$span] = $this->inMemoryExporter->getSpans();
-            self::assertSame('SELECT messa', $span->getAttributes()->get('db.query.text'));
+            self::assertSame('SELECT id, u', $span->getAttributes()->get('db.query.text'));
             self::assertTrue($span->getAttributes()->get('claire.sql.query.truncated'));
         } finally {
             putenv($enabled === false ? 'OTEL_PHP_AUTOLOAD_ENABLED' : 'OTEL_PHP_AUTOLOAD_ENABLED=' . $enabled);

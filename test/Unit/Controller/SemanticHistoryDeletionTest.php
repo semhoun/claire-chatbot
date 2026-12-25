@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Controller;
 
+require_once __DIR__ . '/../../Support/StorageMigrationFixtures.php';
+
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Controller\HistoryController;
 use App\Entity\ChatHistory;
@@ -64,7 +66,8 @@ final class SemanticHistoryDeletionTest extends TestCase
         $this->entityManager = new EntityManager($this->connection, $configuration);
         $create = $this->sqlite ? 'CREATE TABLE ' : 'CREATE TEMPORARY TABLE ';
         $schemaSql = new SchemaTool($this->entityManager)->getCreateSchemaSql(array_map(
-            $this->entityManager->getClassMetadata(...), [User::class, ChatHistory::class, File::class],
+            $this->entityManager->getClassMetadata(...),
+            [User::class, \App\Entity\AccountPreference::class, ChatHistory::class, File::class],
         ));
         foreach ($schemaSql as $sql) {
             // MySQL temporary tables cannot have foreign keys; all fixtures are connection-local.
@@ -72,12 +75,21 @@ final class SemanticHistoryDeletionTest extends TestCase
                 $this->connection->executeStatement(str_replace('CREATE TABLE ', $create, $sql));
             }
         }
-        foreach ([Version20260917000000::class, Version20260930000200::class] as $class) {
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::messages($this->connection->getNativeConnection(), !$this->sqlite);
+        $sources = \App\Test\Support\BackfillSources::class;
+        foreach ([Version20260917000000::class, Version20260930000200::class, $sources,
+            \App\Test\Support\VerifySources::class, \App\Test\Support\BackfillNotifications::class,
+            \App\Test\Support\VerifyNotifications::class] as $class) {
             $migration = new $class($this->connection, new NullLogger());
             $migration->up(new Schema());
             foreach ($migration->getSql() as $query) {
-                if (! str_starts_with($query->getStatement(), 'ALTER TABLE')) {
-                    $this->connection->executeStatement(str_replace('CREATE TABLE ', $create, $query->getStatement()));
+                if ($class !== Version20260917000000::class || ! str_starts_with($query->getStatement(), 'ALTER TABLE')) {
+                    $statement = str_replace('CREATE TABLE ', $create, $query->getStatement());
+                    if (! $this->sqlite && $class === $sources) {
+                        $statement = preg_replace('/, FOREIGN KEY .*$/', ')', $statement);
+                    }
+                    $this->connection->executeStatement($statement);
                 }
             }
         }
@@ -193,7 +205,7 @@ final class SemanticHistoryDeletionTest extends TestCase
         }
         $id = $this->seed('owner', 'thread', 'turn');
         $before = $this->connection->fetchAllAssociative('SELECT * FROM semantic_memory_excerpt');
-        $history = $this->connection->fetchOne("SELECT stored_messages FROM chat_history WHERE thread_id = 'thread'");
+        $history = \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection, 'thread')['stored_messages'];
         $this->connection->executeStatement(<<<'SQL'
             CREATE TRIGGER reject_history_update BEFORE UPDATE ON chat_history
             BEGIN SELECT RAISE(ABORT, 'Synthetic history update failure'); END
@@ -205,24 +217,28 @@ final class SemanticHistoryDeletionTest extends TestCase
             self::assertStringContainsString('Synthetic history update failure', $exception->getMessage());
         }
         self::assertSame($before, $this->connection->fetchAllAssociative('SELECT * FROM semantic_memory_excerpt'));
-        self::assertSame($history, $this->connection->fetchOne(
-            "SELECT stored_messages FROM chat_history WHERE thread_id = 'thread'",
-        ));
+        self::assertSame($history, \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection, 'thread')['stored_messages']);
         self::assertNotNull($this->registry->source('owner', $id));
     }
 
     public function testEmptyConversationMaintenanceInvalidatesOrphanedSources(): void
     {
         $this->connection->insert('chat_history', [
-            'user_id' => 'owner', 'thread_id' => 'empty-thread', 'messages' => '[]', 'display_messages' => '[]',
+            'user_id' => 'owner', 'thread_id' => 'empty-thread',
             'display_messages_count' => 0, 'created_at' => '2026-09-30 00:00:00', 'updated_at' => '2026-09-30 00:00:00',
         ]);
         $this->connection->insert('semantic_memory_excerpt', [
             'id' => 'orphan', 'user_id' => 'owner', 'thread_id' => 'empty-thread', 'turn_id' => 'missing-turn',
-            'consent_revision' => 1, 'index_version' => 1, 'source_ids' => '["missing-source"]',
+            'consent_revision' => 1, 'index_version' => 1,
             'content' => 'Retained private text', 'status' => 'indexed', 'created_at' => 1, 'updated_at' => 1,
         ]);
+        $this->connection->insert('semantic_memory_excerpt_source', [
+            'excerpt_id' => 'orphan', 'source_position' => 0, 'message_id' => 'missing-source',
+        ]);
         self::assertSame(1, $this->entityManager->getRepository(ChatHistory::class)->deleteEmptyConversations('owner'));
+        self::assertSame(0, (int) $this->connection->fetchOne(
+            "SELECT COUNT(*) FROM semantic_memory_excerpt_source WHERE excerpt_id = 'orphan'",
+        ));
         self::assertSame('invalid', $this->excerptStatus('orphan'));
         self::assertSame('', $this->connection->fetchOne("SELECT content FROM semantic_memory_excerpt WHERE id = 'orphan'"));
         self::assertSame(1, (int) $this->connection->fetchOne(
@@ -233,7 +249,7 @@ final class SemanticHistoryDeletionTest extends TestCase
     public function testPartialSemanticSchemaRefusesDeletionInsteadOfSkippingRetainedSources(): void
     {
         $id = $this->seed('owner', 'thread', 'turn');
-        $before = $this->connection->fetchOne("SELECT stored_messages FROM chat_history WHERE thread_id = 'thread'");
+        $before = \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection, 'thread')['stored_messages'];
         $this->connection->executeStatement('DROP TABLE semantic_memory_preference');
         try {
             $this->controller->deleteLastExchange($this->request('thread'), new Response());
@@ -242,29 +258,24 @@ final class SemanticHistoryDeletionTest extends TestCase
             self::assertStringContainsString('Semantic memory schema is incomplete', $exception->getMessage());
         }
         self::assertSame('pending', $this->excerptStatus($id));
-        self::assertSame($before, $this->connection->fetchOne(
-            "SELECT stored_messages FROM chat_history WHERE thread_id = 'thread'",
-        ));
+        self::assertSame($before, \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection, 'thread')['stored_messages']);
     }
 
     public function testLegacySchemaAbsenceDoesNotAbortOuterTransaction(): void
     {
         $this->seed('owner', 'thread', 'turn');
+        $this->connection->executeStatement('DROP TABLE semantic_memory_excerpt_source');
         $this->connection->executeStatement('DROP TABLE semantic_memory_excerpt');
         $this->connection->executeStatement('DROP TABLE semantic_memory_preference');
         $this->connection->beginTransaction();
         try {
             self::assertSame(200, $this->controller->deleteLastExchange($this->request('thread'), new Response())->getStatusCode());
             self::assertTrue($this->connection->isTransactionActive());
-            self::assertSame('[]', $this->connection->fetchOne(
-                "SELECT display_messages FROM chat_history WHERE thread_id = 'thread'",
-            ));
+            self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection, 'thread')['display_messages']);
         } finally {
             $this->connection->rollBack();
         }
-        self::assertNotSame('[]', $this->connection->fetchOne(
-            "SELECT display_messages FROM chat_history WHERE thread_id = 'thread'",
-        ));
+        self::assertNotSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection, 'thread')['display_messages']);
     }
 
     private function request(string $thread): \Psr\Http\Message\ServerRequestInterface

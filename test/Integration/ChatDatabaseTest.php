@@ -28,7 +28,9 @@ final class IsolatedChatTestPdo extends PDO
 
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
-        return parent::prepare((string) preg_replace('/\bchat_history\b/', $this->table, $query), $options);
+        return parent::prepare(strtr($query, [
+            'chat_history' => $this->table, 'chat_message' => $this->table . '_message',
+        ]), $options);
     }
 }
 
@@ -58,10 +60,14 @@ final class ChatDatabaseTest extends TestCase
         $this->second = new IsolatedChatTestPdo($dsn, $user, $password, $this->table);
         $suffix = $database === 'MYSQL' ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci' : '';
         $this->first->exec('CREATE TABLE ' . $this->table . ' ('
-            . 'user_id VARCHAR(128) NOT NULL, thread_id VARCHAR(128) PRIMARY KEY,'
-            . ' messages TEXT NOT NULL, display_messages TEXT NOT NULL, stored_messages TEXT NULL,'
+            . ($database === 'MYSQL' ? 'id BIGINT AUTO_INCREMENT PRIMARY KEY,' : 'id BIGSERIAL PRIMARY KEY,')
+            . 'user_id VARCHAR(128) NOT NULL, thread_id VARCHAR(128) NOT NULL UNIQUE,'
             . ' revision BIGINT NOT NULL DEFAULT 0, current_turn_id VARCHAR(128) NULL,'
             . ' display_messages_count INTEGER NOT NULL DEFAULT 0, title TEXT NULL, summary TEXT NULL)' . $suffix);
+        $this->first->exec('CREATE TABLE ' . $this->table . '_message ('
+            . 'history_id BIGINT NOT NULL, projection VARCHAR(8), ordinal INTEGER, message_id VARCHAR(255),'
+            . ' message_role VARCHAR(32), archived SMALLINT, payload TEXT, PRIMARY KEY(history_id, projection, ordinal),'
+            . ' FOREIGN KEY(history_id) REFERENCES ' . $this->table . '(id) ON DELETE CASCADE)' . $suffix);
     }
 
     protected function tearDown(): void
@@ -72,6 +78,7 @@ final class ChatDatabaseTest extends TestCase
             }
         }
         if ($this->first !== null && $this->table !== '') {
+            $this->first->exec('DROP TABLE IF EXISTS ' . $this->table . '_message');
             $this->first->exec('DROP TABLE IF EXISTS ' . $this->table);
         }
         $this->first = $this->second = null;
@@ -176,10 +183,11 @@ final class ChatDatabaseTest extends TestCase
         $history->addMessage(new \NeuronAI\Chat\Messages\ToolResultMessage([$tool]));
         $history->addMessage(new AssistantMessage('Answer'));
         $stale = new UserChatHistory($session, $this->second, threadId: 'thread');
-        $llmBefore = $this->first->query('SELECT messages FROM ' . $this->table)->fetchColumn();
+        $active = 'SELECT payload FROM ' . $this->table . "_message WHERE projection = 'active' ORDER BY ordinal";
+        $llmBefore = $this->first->query($active)->fetchAll(PDO::FETCH_COLUMN);
         $history->identifyLastAssistantMessage('assistant-message-persistent');
         $history->identifyLastAssistantMessage('assistant-message-persistent');
-        self::assertSame($llmBefore, $this->first->query('SELECT messages FROM ' . $this->table)->fetchColumn());
+        self::assertSame($llmBefore, $this->first->query($active)->fetchAll(PDO::FETCH_COLUMN));
         $fresh = new UserChatHistory($session, $this->second, threadId: 'thread', createIfMissing: false);
         $formatted = $fresh->getFormattedMessages();
         self::assertSame('assistant-message-persistent', $formatted[1]['id']);
@@ -197,8 +205,7 @@ final class ChatDatabaseTest extends TestCase
         $first->addMessage(new UserMessage('HELLO'));
         $stale = new UserChatHistory($session, $this->second, threadId: 'thread');
         $this->first->exec('UPDATE ' . $this->table
-            . " SET messages = REPLACE(messages, 'HELLO', 'hello'),"
-            . " display_messages = REPLACE(display_messages, 'HELLO', 'hello')");
+            . "_message SET payload = REPLACE(payload, 'HELLO', 'hello')");
         $this->expectExceptionMessage('refusing stale snapshot');
         $stale->addMessage(new AssistantMessage('Late answer'));
     }

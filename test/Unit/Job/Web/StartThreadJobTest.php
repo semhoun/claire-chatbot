@@ -137,7 +137,7 @@ final class StartThreadJobTest extends TestCase
             }
             if ($event['event'] === 'chat.error' && ($event['payload']['rollbackConfirmed'] ?? false)) {
                 self::assertSame('rolled_back', $this->journal->get('opening-web-thread-1')['status']);
-                self::assertSame('[]', $this->connection->fetchOne('SELECT messages FROM chat_history'));
+                self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection)['messages']);
             }
             $this->events[] = $event;
             return 1;
@@ -324,8 +324,8 @@ final class StartThreadJobTest extends TestCase
         } catch (NonRetryableJobException) {
         }
         self::assertSame('rolled_back', $this->journal->get('opening-web-thread-1')['status']);
-        self::assertSame('[]', $this->connection->fetchOne('SELECT messages FROM chat_history'));
-        self::assertSame('[]', $this->connection->fetchOne('SELECT display_messages FROM chat_history'));
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection)['messages']);
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection)['display_messages']);
         self::assertTrue($this->events[0]['payload']['rollbackConfirmed']);
         self::assertArrayNotHasKey('submissionId', $this->events[0]['payload']);
         self::assertArrayNotHasKey('draft', $this->events[0]['payload']);
@@ -366,7 +366,7 @@ final class StartThreadJobTest extends TestCase
     public function testAbandonedFenceRollsBackWithoutCallingAgent(): void
     {
         $this->journal->begin('opening-web-thread-1', 'user-1', 'web-thread-1', 'web', 'opening-web-thread-1');
-        $this->connection->executeStatement("UPDATE chat_history SET messages = '[\"partial\"]'");
+        \App\Test\Support\ChatTurnSqlSchema::append($this->connection, 'partial');
         try {
             $this->job->handle($this->payload());
             self::fail('Expected abandoned opening failure');
@@ -374,7 +374,7 @@ final class StartThreadJobTest extends TestCase
         }
         self::assertSame(0, $this->calls);
         self::assertSame('rolled_back', $this->journal->get('opening-web-thread-1')['status']);
-        self::assertSame('[]', $this->connection->fetchOne('SELECT messages FROM chat_history'));
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->connection)['messages']);
         $this->state = [];
         $this->job->handle($this->payload());
         self::assertSame(0, $this->calls);

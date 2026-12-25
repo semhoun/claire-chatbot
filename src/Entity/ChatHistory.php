@@ -28,16 +28,6 @@ class ChatHistory
     #[ORM\Column(name: 'thread_id', type: 'string', length: 128, nullable: false)]
     private string $threadId;
 
-    // Messages persisted as TEXT/LONGTEXT in migration
-    #[ORM\Column(name: 'messages', type: 'text', nullable: false)]
-    private string $messages;
-
-    #[ORM\Column(name: 'stored_messages', type: 'text', nullable: true)]
-    private ?string $storedMessages = null;
-
-    #[ORM\Column(name: 'display_messages', type: 'text', nullable: false)]
-    private string $displayMessages;
-
     #[ORM\Column(name: 'display_messages_count', type: 'integer', nullable: false)]
     private int $displayMessagesCount = 0;
 
@@ -107,36 +97,6 @@ class ChatHistory
     public function setThreadId(string $threadId): void
     {
         $this->threadId = $threadId;
-    }
-
-    public function getMessages(): string
-    {
-        return $this->messages;
-    }
-
-    public function getStoredMessages(): ?string
-    {
-        return $this->storedMessages;
-    }
-
-    public function setStoredMessages(?string $messages): void
-    {
-        $this->storedMessages = $messages;
-    }
-
-    public function setMessages(string $messages): void
-    {
-        $this->messages = $messages;
-    }
-
-    public function getDisplayMessages(): string
-    {
-        return $this->displayMessages;
-    }
-
-    public function setDisplayMessages(string $displayMessages): void
-    {
-        $this->displayMessages = $displayMessages;
     }
 
     public function getTitle(): ?string

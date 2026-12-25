@@ -52,7 +52,7 @@ final class TelegramStopIngressTest extends TestCase
             }
         }
         $this->sql->executeStatement('CREATE TABLE account (id VARCHAR(64), telegram_id VARCHAR(64))');
-        $this->sql->executeStatement('CREATE TABLE telegram_session (telegram_id VARCHAR(64), session_data TEXT)');
+        $this->sql->executeStatement('CREATE TABLE telegram_session (telegram_id VARCHAR(64), thread_id TEXT)');
         $this->sql->insert('account', ['id' => 'owner', 'telegram_id' => '42']);
         $this->sql->insert('account', ['id' => 'other', 'telegram_id' => '43']);
         $this->settings = new Settings(['llm' => ['stop' => ['enabled' => true]],
@@ -163,11 +163,11 @@ final class TelegramStopIngressTest extends TestCase
 
     public function testAcceptanceFreezesSqlSessionThreadBeforeDispatchAndSkipsCommands(): void
     {
-        $this->sql->insert('telegram_session', ['telegram_id' => '42', 'session_data' => '{"threadId":"original"}']);
+        $this->sql->insert('telegram_session', ['telegram_id' => '42', 'thread_id' => 'original']);
         $target = $this->ingress->accept(Update::fromJson($this->json(10, 'hello')));
         self::assertSame(TelegramJournal::id('123', 'update:10'), $target['id']);
         self::assertSame('original', $target['thread_id']);
-        $this->sql->update('telegram_session', ['session_data' => '{"threadId":"new"}'], ['telegram_id' => '42']);
+        $this->sql->update('telegram_session', ['thread_id' => 'new'], ['telegram_id' => '42']);
         self::assertSame('original', $this->ingress->accept(Update::fromJson($this->json(10, 'hello')))['thread_id']);
         self::assertNull($this->ingress->accept(Update::fromJson($this->json(11, '/start'))));
         self::assertNull($this->ingress->accept(Update::fromJson($this->json(12, 'hello', 99))));
@@ -265,7 +265,7 @@ final class TelegramStopIngressTest extends TestCase
         $this->sql->insert('chat_turn', $overrides + [
             'id' => $target['id'], 'user_id' => $target['user_id'], 'thread_id' => $target['thread_id'],
             'generation_id' => $target['id'], 'channel' => 'telegram', 'status' => 'running',
-            'notification' => '{}', 'history_revision' => 0, 'revision' => 0, 'created_at' => 1, 'updated_at' => 1,
+            'history_revision' => 0, 'revision' => 0, 'created_at' => 1, 'updated_at' => 1,
         ]);
     }
 

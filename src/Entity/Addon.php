@@ -25,10 +25,25 @@ class Addon
         public readonly string $family,
         #[ORM\Column(type: 'string', length: 64)]
         public readonly string $slug,
-        #[ORM\Column(type: 'json')]
-        public array $definition,
         #[ORM\Column(type: 'boolean')]
         public bool $active = true,
+        #[ORM\Column(name: 'brain_type', type: 'string', length: 8, nullable: true)]
+        public ?string $brainType = null,
+        #[ORM\Column(type: 'string', length: 120, nullable: true)]
+        public ?string $name = null,
+        #[ORM\Column(type: 'text', nullable: true)]
+        public ?string $description = null,
+        #[ORM\Column(type: 'text', nullable: true)]
+        public ?string $avatar = null,
+        #[ORM\Column(type: 'text', nullable: true)]
+        public ?string $instruction = null,
+        #[ORM\ManyToOne(targetEntity: Theme::class)]
+        #[ORM\JoinColumn(name: 'theme_id', referencedColumnName: 'id')]
+        public ?Theme $theme = null,
+        #[ORM\Column(type: 'string', length: 120, nullable: true)]
+        public ?string $label = null,
+        #[ORM\Column(type: 'text', nullable: true)]
+        public ?string $workflow = null,
     ) {
         $this->id = bin2hex(random_bytes(16));
     }

@@ -23,12 +23,6 @@ class UserChatHistory
 {
     public const string TABLE = 'chat_history';
 
-    public const string LLM_MESSAGES_COLUMN = 'messages';
-
-    public const string DISPLAY_MESSAGES_COLUMN = 'display_messages';
-
-    public const string DISPLAY_MESSAGES_COUNT_COLUMN = 'display_messages_count';
-
     public const string CHAT_WEB = 'web';
 
     public const string CHAT_TELEGRAM = 'telegram';
@@ -56,8 +50,9 @@ class UserChatHistory
     /** @var array<string, array{message: Message, archived: bool}> */
     private array $stored = [];
 
-    private ?string $loadedStoredMessages = null;
+    private ?int $historyId = null;
 
+    private array $loadedRows = ChatMessageRows::BLANK;
     private readonly mixed $ownerId;
 
     private bool $loaded = false;
@@ -65,10 +60,6 @@ class UserChatHistory
     private ?UserMessageStore $userMessageStore = null;
 
     private ?SqlInstrumentation $sqlInstrumentation = null;
-
-    private string $loadedMessages = '[]';
-
-    private string $loadedDisplayMessages = '[]';
 
     private ?string $loadedVersion = null;
 
@@ -127,9 +118,28 @@ class UserChatHistory
             return $this;
         }
 
+        $append = count($this->loadedRows['active']) === count($this->history)
+            && count($this->loadedRows['display']) === count($this->displayHistory)
+            && count($this->loadedRows['stored']) === count($this->stored);
         $this->history[] = clone $message;
         $this->onNewMessage(clone $message);
-        $this->persistHistories();
+        $this->stored[$message->getId()] = ['message' => clone $message, 'archived' => false];
+        if ($this->threadId === null) {
+            return $this;
+        }
+        if (!$append) {
+            // Legacy opening repair or filtered internal messages also need persisting.
+            $this->persistHistories();
+            return $this;
+        }
+        $rows = $this->loadedRows;
+        $row = ChatMessageRows::row($message->jsonSerialize());
+        $rows['active'][] = $row;
+        $rows['stored'][] = $row;
+        if (count($this->displayHistory) > count($rows['display'])) {
+            $rows['display'][] = $row;
+        }
+        $this->writeRows($rows, false);
         return $this;
     }
 
@@ -177,6 +187,7 @@ class UserChatHistory
         }
 
         unset($active);
+        $canonical = clone $message;
         foreach ($this->displayHistory as &$visible) {
             if ($visible->getId() === $message->getId()) {
                 $metadata = $visible->jsonSerialize()['__meta'];
@@ -186,11 +197,12 @@ class UserChatHistory
                         $visible->addMetadata($key, $metadata[$key]);
                     }
                 }
+                $canonical = clone $visible;
             }
         }
 
         unset($visible);
-        $this->stored[$message->getId()]['message'] = clone $message;
+        $this->stored[$message->getId()]['message'] = $canonical;
         $this->persistHistories();
     }
 
@@ -355,6 +367,7 @@ class UserChatHistory
         $this->displayHistory[$index] = (clone $message)
             ->addMetadata(self::MESSAGE_ID_METADATA, $messageId)
             ->addMetadata(self::AUDIO_REQUEST_ID_METADATA, $audioRequestId);
+        $this->stored[$message->getId()]['message'] = clone $this->displayHistory[$index];
         $this->persistHistories();
     }
 
@@ -433,13 +446,8 @@ class UserChatHistory
         $versionColumn = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql'
             ? ', xmin::text AS version' : '';
         $stmt = $this->pdo->prepare(
-            sprintf(
-                'SELECT %s, %s, stored_messages, user_id, thread_id, title, summary, revision, current_turn_id' . $versionColumn
-                    . ' FROM %s WHERE user_id = :user_id AND thread_id = :thread_id',
-                self::LLM_MESSAGES_COLUMN,
-                self::DISPLAY_MESSAGES_COLUMN,
-                self::TABLE
-            )
+            'SELECT id, user_id, thread_id, title, summary, revision, current_turn_id' . $versionColumn
+            . ' FROM chat_history WHERE user_id = :user_id AND thread_id = :thread_id'
         );
         $this->executeStatement($stmt, [
             'user_id' => $this->session->get(Auth::USERID),
@@ -457,9 +465,8 @@ class UserChatHistory
             $this->title = null;
             $this->summary = null;
             $this->stored = [];
-            $this->loadedMessages = '[]';
-            $this->loadedDisplayMessages = '[]';
-            $this->loadedStoredMessages = null;
+            $this->loadedRows = ChatMessageRows::BLANK;
+            $this->historyId = null;
             $this->loadedVersion = null;
             $this->loaded = true;
             return;
@@ -475,76 +482,36 @@ class UserChatHistory
             throw new \RuntimeException('Chat history owner or thread mismatch');
         }
 
+        $id = (int) $history['id'];
+        $rows = new ChatMessageRows($this->pdo)->read($id);
         if ($this->loadedRevision !== null
             && ($this->loadedRevision !== (int) $history['revision']
                 || $this->loadedTurnId !== $history['current_turn_id']
-                || $this->loadedMessages !== $history[self::LLM_MESSAGES_COLUMN]
-                || $this->loadedDisplayMessages !== $history[self::DISPLAY_MESSAGES_COLUMN]
-                || $this->loadedStoredMessages !== $history['stored_messages']
+                || $this->historyId !== $id || $this->loadedRows !== $rows
                 || $this->loadedVersion !== ($history['version'] ?? null))) {
             throw new \RuntimeException('Chat history changed or was deleted; refusing stale snapshot');
         }
 
+        $this->historyId = $id;
+        $this->loadedRows = $rows;
         $this->loadedRevision = (int) $history['revision'];
         $this->loadedTurnId = $history['current_turn_id'];
-        $this->loadedMessages = (string) $history[self::LLM_MESSAGES_COLUMN];
-        $this->loadedDisplayMessages = (string) $history[self::DISPLAY_MESSAGES_COLUMN];
         $this->loadedVersion = $history['version'] ?? null;
-        $this->loadedStoredMessages = $history['stored_messages'];
+        $this->title = $history['title'];
+        $this->summary = $history['summary'];
 
-        $this->title = isset($history['title']) ? (string) $history['title'] : null;
-        $this->summary = isset($history['summary']) ? (string) $history['summary'] : null;
-
-        $llmPayload = json_decode(
-            (string) $history[self::LLM_MESSAGES_COLUMN],
-            true,
-            flags: JSON_THROW_ON_ERROR
-        );
-        $displayPayload = json_decode(
-            (string) $history[self::DISPLAY_MESSAGES_COLUMN],
-            true,
-            flags: JSON_THROW_ON_ERROR
-        );
-
-        $this->displayHistory = self::visibleMessages($this->deserializeMessages($displayPayload, 'display'));
-        $this->history = $this->deserializeMessages($llmPayload, 'active');
-        // Match legacy projections by occurrence, not by content alone: identical turns remain distinct.
-        $cursor = count($this->displayHistory) - 1;
-        foreach (array_reverse($this->history, true) as $index => $message) {
-            if (isset($llmPayload[$index]['__id'])) {
-                foreach ($this->displayHistory as $visibleIndex => $visible) {
-                    if ($visible->getId() === $message->getId()) {
-                        $cursor = $visibleIndex - 1;
-                        break;
-                    }
-                }
-
-                continue;
-            }
-
-            for ($visibleIndex = $cursor; $visibleIndex >= 0; --$visibleIndex) {
-                $visible = $this->displayHistory[$visibleIndex];
-                if ($this->fingerprint($message) === $this->fingerprint($visible)) {
-                    $message->setId($visible->getId());
-                    $cursor = $visibleIndex - 1;
-                    break;
-                }
-            }
-        }
-
+        $deserialize = static fn (array $row): Message => new MessageDeserializer()
+            ->deserialize(json_decode($row[3], true, flags: JSON_THROW_ON_ERROR));
+        $this->displayHistory = self::visibleMessages(array_map($deserialize, $rows['display']));
+        $this->history = array_map($deserialize, $rows['active']);
         $this->stored = [];
-        if ($this->loadedStoredMessages !== null) {
-            foreach (json_decode($this->loadedStoredMessages, true, flags: JSON_THROW_ON_ERROR) as $record) {
-                $message = new MessageDeserializer()->deserialize($record['message']);
-                $this->stored[$message->getId()] = ['message' => $message, 'archived' => $record['archived']];
-            }
+        foreach ($rows['stored'] as $row) {
+            $this->stored[$row[0]] = ['message' => $deserialize($row), 'archived' => (bool) $row[2]];
         }
-
         if (($this->history[0] ?? null) instanceof AssistantMessage) {
             array_unshift($this->history, $this->openingContextMessage());
+            $this->synchronizeStored();
         }
-
-        $this->synchronizeStored();
     }
 
     protected function onNewMessage(Message $message): void
@@ -574,6 +541,9 @@ class UserChatHistory
     protected function setDisplayMessages(array $messages): void
     {
         $this->displayHistory = $messages;
+        foreach (self::visibleMessages($messages) as $message) {
+            $this->stored[$message->getId()] = ['message' => clone $message, 'archived' => true];
+        }
         $this->persistHistories();
     }
 
@@ -631,104 +601,83 @@ class UserChatHistory
             return;
         }
 
-        $messages = json_encode($this->serializeMessages($this->history), JSON_THROW_ON_ERROR);
-        $display = json_encode($this->serializeMessages($this->displayHistory), JSON_THROW_ON_ERROR);
-        $stored = json_encode(array_values(array_map(
-            static fn (array $record): array => ['message' => $record['message']->jsonSerialize(),
-                'archived' => $record['archived'],
-            ],
-            $this->stored
-        )), JSON_THROW_ON_ERROR);
+        $this->writeRows($this->messageRows(), $clearMetadata);
+    }
 
+    private function writeRows(array $rows, bool $clearMetadata): void
+    {
+        $outer = $this->pdo->inTransaction();
+        $outer ? $this->pdo->exec('SAVEPOINT history_write') : $this->pdo->beginTransaction();
+        try {
+            [$id, $version] = $this->advanceRevision($clearMetadata);
+            $store = new ChatMessageRows($this->pdo);
+            // Detect out-of-band edits byte-for-byte, even under case-insensitive MySQL collations.
+            if ($this->historyId !== null && $store->read($id, true) !== $this->loadedRows) {
+                throw new \RuntimeException('Chat history changed or was deleted; refusing stale snapshot');
+            }
+            $store->write($id, $this->loadedRows, $rows);
+            $outer ? $this->pdo->exec('RELEASE SAVEPOINT history_write') : $this->pdo->commit();
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                if ($outer) {
+                    $this->pdo->exec('ROLLBACK TO SAVEPOINT history_write');
+                    $this->pdo->exec('RELEASE SAVEPOINT history_write');
+                } else {
+                    $this->pdo->rollBack();
+                }
+            }
+            throw $error;
+        }
+        $this->historyId = $id;
+        $this->loadedVersion = $version;
+        $this->loadedRevision = ($this->loadedRevision ?? 0) + 1;
+        $this->loadedRows = $rows;
+    }
+
+    /** @return array{int,?string} */
+    private function advanceRevision(bool $clearMetadata): array
+    {
+        $postgres = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql';
+        $count = count($this->displayHistory);
         if ($this->loadedRevision === null) {
             if (! $this->createIfMissing) {
                 throw new \RuntimeException('Chat history missing; refusing stale snapshot');
             }
-
-            $postgres = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql';
             $insert = $this->pdo->prepare('INSERT INTO chat_history'
-                . ' (user_id, thread_id, messages, display_messages, display_messages_count, stored_messages, revision)'
-                . ' VALUES (?, ?, ?, ?, ?, ?, 1)' . ($postgres ? ' RETURNING xmin::text' : ''));
+                . ' (user_id, thread_id, display_messages_count, revision) VALUES (?, ?, ?, 1)'
+                . ($postgres ? ' RETURNING id, xmin::text' : ''));
             try {
-                $this->executeStatement($insert, [$this->ownerId, $this->threadId, $messages, $display,
-                    count($this->displayHistory), $stored,
-                ]);
+                $this->executeStatement($insert, [$this->ownerId, $this->threadId, $count]);
             } catch (\PDOException $exception) {
                 throw new \RuntimeException('Chat history changed or was deleted; refusing stale snapshot', 0, $exception);
             }
-
-            $this->loadedRevision = 1;
-            $this->loadedMessages = $messages;
-            $this->loadedDisplayMessages = $display;
-            $this->loadedStoredMessages = $stored;
-            $this->loadedVersion = $postgres ? (string) $insert->fetchColumn() : null;
-            return;
+            if ($postgres) {
+                [$id, $version] = $insert->fetch(PDO::FETCH_NUM);
+                return [(int) $id, $version];
+            }
+            return [(int) $this->pdo->lastInsertId(), null];
         }
 
-        $versionGuard = $this->loadedVersion !== null ? ' AND xmin::text = :version' : '';
-        $mysql = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-        $snapshotGuard = $mysql
-            ? ' AND CAST(messages AS BINARY) = CAST(:loaded_messages AS BINARY)'
-                . ' AND CAST(display_messages AS BINARY) = CAST(:loaded_display_messages AS BINARY)'
-            : ' AND messages = :loaded_messages AND display_messages = :loaded_display_messages';
-        $snapshotGuard .= $this->loadedStoredMessages === null ? ' AND stored_messages IS NULL'
-            : ($mysql ? ' AND CAST(stored_messages AS BINARY) = CAST(:loaded_stored_messages AS BINARY)'
-                : ' AND stored_messages = :loaded_stored_messages');
-        $turnGuard = $this->loadedTurnId === null
-            ? ' AND current_turn_id IS NULL' : ' AND current_turn_id = :loaded_turn_id';
-        $stmt = $this->pdo->prepare(
-            sprintf(
-                'UPDATE %s SET %s = :llm_messages, %s = :display_messages, %s = :display_messages_count'
-                    . ', stored_messages = :stored_messages, revision = revision + 1'
-                    . ($clearMetadata ? ', title = NULL, summary = NULL' : '')
-                    . ' WHERE thread_id = :thread_id AND user_id = :user_id'
-                    . $snapshotGuard
-                    . ' AND revision = :loaded_revision' . $turnGuard
-                    . $versionGuard . ($this->loadedVersion !== null ? ' RETURNING xmin::text' : ''),
-                self::TABLE,
-                self::LLM_MESSAGES_COLUMN,
-                self::DISPLAY_MESSAGES_COLUMN,
-                self::DISPLAY_MESSAGES_COUNT_COLUMN
-            )
-        );
-        $parameters = [
-            'thread_id' => $this->threadId,
-            'user_id' => $this->session->get(Auth::USERID),
-            'llm_messages' => $messages,
-            'display_messages' => $display,
-            'display_messages_count' => count($this->displayHistory),
-            'loaded_messages' => $this->loadedMessages,
-            'loaded_display_messages' => $this->loadedDisplayMessages,
-            'loaded_revision' => $this->loadedRevision,
-            'stored_messages' => $stored,
-        ];
-        if ($this->loadedStoredMessages !== null) {
-            $parameters['loaded_stored_messages'] = $this->loadedStoredMessages;
+        $params = [$count, $this->historyId, $this->threadId, $this->ownerId, $this->loadedRevision];
+        $sql = 'UPDATE chat_history SET display_messages_count = ?, revision = revision + 1'
+            . ($clearMetadata ? ', title = NULL, summary = NULL' : '')
+            . ' WHERE id = ? AND thread_id = ? AND user_id = ? AND revision = ?';
+        if ($this->loadedTurnId === null) {
+            $sql .= ' AND current_turn_id IS NULL';
+        } else {
+            $sql .= ' AND current_turn_id = ?';
+            $params[] = $this->loadedTurnId;
         }
-
-        if ($this->loadedTurnId !== null) {
-            $parameters['loaded_turn_id'] = $this->loadedTurnId;
+        if ($postgres) {
+            $sql .= ' AND xmin::text = ? RETURNING xmin::text';
+            $params[] = $this->loadedVersion;
         }
-
-        if ($this->loadedVersion !== null) {
-            $parameters['version'] = $this->loadedVersion;
-        }
-
-        $this->executeStatement($stmt, $parameters);
-        $matched = $stmt->rowCount() === 1;
-
-        if (! $matched) {
+        $stmt = $this->pdo->prepare($sql);
+        $this->executeStatement($stmt, $params);
+        if ($stmt->rowCount() !== 1) {
             throw new \RuntimeException('Chat history changed or was deleted; refusing stale snapshot');
         }
-
-        if ($this->loadedVersion !== null) {
-            $this->loadedVersion = (string) $stmt->fetchColumn();
-        }
-
-        $this->loadedMessages = $parameters['llm_messages'];
-        $this->loadedDisplayMessages = $parameters['display_messages'];
-        $this->loadedStoredMessages = $parameters['stored_messages'];
-        ++$this->loadedRevision;
+        return [$this->historyId, $postgres ? (string) $stmt->fetchColumn() : null];
     }
 
     /** @param array<int|string, mixed> $parameters */
@@ -777,44 +726,18 @@ CONTEXT
         ));
     }
 
-    /**
-     * @param array<Message> $messages
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    private function serializeMessages(array $messages): array
+    private function messageRows(): array
     {
-        return array_map(
-            static fn (Message $message): array => $message->jsonSerialize(),
-            $messages,
-        );
-    }
-
-    /**
-     * @param list<array<string, mixed>> $payload
-     *
-     * @return list<Message>
-     */
-    private function deserializeMessages(array $payload, string $projection): array
-    {
-        $messages = [];
-        foreach ($payload as $index => $data) {
-            $data['__id'] ??= 'legacy-' . hash('sha256', json_encode(
-                [$this->ownerId, $this->threadId, $projection, $index, $data],
-                JSON_THROW_ON_ERROR
-            ));
-            $messages[] = new MessageDeserializer()->deserialize($data);
+        $rows = ChatMessageRows::BLANK;
+        foreach (['active' => $this->history, 'display' => $this->displayHistory] as $view => $messages) {
+            foreach ($messages as $message) {
+                $rows[$view][] = ChatMessageRows::row($message->jsonSerialize());
+            }
         }
-
-        return $messages;
-    }
-
-    private function fingerprint(Message $message): string
-    {
-        $data = $message->jsonSerialize();
-        unset($data['__id'], $data['__meta'][self::MESSAGE_ID_METADATA],
-            $data['__meta'][self::AUDIO_REQUEST_ID_METADATA]);
-        return json_encode($data, JSON_THROW_ON_ERROR);
+        foreach ($this->stored as $record) {
+            $rows['stored'][] = ChatMessageRows::row($record['message']->jsonSerialize(), $record['archived']);
+        }
+        return $rows;
     }
 
     private function synchronizeStored(): void
@@ -851,7 +774,7 @@ CONTEXT
 
         unset($record);
         foreach ($this->displayHistory as $message) {
-            $this->stored[$message->getId()] = ['message' => clone $message, 'archived' => true];
+            $this->stored[$message->getId()] ??= ['message' => clone $message, 'archived' => true];
         }
 
         foreach ($this->history as $message) {

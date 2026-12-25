@@ -569,13 +569,14 @@ final class BrainControllerTest extends TestCase
         $session = new InMemorySession([Auth::USERID => 'user-1']);
         $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         $pdo = $connection->getNativeConnection();
-        $pdo->exec('CREATE TABLE chat_history (user_id TEXT, thread_id TEXT PRIMARY KEY, messages TEXT, '
-            . 'display_messages TEXT, stored_messages TEXT NULL, display_messages_count INTEGER DEFAULT 0, title TEXT, summary TEXT, '
-            . 'created_at TEXT, updated_at TEXT, revision INTEGER NOT NULL DEFAULT 0, current_turn_id TEXT)');
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($pdo);
         $pdo->exec('CREATE TABLE chat_turn (id TEXT PRIMARY KEY, user_id TEXT, thread_id TEXT, channel TEXT, '
             . 'generation_id TEXT, submission_id TEXT, status TEXT, checkpoint TEXT, notification TEXT, '
             . 'history_revision INTEGER, revision INTEGER, created_at INTEGER, updated_at INTEGER, '
             . 'completed_at INTEGER, deleted_at INTEGER, UNIQUE(user_id, submission_id))');
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::notifications($connection);
         $user = new User();
         $user->setId('user-1');
         $users = $this->createStub(UserRepository::class);

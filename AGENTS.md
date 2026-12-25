@@ -188,6 +188,24 @@ use App\Entity\ChatHistory;
 - Use snake_case for database column names
 - Repository classes in `App\Repository\` namespace
 
+### Database Design
+
+- **Prefer relational storage.** Use typed columns for stable business fields, child tables for independently updated records, and junction tables for lists of related IDs. Use indexed SQL lookups and appropriate foreign keys and uniqueness constraints instead of scanning and decoding JSON in PHP. Check journal retention and retry requirements before enabling cascading deletes.
+- **Reserve JSON for documents** such as ComfyUI graphs, theme tokens, recovery snapshots (`chat_turn.checkpoint`), variable file metadata and dynamic tool or multimodal payloads. Extract fields used for filtering, joining or independent updates. Encoding JSON in `TEXT` does not bypass this rule.
+
+Never edit a migration that has already shipped. Group related changes in new migrations, separating backfill from verification and removal when needed.
+
+Storage contracts after `Version20261225120001`:
+
+- **Preferences and sessions:** Store shared preferences in `account_preference`. Keep Telegram identity, session state and explicit channel overrides in `telegram_session`.
+- **Addons:** Use `addon` fields, `theme_id` and ordered `addon_welcome` rows. Preserve local preset resolution.
+- **Delivery and memory:** Use `chat_turn.notification_*` columns, one `telegram_generation_delivery` row per step and ordered `semantic_memory_excerpt_source` links.
+- **Chat history:** Write changed `chat_message` rows only. Preserve the distinct content and order of `active`, `display` and `stored` projections. Never merge repeated messages by content alone.
+
+For the 20261225 upgrade, pause all writers for both migrations and take a restorable backup first. Rollback reconstructs legacy documents, not a byte-for-byte backup. Deploy the matching application and restart workers before reopening traffic.
+
+Use staged Doctrine migrations compatible with SQLite, MySQL/MariaDB and PostgreSQL. Backfill and verify existing data before removing legacy columns. Test concurrent writes, rollback, recovery and deduplication when changing chat or delivery storage.
+
 ### Architecture Patterns
 - **Controllers**: Handle HTTP request/response, delegate to services
 - **Services**: Business logic in `App\Services\`

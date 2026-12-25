@@ -15,11 +15,8 @@ use App\Services\TelegramJournal;
 use App\Test\Support\TelegramSqlSchema;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
-use Doctrine\DBAL\Schema\Schema;
-use Migrations\Version20260912130000;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
-use Psr\Log\NullLogger;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /** Actual migrations in memory or connection-local temporary tables; no shared table cleanup. */
@@ -42,21 +39,9 @@ final class ChatMaintenanceSqlTest extends TestCase
         ];
         $this->sql = DriverManager::getConnection($params + ['wrapperClass' => MaintenanceSqlConnection::class]);
         require_once Settings::getAppRoot() . '/test/Support/TelegramSqlSchema.php';
-        if ($port === false) {
-            TelegramSqlSchema::create($this->sql);
-            require_once Settings::getAppRoot() . '/test/Support/ChatTurnSqlSchema.php';
-            \App\Test\Support\ChatTurnSqlSchema::create($this->sql);
-        } else {
-            // Server fixtures shadow shared table names for this connection only.
-            $migration = new Version20260912130000($this->sql, new NullLogger());
-            $migration->up(new Schema());
-            foreach ($migration->getSql() as $query) {
-                $this->sql->executeStatement(str_replace('CREATE TABLE ', 'CREATE TEMPORARY TABLE ',
-                    $query->getStatement()), $query->getParameters(), $query->getTypes());
-            }
-            require_once Settings::getAppRoot() . '/test/Support/ChatTurnSqlSchema.php';
-            \App\Test\Support\ChatTurnSqlSchema::create($this->sql, true);
-        }
+        TelegramSqlSchema::create($this->sql, $port !== false);
+        require_once Settings::getAppRoot() . '/test/Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::create($this->sql, $port !== false);
         $this->journal = new TelegramJournal($this->sql);
         $prefix = 'maintenance-sql:' . bin2hex(random_bytes(8)) . ':';
         $this->user = $prefix . 'alice';
@@ -89,7 +74,8 @@ final class ChatMaintenanceSqlTest extends TestCase
         } while ($cursor !== '0');
         self::assertSame(5, $count);
         self::assertSame(5, (int) $this->sql->fetchOne('SELECT COUNT(*) FROM telegram_generation '
-            . 'WHERE delivered = 1 AND attempted = 1 AND compacted = 1 AND response IS NULL AND deliveries IS NULL'));
+            . 'WHERE delivered = 1 AND attempted = 1 AND compacted = 1 AND response IS NULL'));
+        self::assertSame(0, (int) $this->sql->fetchOne('SELECT COUNT(*) FROM telegram_generation_delivery'));
         self::assertSame([], $service->compact(7, 2, apply: true)['counts']);
         if ($this->sql->getDatabasePlatform() instanceof \Doctrine\DBAL\Platforms\SQLitePlatform) {
             self::assertSame(['delivered', 'compacted', 'completed_at', 'id'],
@@ -100,6 +86,33 @@ final class ChatMaintenanceSqlTest extends TestCase
             self::assertStringContainsString('idx_telegram_generation_retention',
                 json_encode($plan, JSON_THROW_ON_ERROR));
         }
+    }
+
+    public function testVoicePlanDoesNotBlockCompactionAndIsRemovedWithSteps(): void
+    {
+        $id = $this->record('voice', ['deliveries' => [
+            '_voice_plan' => ['voice' => 'voice', 'emotion' => 'warm', 'maxChars' => 100],
+            'voice:0' => ['status' => 'confirmed'],
+        ]]);
+        self::assertSame(['compacted' => 1], $this->service()->compact(7, 100, apply: true)['counts']);
+        self::assertSame([], $this->journal->load($id)['deliveries']);
+        self::assertSame([null, null, null], $this->sql->fetchNumeric(
+            'SELECT voice, voice_emotion, voice_max_chars FROM telegram_generation',
+        ));
+    }
+
+    public function testCompactionRollsBackWhenStepCleanupFails(): void
+    {
+        $id = $this->record('rollback');
+        $before = $this->journal->load($id);
+        $this->sql->failCleanup = true;
+        try {
+            $this->service()->compact(7, 100, apply: true);
+            self::fail('Cleanup failure must abort compaction');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('cleanup failure', $exception->getMessage());
+        }
+        self::assertSame($before, $this->journal->load($id));
     }
 
     public function testRecentActiveUndatedAndUnconfirmedRecordsAreNotCompacted(): void
@@ -135,6 +148,7 @@ final class ChatMaintenanceSqlTest extends TestCase
         self::assertSame(['changed' => 1], $this->service()->compact(7, 100, apply: true)['counts']);
         self::assertFalse($this->journal->load($id)['compacted']);
         self::assertSame('SECRET RESPONSE', $this->journal->load($id)['response']);
+        self::assertSame('confirmed', $this->journal->load($id)['deliveries']['text']['status']);
     }
 
     public function testCurrentUndeliveredSqlJournalBlocksReconciliation(): void
@@ -275,12 +289,16 @@ final class ChatMaintenanceSqlTest extends TestCase
 final class MaintenanceSqlConnection extends Connection
 {
     public bool $changeBeforeCompact = false;
+    public bool $failCleanup = false;
 
     public function executeStatement(string $sql, array $params = [], array $types = []): int|string
     {
         if ($this->changeBeforeCompact && str_starts_with($sql, 'UPDATE telegram_generation SET compacted = 1')) {
             $this->changeBeforeCompact = false;
             parent::executeStatement('UPDATE telegram_generation SET revision = revision + 1 WHERE id = ?', [$params[1]]);
+        }
+        if ($this->failCleanup && str_starts_with($sql, 'DELETE FROM telegram_generation_delivery')) {
+            throw new \RuntimeException('cleanup failure');
         }
         return parent::executeStatement($sql, $params, $types);
     }

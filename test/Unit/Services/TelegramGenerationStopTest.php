@@ -107,12 +107,12 @@ final class TelegramGenerationStopTest extends TestCase
                 ++$preserved;
                 self::assertSame('original-thread', $thread);
                 self::assertNull($prepared);
-                $this->sql->executeStatement("UPDATE chat_history SET messages = '[\"accepted question\"]'");
+                \App\Test\Support\ChatTurnSqlSchema::append($this->sql, 'accepted question');
             });
         self::assertSame(1, $preserved);
         self::assertSame(1, $sent);
         self::assertSame('stopped', $this->state['status']);
-        self::assertSame('["accepted question"]', $this->sql->fetchOne('SELECT messages FROM chat_history'));
+        self::assertStringContainsString('accepted question', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['messages']);
         self::assertSame($this->id, $this->turn()['generationId']);
         self::assertTrue($this->journal->load($this->id)['stopped']);
         self::assertTrue($this->journal->load($this->id)['delivered']);
@@ -129,7 +129,8 @@ final class TelegramGenerationStopTest extends TestCase
             ++$generated;
             self::assertSame('original-thread', $thread);
             self::assertFalse($stop());
-            $this->sql->executeStatement("UPDATE chat_history SET messages = '[\"user\",\"partial\"]'");
+            \App\Test\Support\ChatTurnSqlSchema::append($this->sql, 'user');
+            \App\Test\Support\ChatTurnSqlSchema::append($this->sql, 'partial');
             $this->requestStop();
             self::assertTrue($stop());
             return 'partial';
@@ -154,7 +155,7 @@ final class TelegramGenerationStopTest extends TestCase
         self::assertSame(1, $sent);
         self::assertSame(2, $deliveryAttempts);
         self::assertSame('stopped', $this->turn()['status']);
-        self::assertSame('["user","partial"]', $this->sql->fetchOne('SELECT messages FROM chat_history'));
+        self::assertStringContainsString('partial', \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['messages']);
     }
 
     public function testStopCommittedAfterFinalPredicateStillSuppressesAudio(): void

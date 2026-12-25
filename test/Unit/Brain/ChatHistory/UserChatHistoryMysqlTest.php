@@ -16,21 +16,21 @@ final class UserChatHistoryMysqlTest extends TestCase
 {
     public function testUnchangedMysqlSnapshotIsNotReportedAsConflict(): void
     {
-        $history = $this->history(true, 2);
+        $history = $this->history(true, 4);
         $history->replaceMessages([]);
         self::assertSame([], $history->getMessages());
     }
 
     public function testMysqlNoOpStillRejectsDeletedOrChangedRow(): void
     {
-        $history = $this->history(false, 2);
+        $history = $this->history(false, 3);
         $this->expectExceptionMessage('refusing stale snapshot');
         $history->replaceMessages([]);
     }
 
     public function testMysqlChangedSnapshotWithZeroAffectedRowsIsAlwaysConflict(): void
     {
-        $history = $this->history(false, 2);
+        $history = $this->history(false, 3);
         $this->expectExceptionMessage('refusing stale snapshot');
         $history->addMessage(new UserMessage('New message'));
     }
@@ -41,25 +41,23 @@ final class UserChatHistoryMysqlTest extends TestCase
         $pdo->method('getAttribute')->willReturn('mysql');
         $load = $this->createStub(PDOStatement::class);
         $load->method('fetchAll')->willReturn([[
-            'messages' => '[]', 'display_messages' => '[]', 'title' => null, 'summary' => null,
+            'id' => 1, 'title' => null, 'summary' => null,
             'revision' => 0, 'current_turn_id' => null,
-            'stored_messages' => null, 'user_id' => 'user', 'thread_id' => 'thread',
+            'user_id' => 'user', 'thread_id' => 'thread',
         ]]);
+        $load->method('fetch')->willReturn(false);
         $update = $this->createStub(PDOStatement::class);
         $update->method('rowCount')->willReturn($exists ? 1 : 0);
         $pdo->expects(self::exactly($queryCount))->method('prepare')->willReturnCallback(
             static function (string $sql) use ($load, $update): PDOStatement {
                 self::assertStringNotContainsString('xmin', $sql);
                 self::assertStringNotContainsString('RETURNING', $sql);
-                if (str_starts_with($sql, 'SELECT messages')) {
+                if (str_starts_with($sql, 'SELECT')) {
                     return $load;
                 }
-                self::assertStringContainsString('CAST(messages AS BINARY) = CAST(:loaded_messages AS BINARY)', $sql);
-                self::assertStringContainsString(
-                    'CAST(display_messages AS BINARY) = CAST(:loaded_display_messages AS BINARY)', $sql
-                );
+                self::assertStringContainsString('WHERE id = ?', $sql);
                 self::assertStringContainsString('revision = revision + 1', $sql);
-                self::assertStringContainsString('AND revision = :loaded_revision', $sql);
+                self::assertStringContainsString('AND revision = ?', $sql);
                 self::assertStringContainsString('AND current_turn_id IS NULL', $sql);
                 return $update;
             },

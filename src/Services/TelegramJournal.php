@@ -48,10 +48,8 @@ final readonly class TelegramJournal
             return null;
         }
 
-        $deliveries = json_decode($row['deliveries'] ?? '{}', true, flags: JSON_THROW_ON_ERROR);
-        $record = ['stopped' => ($deliveries['_terminal']['status'] ?? null) === 'stopped'];
-        unset($deliveries['_terminal']);
-        $record['deliveries'] = $deliveries;
+        $record = ['stopped' => (bool) $row['stopped'],
+            'deliveries' => TelegramDelivery::load($this->connection, $row)];
         foreach (self::FIELDS as $field => $column) {
             if ($field === 'response' && $row[$column] === null) {
                 continue;
@@ -113,20 +111,27 @@ final readonly class TelegramJournal
                 ? (int) $next[$field] : ($next[$field] ?? null);
         }
 
-        $deliveries = $next['deliveries'] ?? [];
-        // Reserved metadata keeps old response TEXT and delivery-step readers compatible.
-        unset($deliveries['_terminal']);
-        if ($next['stopped']) {
-            $deliveries['_terminal'] = ['status' => 'stopped'];
-        }
-
-        $data['deliveries'] = json_encode($deliveries, JSON_THROW_ON_ERROR);
+        [$plan, $steps] = TelegramDelivery::columns($next['deliveries'] ?? []);
+        $data += ['stopped' => (int) $next['stopped']] + $plan;
         if ($revision === 0) {
             $this->connection->insert('telegram_generation', ['id' => $id] + $data);
-        } elseif ($this->connection->update('telegram_generation', $data, ['id' => $id, 'revision' => $revision]) !== 1) {
+        } elseif ($this->connection->update('telegram_generation', $data,
+            ['id' => $id, 'revision' => $revision]) !== 1) {
             throw new RuntimeException('Telegram journal revision conflict');
         }
 
+        $stored = $revision === 0 ? [] : TelegramDelivery::steps($this->connection, $id);
+        foreach ($steps as $key => $step) {
+            $identity = ['generation_id' => $id, 'step_key' => $key];
+            if (! isset($stored[$key])) {
+                $this->connection->insert('telegram_generation_delivery', $identity + $step);
+            } elseif ($stored[$key] !== $step) {
+                $this->connection->update('telegram_generation_delivery', $step, $identity);
+            }
+        }
+        foreach (array_diff_key($stored, $steps) as $key => $_) {
+            $this->connection->delete('telegram_generation_delivery', ['generation_id' => $id, 'step_key' => $key]);
+        }
         $record = $next;
     }
 }

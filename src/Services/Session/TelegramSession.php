@@ -29,6 +29,9 @@ final class TelegramSession implements SessionInterface
      */
     private array $storage = [];
 
+    /** @var array<string, mixed> Defaults are never persisted as channel overrides. */
+    private array $defaults = [];
+
     /**
      * @var array<string, mixed>|null
      */
@@ -99,7 +102,7 @@ final class TelegramSession implements SessionInterface
     {
         $this->ensureLoaded();
 
-        return $this->storage[$key] ?? $default;
+        return $this->storage[$key] ?? $this->defaults[$key] ?? $default;
     }
 
     /** @return array<string, mixed> */
@@ -110,7 +113,14 @@ final class TelegramSession implements SessionInterface
         // Return all data except flash messages
         $data = $this->storage;
         unset($data[self::FLASH_KEY]);
-        return $data;
+        return $data + $this->defaults;
+    }
+
+    /** @param array<string, mixed> $defaults */
+    public function inherit(array $defaults): void
+    {
+        $this->ensureLoaded();
+        $this->defaults = $defaults + $this->defaults;
     }
 
     public function set(string $key, mixed $value): void
@@ -132,7 +142,7 @@ final class TelegramSession implements SessionInterface
     public function has(string $key): bool
     {
         $this->ensureLoaded();
-        return array_key_exists($key, $this->storage);
+        return array_key_exists($key, $this->storage) || array_key_exists($key, $this->defaults);
     }
 
     public function delete(string $key): void
@@ -145,6 +155,7 @@ final class TelegramSession implements SessionInterface
     public function clear(): void
     {
         $this->storage = [];
+        $this->defaults = [];
         $this->originalStorage = null;
 
         if ($this->telegramFlash instanceof \App\Services\Session\TelegramFlash) {

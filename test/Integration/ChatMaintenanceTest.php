@@ -19,11 +19,8 @@ use App\Services\TelegramGeneration;
 use App\Services\TelegramJournal;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
-use Doctrine\DBAL\Schema\Schema;
-use Migrations\Version20260912130000;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
-use Psr\Log\NullLogger;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /** Connection-local SQL tables and random Redis namespaces, never shared table cleanup. */
@@ -64,12 +61,8 @@ final class ChatMaintenanceTest extends TestCase
             'password' => getenv('CLAIRE_MAINTENANCE_SQL_PASSWORD') ?: 'claire-test-only',
             'dbname' => 'claire_test',
         ]);
-        $migration = new Version20260912130000($this->sql, new NullLogger());
-        $migration->up(new Schema());
-        foreach ($migration->getSql() as $query) {
-            $this->sql->executeStatement(str_replace('CREATE TABLE ', 'CREATE TEMPORARY TABLE ',
-                $query->getStatement()), $query->getParameters(), $query->getTypes());
-        }
+        require_once Settings::getAppRoot() . '/test/Support/TelegramSqlSchema.php';
+        \App\Test\Support\TelegramSqlSchema::create($this->sql, true);
         require_once Settings::getAppRoot() . '/test/Support/ChatTurnSqlSchema.php';
         \App\Test\Support\ChatTurnSqlSchema::create($this->sql, true);
         $this->journal = new TelegramJournal($this->sql);
@@ -115,8 +108,9 @@ final class ChatMaintenanceTest extends TestCase
         self::assertTrue($tombstone['compacted']);
         self::assertArrayNotHasKey('response', $tombstone);
         self::assertSame([], $tombstone['deliveries']);
-        self::assertSame(['response' => null, 'deliveries' => null], $this->sql->fetchAssociative(
-            'SELECT response, deliveries FROM telegram_generation WHERE id = ?', [$id],
+        self::assertNull($this->sql->fetchOne('SELECT response FROM telegram_generation WHERE id = ?', [$id]));
+        self::assertSame(0, (int) $this->sql->fetchOne(
+            'SELECT COUNT(*) FROM telegram_generation_delivery WHERE generation_id = ?', [$id],
         ));
         $this->states->set($this->user, 'thread', 'deleted', 'deleted', true);
         // Even an unavailable thread lock must not be reached for delivered records.

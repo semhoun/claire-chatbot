@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Job\Web;
 
+require_once __DIR__ . '/../../../Support/StorageMigrationFixtures.php';
+
 use App\Brain\Agent;
 use App\Test\Support\FixtureBrainRegistry;
 use App\Brain\ChatHistory\UserChatHistory;
@@ -165,7 +167,7 @@ final class NewMessageJobTest extends TestCase
         self::assertSame(0, $provider->getCallCount());
         self::assertSame('stopped', $sql->fetchOne('SELECT status FROM chat_turn'));
         self::assertSame('stopped', $publisher->generationState()->get('user-1', 'queued-stop')['status']);
-        $display = json_decode($sql->fetchOne('SELECT display_messages FROM chat_history'), true, flags: JSON_THROW_ON_ERROR);
+        $display = json_decode(\App\Test\Support\ChatTurnSqlSchema::snapshot($sql)['display_messages'], true, flags: JSON_THROW_ON_ERROR);
         self::assertCount(1, $display);
         self::assertSame('user', $display[0]['role']);
         self::assertSame(0, (int) $sql->fetchOne("SELECT COUNT(*) FROM semantic_memory_excerpt WHERE status = 'pending'"));
@@ -198,7 +200,7 @@ final class NewMessageJobTest extends TestCase
         $job->handle($payload);
         self::assertSame(1, $provider->getCallCount());
         self::assertSame('stopped', $sql->fetchOne('SELECT status FROM chat_turn'));
-        $display = json_decode($sql->fetchOne('SELECT display_messages FROM chat_history'), true, flags: JSON_THROW_ON_ERROR);
+        $display = json_decode(\App\Test\Support\ChatTurnSqlSchema::snapshot($sql)['display_messages'], true, flags: JSON_THROW_ON_ERROR);
         self::assertCount(2, $display);
         self::assertSame('First', $display[1]['content'][0]['content']);
         self::assertSame('message-partial-stop', $display[1]['__meta']['claire_message_id']);
@@ -254,7 +256,7 @@ final class NewMessageJobTest extends TestCase
         self::assertSame(0, $counter->postprocess);
         self::assertSame(1, $provider->getCallCount());
         self::assertSame('stopped', $sql->fetchOne('SELECT status FROM chat_turn'));
-        $stored = $sql->fetchOne('SELECT stored_messages FROM chat_history');
+        $stored = \App\Test\Support\ChatTurnSqlSchema::snapshot($sql)['stored_messages'];
         self::assertStringContainsString('CANCELLED', $stored);
         self::assertStringContainsString('result', $stored);
         $job->handle($this->payload('tool-stop'));
@@ -303,7 +305,10 @@ final class NewMessageJobTest extends TestCase
         self::assertSame('succeeded', $sql->fetchOne('SELECT status FROM chat_turn'));
         $excerpt = $sql->fetchAssociative('SELECT * FROM semantic_memory_excerpt');
         self::assertSame('pending', $excerpt['status']);
-        self::assertSame(['submission-semantic', 'message-semantic'], json_decode($excerpt['source_ids'], true, flags: JSON_THROW_ON_ERROR));
+        self::assertSame(['submission-semantic', 'message-semantic'], $sql->fetchFirstColumn(
+            'SELECT message_id FROM semantic_memory_excerpt_source WHERE excerpt_id = ? ORDER BY source_position',
+            [$excerpt['id']],
+        ));
         self::assertSame("User: Question\nAssistant: Answer", $excerpt['content']);
         self::assertSame('succeeded', $stops->request('user-1', 'semantic', 'web', 'message-semantic')['status']);
         $job->handle($payload);
@@ -330,7 +335,7 @@ final class NewMessageJobTest extends TestCase
         $updates = array_values(array_filter($events,
             static fn (array $event): bool => $event['event'] === 'chat.assistant.update'));
         self::assertSame('First. Second. Answer [first] [second]', $updates[array_key_last($updates)]['payload']['message']);
-        $display = json_decode($pdo->query('SELECT display_messages FROM chat_history')->fetchColumn(), true, flags: JSON_THROW_ON_ERROR);
+        $display = json_decode(\App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['display_messages'], true, flags: JSON_THROW_ON_ERROR);
         self::assertStringContainsString(' [first] [second]', json_encode($display, JSON_THROW_ON_ERROR));
         $job->handle($this->payload('real-tools'));
         self::assertSame(2, $counter->calls);
@@ -549,7 +554,7 @@ final class NewMessageJobTest extends TestCase
                 } catch (\RuntimeException $exception) {
                     self::assertSame('Chat thread is busy', $exception->getMessage());
                 }
-                $display = json_decode($pdo->query('SELECT display_messages FROM chat_history')->fetchColumn(),
+                $display = json_decode(\App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['display_messages'],
                     true, flags: JSON_THROW_ON_ERROR);
                     self::assertSame('message-completion-test', $display[1]['__meta']['claire_message_id']);
                     self::assertSame('auto-message-completion-test',
@@ -911,8 +916,8 @@ final class NewMessageJobTest extends TestCase
             self::assertSame($failure, $exception->getPrevious());
         }
         self::assertSame('error', $publisher->generationState()->get('user-1', 'thread')['status']);
-        self::assertSame('[]', $pdo->query('SELECT messages FROM chat_history')->fetchColumn());
-        self::assertSame('[]', $pdo->query('SELECT display_messages FROM chat_history')->fetchColumn());
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['messages']);
+        self::assertSame('[]', \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['display_messages']);
         self::assertSame('rolled_back', $pdo->query('SELECT status FROM chat_turn')->fetchColumn());
         self::assertSame('submission-failed', $events[count($events) - 1]['payload']['submissionId']);
         self::assertTrue($events[count($events) - 1]['payload']['rollbackConfirmed']);
@@ -929,7 +934,7 @@ final class NewMessageJobTest extends TestCase
         $payload = $this->payload('correlation');
         $payload['submissionId'] = 'submission-exact';
         $job->handle($payload);
-        $display = json_decode($pdo->query('SELECT display_messages FROM chat_history')->fetchColumn(), true, flags: JSON_THROW_ON_ERROR);
+        $display = json_decode(\App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['display_messages'], true, flags: JSON_THROW_ON_ERROR);
         self::assertSame('submission-exact', $display[0]['__meta']['claire_submission_id']);
         foreach ($events as $event) {
             self::assertSame('submission-exact', $event['payload']['submissionId']);
@@ -1141,6 +1146,8 @@ final class NewMessageJobTest extends TestCase
         foreach (array_filter([
             $stopEnabled ? \Migrations\Version20260930000100::class : null,
             $semanticEnabled ? \Migrations\Version20260930000200::class : null,
+            $semanticEnabled ? \App\Test\Support\BackfillSources::class : null,
+            $semanticEnabled ? \App\Test\Support\VerifySources::class : null,
         ]) as $class) {
             $migration = new $class($connection, new NullLogger());
             $migration->up(new \Doctrine\DBAL\Schema\Schema());

@@ -327,7 +327,7 @@ final readonly class HistoryController
     {
         $connection = $this->entityManager->getConnection();
         $missing = 0;
-        foreach (['semantic_memory_preference', 'semantic_memory_excerpt'] as $table) {
+        foreach (SemanticMemoryRegistry::TABLES as $table) {
             try {
                 // A savepoint also protects an outer PostgreSQL transaction on legacy schemas.
                 $connection->transactional(static function () use ($connection, $table): void {
@@ -342,7 +342,8 @@ final readonly class HistoryController
             return true;
         }
 
-        if ($missing !== 2 || $this->settings->get('llm.semanticMemory.enabled', false)) {
+        if ($missing !== count(SemanticMemoryRegistry::TABLES)
+            || $this->settings->get('llm.semanticMemory.enabled', false)) {
             throw new \RuntimeException('Semantic memory schema is incomplete; refusing source deletion.');
         }
 

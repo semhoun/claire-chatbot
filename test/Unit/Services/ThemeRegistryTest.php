@@ -15,6 +15,7 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use App\Brain\BrainRegistry;
 use App\Entity\Addon;
+use App\Entity\AddonWelcome;
 use App\Entity\Theme;
 use App\Repository\ThemeRepository;
 use App\Services\Audio\AudioServiceInterface;
@@ -69,7 +70,9 @@ final class ThemeRegistryTest extends TestCase
         $config = ORMSetup::createAttributeMetadataConfiguration([Settings::getAppRoot() . '/src/Entity'], true);
         $config->enableNativeLazyObjects(true);
         $em = new EntityManager($db, $config);
-        (new SchemaTool($em))->createSchema(array_map($em->getClassMetadata(...), [Addon::class, Theme::class]));
+        (new SchemaTool($em))->createSchema(array_map(
+            $em->getClassMetadata(...), [Addon::class, AddonWelcome::class, Theme::class],
+        ));
         $themes = $em->getRepository(Theme::class);
         $addons = $em->getRepository(Addon::class);
         $neon = $themes->create('neon', true, self::definition('red'));

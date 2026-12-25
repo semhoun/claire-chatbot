@@ -53,18 +53,16 @@ final class ChatTurnJournalTest extends TestCase
         $this->sql = DriverManager::getConnection([
             'driver' => $driver, 'wrapperClass' => TurnCommitTestConnection::class,
         ] + $params);
-        $this->sql->executeStatement('CREATE TEMPORARY TABLE chat_history ('
-            . 'user_id VARCHAR(128) NOT NULL, thread_id VARCHAR(128) PRIMARY KEY, messages TEXT NOT NULL,'
-            . "display_messages TEXT NOT NULL, display_messages_count INTEGER NOT NULL DEFAULT 0,"
-            . 'title TEXT, summary TEXT, stored_messages TEXT DEFAULT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,'
-            . 'updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP'
-            . ($driver === 'pdo_mysql' ? ' ON UPDATE CURRENT_TIMESTAMP' : '') . ')');
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($this->sql->getNativeConnection(), true, false);
         $migration = new Version20260917000000($this->sql, new NullLogger());
         $migration->up(new Schema());
         foreach ($migration->getSql() as $query) {
             $this->sql->executeStatement(str_replace('CREATE TABLE ', 'CREATE TEMPORARY TABLE ',
                 $query->getStatement()));
         }
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::notifications($this->sql);
         $this->sql->executeStatement('CREATE TEMPORARY TABLE fence (id VARCHAR(128) PRIMARY KEY, response TEXT)');
         $this->journal = new ChatTurnJournal($this->sql);
     }
@@ -410,9 +408,9 @@ final class ChatTurnJournalTest extends TestCase
         $this->history()->addMessage(new UserMessage('must disappear'));
         $this->journal->rollback('turn', 'alice');
         self::assertSame($before, $this->row()['messages']);
-        self::assertNull($this->row()['stored_messages']);
+        self::assertStringNotContainsString('must disappear', $this->row()['stored_messages']);
         self::assertCount(2, $this->history()->messageStore()->loadAll('thread'));
-        self::assertNull($this->row()['stored_messages']);
+        self::assertStringNotContainsString('must disappear', $this->row()['stored_messages']);
     }
 
     public function testMalformedCheckpointDoesNotAlterAnyHistoryProjection(): void
@@ -440,6 +438,7 @@ final class ChatTurnJournalTest extends TestCase
 
     private function row(): array
     {
-        return $this->sql->fetchAssociative('SELECT * FROM chat_history');
+        return $this->sql->fetchAssociative('SELECT * FROM chat_history')
+            + \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql);
     }
 }

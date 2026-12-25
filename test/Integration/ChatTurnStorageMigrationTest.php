@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Test\Integration;
 
+require_once __DIR__ . '/../Support/StorageMigrationFixtures.php';
+
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Schema\Table;
@@ -14,9 +16,13 @@ use Doctrine\Migrations\MigratorConfiguration;
 use Doctrine\Migrations\Version\Direction;
 use Doctrine\Migrations\Version\Version;
 use Migrations\Version20260917000000;
+use App\Test\Support\BackfillNotifications;
+use App\Test\Support\VerifyNotifications;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+
+use App\Services\TurnNotification;
 
 /** Real Doctrine runner; server fixtures live in dedicated, disposable databases. */
 final class ChatTurnStorageMigrationTest extends TestCase
@@ -148,6 +154,40 @@ final class ChatTurnStorageMigrationTest extends TestCase
         ));
         self::assertSame($before, $connection->fetchAllAssociative('SELECT ' . $columns
             . ' FROM chat_history ORDER BY id'));
+    }
+
+    #[DataProvider('drivers')]
+    public function testNotificationRoundTrip(string $driver): void
+    {
+        $connection = $this->open($driver);
+        $connection->executeStatement('CREATE TABLE chat_turn (id VARCHAR(128) PRIMARY KEY, notification TEXT NOT NULL)');
+        $destination = [
+            'botId' => '0123', 'updateId' => 123, 'chatId' => '-999', 'messageThreadId' => 0,
+            'replyToMessageId' => null, 'sessionId' => 'tab',
+        ];
+        $connection->insert('chat_turn', ['id' => 'turn', 'notification' => json_encode($destination, JSON_THROW_ON_ERROR)]);
+        $connection->insert('chat_turn', ['id' => 'empty', 'notification' => '{}']);
+        $versions = [new Version(BackfillNotifications::class), new Version(VerifyNotifications::class)];
+        $migrate = static function (string $direction) use ($connection, $versions): void {
+            $factory = DependencyFactory::fromConnection(new ConfigurationArray([
+                'migrations' => [BackfillNotifications::class, VerifyNotifications::class],
+            ]), new ExistingConnection($connection));
+            $factory->getMetadataStorage()->ensureInitialized();
+            $factory->getMigrator()->migrate(
+                $factory->getMigrationPlanCalculator()->getPlanForVersions($versions, $direction),
+                new MigratorConfiguration(),
+            );
+        };
+        $migrate(Direction::UP);
+        $row = $connection->fetchAssociative("SELECT * FROM chat_turn WHERE id = 'turn'");
+        self::assertArrayNotHasKey('notification', $row);
+        self::assertSame($destination, TurnNotification::fromRow($row));
+        self::assertSame([], TurnNotification::fromRow(
+            $connection->fetchAssociative("SELECT * FROM chat_turn WHERE id = 'empty'"),
+        ));
+        $migrate(Direction::DOWN);
+        $json = $connection->fetchOne("SELECT notification FROM chat_turn WHERE id = 'turn'");
+        self::assertSame($destination, json_decode($json, true, flags: JSON_THROW_ON_ERROR));
     }
 
     private function open(string $driver): Connection

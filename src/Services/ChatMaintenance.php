@@ -252,12 +252,8 @@ final readonly class ChatMaintenance
                 return 'unsafe-date';
             }
 
-            if (! is_array($record['deliveries'] ?? [])) {
-                return 'ambiguous';
-            }
-
-            foreach ($record['deliveries'] ?? [] as $step) {
-                if (! is_array($step) || ($step['status'] ?? null) !== 'confirmed') {
+            foreach ($record['deliveries'] as $key => $step) {
+                if ($key !== '_voice_plan' && ($step['status'] ?? null) !== 'confirmed') {
                     return 'ambiguous';
                 }
             }
@@ -267,14 +263,21 @@ final readonly class ChatMaintenance
             }
 
             // Permanent replay barrier; retained Redis jobs must not replay this event.
-            $changed = $this->connection->executeStatement(
-                'UPDATE telegram_generation SET compacted = 1, response = NULL, deliveries = NULL, '
-                . 'updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ? '
-                . 'AND attempted = 1 AND delivered = 1 AND compacted = 0 AND completed_at = ? '
-                . 'AND completed_at > 0 AND completed_at <= ?',
-                [$telegramJournal->now(), $id, $record['_revision'], $record['completedAt'], $cutoff],
-            );
-            return $changed === 1 ? 'compacted' : 'changed';
+            return $this->connection->transactional(function () use ($telegramJournal, $id, $record, $cutoff): string {
+                $changed = $this->connection->executeStatement(
+                    'UPDATE telegram_generation SET compacted = 1, response = NULL, '
+                    . 'voice = NULL, voice_emotion = NULL, voice_max_chars = NULL, '
+                    . 'updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ? '
+                    . 'AND attempted = 1 AND delivered = 1 AND compacted = 0 AND completed_at = ? '
+                    . 'AND completed_at > 0 AND completed_at <= ?',
+                    [$telegramJournal->now(), $id, $record['_revision'], $record['completedAt'], $cutoff],
+                );
+                if ($changed !== 1) {
+                    return 'changed';
+                }
+                $this->connection->delete('telegram_generation_delivery', ['generation_id' => $id]);
+                return 'compacted';
+            });
         } finally {
             $chatThreadLock->release();
         }

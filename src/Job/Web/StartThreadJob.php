@@ -92,7 +92,7 @@ final class StartThreadJob implements QueueDoer
                 [$this->userId, $this->threadId],
             ) !== false || $this->connection->fetchOne(
                 'SELECT thread_id FROM chat_history WHERE thread_id = ?'
-                . " AND (user_id <> ? OR messages <> '[]' OR display_messages <> '[]'"
+                . ' AND (user_id <> ? OR EXISTS (SELECT 1 FROM chat_message WHERE history_id = chat_history.id)'
                 . ' OR display_messages_count <> 0 OR current_turn_id IS NOT NULL)',
                 [$this->threadId, $this->userId],
             ) !== false) {

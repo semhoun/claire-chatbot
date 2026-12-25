@@ -16,6 +16,7 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 use App\Controller\ThemeController;
 use App\Entity\Addon;
+use App\Entity\AddonWelcome;
 use App\Entity\Theme;
 use App\Repository\AddonRepository;
 use App\Repository\ThemeRepository;
@@ -36,7 +37,9 @@ final class ThemeControllerTest extends TestCase
         $config = ORMSetup::createAttributeMetadataConfiguration([Settings::getAppRoot() . '/src/Entity'], true);
         $config->enableNativeLazyObjects(true);
         $em = new EntityManager($this->db, $config);
-        (new SchemaTool($em))->createSchema([$em->getClassMetadata(Theme::class), $em->getClassMetadata(Addon::class)]);
+        (new SchemaTool($em))->createSchema(array_map(
+            $em->getClassMetadata(...), [Theme::class, Addon::class, AddonWelcome::class],
+        ));
         $this->themes = $em->getRepository(Theme::class);
         $this->addons = $em->getRepository(Addon::class);
         $this->controller = new ThemeController($this->themes, new ThemeValidator());
@@ -143,7 +146,7 @@ final class ThemeControllerTest extends TestCase
         $this->addons->create('brain', 'late', false, []);
         $this->db->executeStatement(<<<'SQL'
             CREATE TRIGGER assign AFTER UPDATE OF version ON theme
-            BEGIN UPDATE addon SET definition = '{"theme":"neon"}' WHERE slug = 'late'; END
+            BEGIN UPDATE addon SET theme_id = NEW.id WHERE slug = 'late'; END
             SQL);
 
         $conflict = $this->send(409, 'DELETE', ['version' => 1, 'confirm' => 'neon'], $theme->id);

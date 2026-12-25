@@ -79,9 +79,8 @@ final class SseInternalTest extends TestCase
             return $this->redisAvailable ? $this->generation : false;
         });
         $this->pdo = new \PDO('sqlite::memory:');
-        $this->pdo->exec('CREATE TABLE chat_history (user_id TEXT, thread_id TEXT PRIMARY KEY, messages TEXT, '
-            . 'display_messages TEXT, stored_messages TEXT NULL, display_messages_count INTEGER DEFAULT 0, title TEXT, summary TEXT, '
-            . 'revision INTEGER NOT NULL DEFAULT 0, current_turn_id TEXT)');
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($this->pdo);
         $connection = $this->createStub(Connection::class);
         $connection->method('fetchAssociative')->willReturnCallback(function (string $sql, array $params): array|false {
             if ($sql === 'SELECT * FROM chat_turn WHERE id = ?') {

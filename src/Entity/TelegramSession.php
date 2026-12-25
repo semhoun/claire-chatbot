@@ -8,6 +8,8 @@ use App\Repository\TelegramSessionRepository;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Table(name: 'telegram_session')]
+#[ORM\Index(name: 'idx_session_brain', columns: ['brain_avatar'])]
+#[ORM\Index(name: 'idx_session_workflow', columns: ['comfyui_workflow'])]
 
 #[ORM\UniqueConstraint(name: 'uk_telegram_id', columns: ['telegram_id'])]
 
@@ -19,6 +21,8 @@ use Doctrine\ORM\Mapping as ORM;
 
 class TelegramSession
 {
+    use PreferenceFields;
+
     #[ORM\Id]
 
     #[ORM\Column(name: 'id', type: 'bigint', nullable: false)]
@@ -31,9 +35,14 @@ class TelegramSession
 
     private string $telegramId;
 
-    #[ORM\Column(name: 'session_data', type: 'text', nullable: false)]
+    #[ORM\Column(name: 'user_id', type: 'string', length: 64, nullable: true)]
+    private ?string $userId = null;
 
-    private string $sessionData;
+    #[ORM\Column(name: 'logged', type: 'boolean', nullable: true)]
+    private ?bool $logged = null;
+
+    #[ORM\Column(name: 'thread_id', type: 'string', nullable: true)]
+    private ?string $threadId = null;
 
     #[ORM\Column(name: 'created_at', type: 'datetime_immutable', nullable: false)]
 
@@ -42,11 +51,6 @@ class TelegramSession
     #[ORM\Column(name: 'updated_at', type: 'datetime_immutable', nullable: false)]
 
     private \DateTimeImmutable $updatedAt;
-
-    public function __construct()
-    {
-        $this->sessionData = json_encode([], JSON_THROW_ON_ERROR);
-    }
 
     #[ORM\PrePersist]
 
@@ -87,13 +91,9 @@ class TelegramSession
 
     public function getSessionData(): array
     {
-        try {
-            $decoded = json_decode($this->sessionData, associative: true, flags: JSON_THROW_ON_ERROR);
-
-            return is_array($decoded) ? $decoded : [];
-        } catch (\JsonException) {
-            return [];
-        }
+        return array_filter([
+            'user_id' => $this->userId, 'logged' => $this->logged, 'threadId' => $this->threadId,
+        ], static fn (mixed $value): bool => $value !== null) + $this->values();
     }
 
     /**
@@ -102,7 +102,11 @@ class TelegramSession
 
     public function setSessionData(array $sessionData): void
     {
-        $this->sessionData = json_encode($sessionData, JSON_THROW_ON_ERROR);
+        $this->userId = $sessionData['user_id'] ?? null;
+        $this->logged = $sessionData['logged'] ?? null;
+        $this->threadId = $sessionData['threadId'] ?? null;
+        unset($sessionData['user_id'], $sessionData['logged'], $sessionData['threadId'], $sessionData['telegram_id']);
+        $this->replace($sessionData);
     }
 
     public function getCreatedAt(): \DateTimeImmutable

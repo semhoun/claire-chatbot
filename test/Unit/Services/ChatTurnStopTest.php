@@ -176,13 +176,13 @@ final class ChatTurnStopTest extends TestCase
     {
         new UserChatHistory(new InMemorySession([Auth::USERID => 'alice']),
             $this->sql->getNativeConnection(), threadId: 'thread')->addMessage(new UserMessage('earlier'));
-        $before = $this->sql->fetchOne('SELECT stored_messages FROM chat_history');
+        $before = \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['stored_messages'];
         $this->begin();
         $this->history()->addMessage(new AssistantMessage('uncommitted partial'));
         $this->stops->request('alice', 'thread', 'web', 'turn');
         self::assertSame('rolled_back', $this->journal->rollback('turn', 'alice')['status']);
         self::assertSame('rolled_back', $this->stops->request('alice', 'thread', 'web', 'turn')['status']);
-        self::assertSame($before, $this->sql->fetchOne('SELECT stored_messages FROM chat_history'));
+        self::assertSame($before, \App\Test\Support\ChatTurnSqlSchema::snapshot($this->sql)['stored_messages']);
     }
 
     public function testStaleFacadeCannotOverwriteTerminalSnapshot(): void

@@ -261,19 +261,7 @@ class TelegramService implements QueueDoer
         }
 
         if ($key === LongTermMemory::SESSION_KEY && is_bool($value)) {
-            $this->telegramSession->set(LongTermMemory::SESSION_KEY, $value);
-
-            $userId = (string) $this->telegramSession->get(Auth::USERID, '');
-            $user = $this->entityManager->getRepository(User::class)->find($userId);
-            if ($user instanceof User) {
-                $params = $user->getParams() ?? [];
-                $params[LongTermMemory::SESSION_KEY] = $value;
-                $user->setParams($params);
-            }
-
-            $this->telegramSession->save();
-
-            return true;
+            return $this->saveSharedPreference($key, $value);
         }
 
         if ($key === AudioServiceInterface::VOICE_SESSION_KEY && is_string($value)) {
@@ -281,18 +269,7 @@ class TelegramService implements QueueDoer
                 return false;
             }
 
-            $this->telegramSession->set(AudioServiceInterface::VOICE_SESSION_KEY, $value);
-            $userId = (string) $this->telegramSession->get(Auth::USERID, '');
-            $user = $this->entityManager->getRepository(User::class)->find($userId);
-            if ($user instanceof User) {
-                $params = $user->getParams() ?? [];
-                $params[AudioServiceInterface::VOICE_SESSION_KEY] = $value;
-                $user->setParams($params);
-            }
-
-            $this->telegramSession->save();
-
-            return true;
+            return $this->saveSharedPreference($key, $value);
         }
 
         return false;
@@ -307,6 +284,20 @@ class TelegramService implements QueueDoer
                 $this->telegramSession->save();
             },
         );
+    }
+
+    private function saveSharedPreference(string $key, bool|string $value): bool
+    {
+        $user = $this->entityManager->find(User::class, $this->telegramSession->get(Auth::USERID));
+        if ($user instanceof User) {
+            $user->setParams([$key => $value] + ($user->getParams() ?? []));
+            $this->telegramSession->delete($key);
+            $this->telegramSession->inherit([$key => $value]);
+        } else {
+            $this->telegramSession->set($key, $value);
+        }
+        $this->telegramSession->save();
+        return true;
     }
 
     public function rebuildLongTermMemory(): void
@@ -410,6 +401,10 @@ class TelegramService implements QueueDoer
         $this->telegramSession->load($telegramUserId);
         $this->telegramSession->set('telegram_id', $telegramUserId);
         if ($this->telegramSession->get(Auth::AUTHENTICATED, false) === true) {
+            $user = $this->entityManager->find(User::class, $this->telegramSession->get(Auth::USERID));
+            if ($user instanceof User) {
+                $this->initializePreferences($user);
+            }
             return true;
         }
 
@@ -428,34 +423,16 @@ class TelegramService implements QueueDoer
             'displayName' => trim($user->getFirstName() . ' ' . $user->getLastName()),
         ]);
 
-        // Copy preferences while the account still protects its addon references.
-        return $this->entityManager->getConnection()->transactional(function () use ($user): bool {
-            $this->entityManager->getConnection()->executeStatement(
-                'UPDATE account SET id = id WHERE id = ?', [$user->getId()],
-            );
-            $this->entityManager->refresh($user);
-            $this->initializePreferences($user);
-            $this->telegramSession->save();
-            return true;
-        });
+        $this->initializePreferences($user);
+        $this->telegramSession->set('threadId', null);
+        $this->telegramSession->save();
+        return true;
     }
 
     private function initializePreferences(User $user): void
     {
-        foreach ($user->getParams() ?? [] as $key => $value) {
-            if ($this->telegramSession->get($key) === null) {
-                $this->telegramSession->set($key, $value);
-            }
-        }
-
-        // setDefaultSessionParams
-        foreach ($this->settings->get('session.defaultParams') as $key => $value) {
-            if (! $this->telegramSession->has($key)) {
-                $this->telegramSession->set($key, $value);
-            }
-        }
-
-        $this->telegramSession->set('threadId', null);
+        $this->entityManager->refresh($user);
+        $this->telegramSession->inherit(($user->getParams() ?? []) + $this->settings->get('session.defaultParams', []));
     }
 
     private function currentBrain(): string

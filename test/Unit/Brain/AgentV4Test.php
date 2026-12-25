@@ -297,14 +297,16 @@ final class AgentV4Test extends TestCase
         $history = new UserChatHistory($session, $connection->getNativeConnection(), threadId: 'summary-thread');
         $history->addMessage(new UserMessage('Plan a report'));
         $history->addMessage(new AssistantMessage('Here is the plan'));
-        $before = $connection->fetchAssociative('SELECT * FROM chat_history');
+        $before = $connection->fetchAssociative('SELECT * FROM chat_history')
+            + \App\Test\Support\ChatTurnSqlSchema::snapshot($connection);
         $provider = new FakeAIProvider(new AssistantMessage('{"title":"Report","summary":"A plan","memory":""}'));
         $summary = new Summary($connection, $this->settings(), $session, 'summary-thread');
         $summary->setAiProvider($provider);
 
         $summary->generateAndPersist();
 
-        $after = $connection->fetchAssociative('SELECT * FROM chat_history');
+        $after = $connection->fetchAssociative('SELECT * FROM chat_history')
+            + \App\Test\Support\ChatTurnSqlSchema::snapshot($connection);
         foreach (['messages', 'display_messages', 'stored_messages', 'display_messages_count'] as $column) {
             self::assertSame($before[$column], $after[$column]);
         }
@@ -528,12 +530,8 @@ final class AgentV4Test extends TestCase
     private function historyConnection(): Connection
     {
         $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
-        $connection->executeStatement('CREATE TABLE chat_history (
-            user_id TEXT NOT NULL, thread_id TEXT PRIMARY KEY,
-            messages TEXT NOT NULL, display_messages TEXT NOT NULL, stored_messages TEXT NULL,
-            display_messages_count INTEGER DEFAULT 0, title TEXT, summary TEXT,
-            revision INTEGER DEFAULT 0, current_turn_id TEXT NULL
-        )');
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($connection->getNativeConnection());
         return $connection;
     }
 

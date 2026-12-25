@@ -20,7 +20,7 @@ class ThemeRepository extends EntityRepository
     {
         $db = $this->getEntityManager()->getConnection();
         $themes = [];
-        $sql = 'SELECT slug, definition FROM theme WHERE active = 1 ORDER BY slug';
+        $sql = 'SELECT slug, definition FROM theme WHERE active = TRUE ORDER BY slug';
         foreach ($db->iterateKeyValue($sql) as $slug => $json) {
             $definition = $this->decode($json);
             $themes[$slug] = $definition === null ? null : array_map('get_object_vars', $definition);
@@ -63,15 +63,14 @@ class ThemeRepository extends EntityRepository
     private function usages(Connection $db): array
     {
         $usages = [];
-        $sql = "SELECT slug, active, definition FROM addon WHERE family = 'brain' ORDER BY slug";
+        $sql = <<<'SQL'
+            SELECT a.slug, a.active, t.slug AS theme FROM addon a
+            LEFT JOIN theme t ON t.id = a.theme_id WHERE a.family = 'brain' ORDER BY a.slug
+            SQL;
         foreach ($db->iterateAssociative($sql) as $row) {
-            $definition = json_decode($row['definition'], true, flags: JSON_THROW_ON_ERROR);
-            $slug = $definition['theme'] ?? BrainAvatar::THEME;
-            if (! is_string($slug)) {
-                throw new JsonException('Référence de thème illisible.');
-            }
+            $slug = $row['theme'] ?? BrainAvatar::THEME;
             $usages[$slug][] = [
-                'slug' => $row['slug'], 'active' => (bool) $row['active'], 'default' => ! isset($definition['theme']),
+                'slug' => $row['slug'], 'active' => (bool) $row['active'], 'default' => $row['theme'] === null,
             ];
         }
 
@@ -113,11 +112,7 @@ class ThemeRepository extends EntityRepository
                 return ['message' => self::CONFLICT];
             }
             if (! $active || $definition === null) {
-                try {
-                    $usages = $this->usages($db)[$row['slug']] ?? [];
-                } catch (JsonException) {
-                    return ['message' => 'Impossible de vérifier les usages : assistant illisible.'];
-                }
+                $usages = $this->usages($db)[$row['slug']] ?? [];
                 if ($row['slug'] === BrainAvatar::THEME) {
                     return ['message' => 'Le thème par défaut doit rester actif.', 'usages' => $usages];
                 }

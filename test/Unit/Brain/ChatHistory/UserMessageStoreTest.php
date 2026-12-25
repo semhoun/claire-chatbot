@@ -54,10 +54,8 @@ final class UserMessageStoreTest extends TestCase
     protected function setUp(): void
     {
         $this->pdo = new PDO('sqlite::memory:');
-        $this->pdo->exec("CREATE TABLE chat_history (user_id TEXT, thread_id TEXT PRIMARY KEY,
-            messages TEXT NOT NULL, display_messages TEXT NOT NULL, stored_messages TEXT NULL,
-            display_messages_count INTEGER DEFAULT 0, title TEXT, summary TEXT,
-            revision INTEGER DEFAULT 0, current_turn_id TEXT NULL)");
+        require_once __DIR__ . '/../../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($this->pdo);
         $this->session = new InMemorySession([]);
         $this->session->set(Auth::USERID, 'alice');
     }
@@ -108,12 +106,10 @@ final class UserMessageStoreTest extends TestCase
     {
         $fixture = json_decode(file_get_contents(__DIR__ . '/../../../Fixtures/neuron-v3/history.json'),
             true, flags: JSON_THROW_ON_ERROR);
-        $statement = $this->pdo->prepare('INSERT INTO chat_history'
-            . ' (user_id, thread_id, messages, display_messages) VALUES (?, ?, ?, ?)');
-        $statement->execute(['alice', 'thread', json_encode($fixture['messages'], JSON_THROW_ON_ERROR),
-            json_encode($fixture['display_messages'], JSON_THROW_ON_ERROR)]);
+        \App\Test\Support\ChatTurnSqlSchema::seed($this->pdo, 'alice', 'thread', json_encode($fixture['messages'], JSON_THROW_ON_ERROR),
+            json_encode($fixture['display_messages'], JSON_THROW_ON_ERROR));
         $history = $this->history();
-        self::assertNull($this->pdo->query('SELECT stored_messages FROM chat_history')->fetchColumn());
+        self::assertSame(9, (int) $this->pdo->query("SELECT COUNT(*) FROM chat_message WHERE projection = 'stored'")->fetchColumn());
         $result = $history->getDisplayMessages()[4];
         self::assertSame('msg_result_1', $result->getId());
         self::assertSame('2026-01-02T03:04:09+00:00', $result->getMetadata('timestamp'));
@@ -134,9 +130,7 @@ final class UserMessageStoreTest extends TestCase
         $payload = [['role' => 'user', 'content' => 'same'], ['role' => 'assistant', 'content' => 'same'],
             ['role' => 'user', 'content' => 'same'], ['role' => 'assistant', 'content' => 'same']];
         $json = json_encode($payload, JSON_THROW_ON_ERROR);
-        $statement = $this->pdo->prepare('INSERT INTO chat_history'
-            . ' (user_id, thread_id, messages, display_messages) VALUES (?, ?, ?, ?)');
-        $statement->execute(['alice', 'thread', $json, $json]);
+        \App\Test\Support\ChatTurnSqlSchema::seed($this->pdo, 'alice', 'thread', $json, $json);
         $first = $this->history();
         $ids = array_map(fn (Message $m) => $m->getId(), $first->getMessages());
         self::assertCount(4, array_unique($ids));
@@ -184,7 +178,7 @@ final class UserMessageStoreTest extends TestCase
         $history = $this->history();
         $history->addMessage(new UserMessage('question'));
         $store = $history->messageStore();
-        $this->pdo->exec("UPDATE chat_history SET stored_messages = '[]'");
+        $this->pdo->exec("DELETE FROM chat_message WHERE projection = 'stored'");
         $this->expectExceptionMessage('refusing stale snapshot');
         $store->append('thread', new AssistantMessage('stale'));
     }
@@ -266,10 +260,8 @@ final class UserMessageStoreTest extends TestCase
     public function testLegacyActiveTailMatchesLatestDuplicateOccurrence(): void
     {
         $turn = [['role' => 'user', 'content' => 'same'], ['role' => 'assistant', 'content' => 'same']];
-        $statement = $this->pdo->prepare('INSERT INTO chat_history'
-            . ' (user_id, thread_id, messages, display_messages) VALUES (?, ?, ?, ?)');
-        $statement->execute(['alice', 'thread', json_encode($turn, JSON_THROW_ON_ERROR),
-            json_encode([...$turn, ...$turn], JSON_THROW_ON_ERROR)]);
+        \App\Test\Support\ChatTurnSqlSchema::seed($this->pdo, 'alice', 'thread', json_encode($turn, JSON_THROW_ON_ERROR),
+            json_encode([...$turn, ...$turn], JSON_THROW_ON_ERROR));
         $history = $this->history();
         self::assertSame($history->getDisplayMessages()[2]->getId(), $history->getMessages()[0]->getId());
         self::assertSame($history->getDisplayMessages()[3]->getId(), $history->getMessages()[1]->getId());

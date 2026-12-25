@@ -38,7 +38,8 @@ final class ChatHistoryRepositoryTest extends TestCase
         $this->connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         $entityManager = new EntityManager($this->connection, $configuration);
         new SchemaTool($entityManager)->createSchema(array_map(
-            $entityManager->getClassMetadata(...), [User::class, ChatHistory::class, File::class],
+            $entityManager->getClassMetadata(...),
+            [User::class, \App\Entity\AccountPreference::class, ChatHistory::class, File::class],
         ));
         $migration = new Version20260917000000($this->connection, new NullLogger());
         $migration->up(new Schema());
@@ -52,6 +53,9 @@ final class ChatHistoryRepositoryTest extends TestCase
         $user->setId('user');
         $entityManager->persist($user);
         $entityManager->flush();
+        require_once __DIR__ . '/../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::messages($this->connection->getNativeConnection());
+        \App\Test\Support\ChatTurnSqlSchema::notifications($this->connection);
         $this->repository = $entityManager->getRepository(ChatHistory::class);
         $this->journal = new ChatTurnJournal($this->connection);
     }
@@ -64,7 +68,7 @@ final class ChatHistoryRepositoryTest extends TestCase
             ->initializeWithOpeningMessage(new AssistantMessage('Welcome'), display: false);
         $this->journal->succeed('telegram-start', 'user');
         $before = $this->connection->fetchAssociative('SELECT * FROM chat_history');
-        self::assertSame('[]', $before['display_messages']);
+        self::assertSame(0, (int) $before['display_messages_count']);
 
         self::assertSame(0, $this->repository->deleteEmptyConversations('user'));
 
@@ -91,7 +95,7 @@ final class ChatHistoryRepositoryTest extends TestCase
     public function testCleanupStillDeletesUnjournalizedEmptyHistory(): void
     {
         $this->connection->insert('chat_history', [
-            'user_id' => 'user', 'thread_id' => 'empty-thread', 'messages' => '[]', 'display_messages' => '[]',
+            'user_id' => 'user', 'thread_id' => 'empty-thread',
             'display_messages_count' => 0,
             'created_at' => '2026-09-17 00:00:00', 'updated_at' => '2026-09-17 00:00:00',
         ]);

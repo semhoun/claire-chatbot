@@ -6,7 +6,6 @@ namespace App\Test\Unit\Controller;
 
 use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManager;
-use Doctrine\ORM\Events;
 use Doctrine\ORM\ORMSetup;
 use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\TestCase;
@@ -15,10 +14,11 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 use App\Controller\AddonController;
 use App\Entity\Addon;
+use App\Entity\AddonWelcome;
 use App\Entity\TelegramSession;
+use App\Entity\Theme;
 use App\Entity\User;
 use App\Repository\AddonRepository;
-use App\Services\AddonPreferenceGuard;
 use App\Services\AddonValidator;
 use App\Services\Settings;
 use App\Test\Support\FixtureThemes;
@@ -42,9 +42,10 @@ final class AddonControllerTest extends TestCase
         $config = ORMSetup::createAttributeMetadataConfiguration([Settings::getAppRoot() . '/src/Entity'], true);
         $config->enableNativeLazyObjects(true);
         $this->em = new EntityManager($db, $config);
-        $this->em->getEventManager()->addEventListener([Events::preUpdate], new AddonPreferenceGuard());
         (new SchemaTool($this->em))->createSchema(array_map(
-            $this->em->getClassMetadata(...), [Addon::class, User::class, TelegramSession::class],
+            $this->em->getClassMetadata(...),
+            [Addon::class, AddonWelcome::class, Theme::class, User::class, TelegramSession::class,
+                \App\Entity\AccountPreference::class],
         ));
         $this->addons = $this->em->getRepository(Addon::class);
         $settings = new Settings([
@@ -130,7 +131,7 @@ final class AddonControllerTest extends TestCase
             $this->em->flush();
         }));
         self::assertSame(409, $this->send('DELETE', $confirm, $id)->getStatusCode());
-        $db->update('account', ['params' => '{}'], ['id' => 'u']);
+        $db->update('account_preference', ['brain_avatar' => null], ['account_id' => 'u']);
         $session = new TelegramSession();
         $session->setTelegramId('1');
         $session->setSessionData(['brain_avatar' => 'custom']);
@@ -140,9 +141,10 @@ final class AddonControllerTest extends TestCase
         $session->setSessionData([]);
         $this->em->flush();
         self::assertSame(204, $this->send('DELETE', $confirm, $id)->getStatusCode());
-        $user->setParams(['audio' => true] + $user->getParams());
+        $user->setParams(['audio_enabled' => true] + $user->getParams());
         $this->em->flush();
-        self::assertSame('{"audio":true}', $db->fetchOne('SELECT params FROM account'));
+        self::assertNull($db->fetchOne('SELECT brain_avatar FROM account_preference'));
+        self::assertSame(1, $db->fetchOne('SELECT audio_enabled FROM account_preference'));
         self::assertSame(201, $this->send('POST', self::INPUT)->getStatusCode());
         self::assertNotSame($id, $this->addons->active('brain')['custom']['id']);
         self::assertFalse(AddonRepository::selectActive($db, $id, static fn () => self::fail()));

@@ -27,9 +27,9 @@ final class UserChatHistoryTest extends TestCase
         $history->addMessage(new ToolCallMessage(null, [$tool]));
         $history->addMessage(new ToolResultMessage([$tool]));
         $history->addMessage(new AssistantMessage('Final answer'));
-        $llmBefore = $pdo->query('SELECT messages FROM chat_history')->fetchColumn();
+        $llmBefore = \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['messages'];
         $history->identifyLastAssistantMessage('assistant-message-roundtrip', 'auto-assistant-message-roundtrip');
-        self::assertSame($llmBefore, $pdo->query('SELECT messages FROM chat_history')->fetchColumn());
+        self::assertSame($llmBefore, \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['messages']);
         $fresh = new UserChatHistory($session, $pdo, threadId: 'thread-1');
         self::assertSame('assistant-message-roundtrip', $fresh->getDisplayMessages()[3]
             ->getMetadata(UserChatHistory::MESSAGE_ID_METADATA));
@@ -50,12 +50,12 @@ final class UserChatHistoryTest extends TestCase
         [$history, $pdo, $session] = $this->history();
         $history->addMessage(new UserMessage('Question'));
         $history->addMessage(new AssistantMessage('Answer'));
-        $llmBefore = $pdo->query('SELECT messages FROM chat_history')->fetchColumn();
+        $llmBefore = \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['messages'];
         $history->identifyLastAssistantMessage('assistant-answer', 'auto-assistant-answer');
         $history->identifyLastAssistantMessage('assistant-answer');
         $fresh = new UserChatHistory($session, $pdo, threadId: 'thread-1');
         self::assertArrayNotHasKey('audioRequestId', $fresh->getFormattedMessages()[1]);
-        self::assertSame($llmBefore, $pdo->query('SELECT messages FROM chat_history')->fetchColumn());
+        self::assertSame($llmBefore, \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['messages']);
     }
 
     public function testInvalidAudioIdentityDoesNotChangePersistedHistory(): void
@@ -63,7 +63,7 @@ final class UserChatHistoryTest extends TestCase
         [$history, $pdo] = $this->history();
         $history->addMessage(new UserMessage('Question'));
         $history->addMessage(new AssistantMessage('Answer'));
-        $before = $pdo->query('SELECT display_messages FROM chat_history')->fetchColumn();
+        $before = \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['display_messages'];
         foreach (['', 'request with spaces', "valid\n", str_repeat('a', 129)] as $invalid) {
             try {
                 $history->identifyLastAssistantMessage('assistant-answer', $invalid);
@@ -71,7 +71,7 @@ final class UserChatHistoryTest extends TestCase
             } catch (\InvalidArgumentException $exception) {
                 self::assertSame('Invalid audio request ID', $exception->getMessage());
             }
-            self::assertSame($before, $pdo->query('SELECT display_messages FROM chat_history')->fetchColumn());
+            self::assertSame($before, \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['display_messages']);
         }
     }
 
@@ -149,17 +149,8 @@ final class UserChatHistoryTest extends TestCase
     {
         [, $pdo, $session] = $this->history();
         $assistantMessage = new AssistantMessage('Bienvenue !');
-        $statement = $pdo->prepare(
-            <<<'SQL'
-UPDATE chat_history
-SET messages = :messages
-WHERE thread_id = :thread_id
-SQL
-        );
-        $statement->execute([
-            'messages' => json_encode([$assistantMessage], JSON_THROW_ON_ERROR),
-            'thread_id' => 'thread-1',
-        ]);
+        \App\Test\Support\ChatTurnSqlSchema::seed($pdo, 'user-1', 'thread-1',
+            json_encode([$assistantMessage], JSON_THROW_ON_ERROR), '[]');
 
         $userChatHistory = new UserChatHistory($session, $pdo, threadId: 'thread-1');
         $userChatHistory->addMessage(new UserMessage('Bonjour'));
@@ -187,22 +178,8 @@ SQL
     {
         $pdo = new PDO('sqlite::memory:');
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $pdo->exec(
-            <<<'SQL'
-CREATE TABLE chat_history (
-    stored_messages TEXT DEFAULT NULL,
-    revision INTEGER NOT NULL DEFAULT 0,
-    current_turn_id TEXT DEFAULT NULL,
-    user_id TEXT NOT NULL,
-    thread_id TEXT PRIMARY KEY,
-    messages TEXT NOT NULL,
-    display_messages TEXT NOT NULL DEFAULT '[]',
-    display_messages_count INTEGER NOT NULL DEFAULT 0,
-    title TEXT DEFAULT NULL,
-    summary TEXT DEFAULT NULL
-)
-SQL
-        );
+        require_once __DIR__ . '/../../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($pdo);
 
         $session = $this->createMock(SessionInterface::class);
         $session->method('get')->willReturnMap([
@@ -253,8 +230,7 @@ SQL
             new UserMessage('[OC]Literal user text[/OC]'),
         ];
         $payload = json_encode($messages, JSON_THROW_ON_ERROR);
-        $pdo->prepare('UPDATE chat_history SET messages = ?, display_messages = ?, display_messages_count = 3')
-            ->execute([$payload, $payload]);
+        \App\Test\Support\ChatTurnSqlSchema::seed($pdo, 'user-1', 'thread-1', $payload, $payload);
 
         $history = new UserChatHistory($session, $pdo, threadId: 'thread-1');
 
@@ -271,7 +247,7 @@ SQL
         self::assertSame(3, (int) $pdo->query('SELECT display_messages_count FROM chat_history')->fetchColumn());
         self::assertStringNotContainsString(
             'Previous conversation summary',
-            $pdo->query('SELECT display_messages FROM chat_history')->fetchColumn(),
+            \App\Test\Support\ChatTurnSqlSchema::snapshot($pdo)['display_messages'],
         );
     }
 
@@ -279,30 +255,14 @@ SQL
     {
         $pdo = new PDO('sqlite::memory:');
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $pdo->exec(
-            <<<'SQL'
-CREATE TABLE chat_history (
-    stored_messages TEXT DEFAULT NULL,
-    revision INTEGER NOT NULL DEFAULT 0,
-    current_turn_id TEXT DEFAULT NULL,
-    user_id TEXT NOT NULL,
-    thread_id TEXT PRIMARY KEY,
-    messages TEXT NOT NULL,
-    display_messages TEXT NOT NULL DEFAULT '[]',
-    display_messages_count INTEGER NOT NULL DEFAULT 0,
-    title TEXT DEFAULT NULL,
-    summary TEXT DEFAULT NULL
-)
-SQL
-        );
+        require_once __DIR__ . '/../../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($pdo);
         $statement = $pdo->prepare(
-            'INSERT INTO chat_history (user_id, thread_id, messages, display_messages, display_messages_count, title, summary) VALUES (:user_id, :thread_id, :messages, :display_messages, :display_messages_count, :title, :summary)'
+            'INSERT INTO chat_history (user_id, thread_id, display_messages_count, title, summary) VALUES (:user_id, :thread_id, :display_messages_count, :title, :summary)'
         );
         $statement->execute([
             'user_id' => 'user-1',
             'thread_id' => 'thread-1',
-            'messages' => '[]',
-            'display_messages' => '[]',
             'display_messages_count' => 0,
             'title' => 'Titre de test',
             'summary' => 'Resume de test',
@@ -325,22 +285,8 @@ SQL
     {
         $pdo = new PDO('sqlite::memory:');
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $pdo->exec(
-            <<<'SQL'
-CREATE TABLE chat_history (
-    stored_messages TEXT DEFAULT NULL,
-    revision INTEGER NOT NULL DEFAULT 0,
-    current_turn_id TEXT DEFAULT NULL,
-    user_id TEXT NOT NULL,
-    thread_id TEXT PRIMARY KEY,
-    messages TEXT NOT NULL,
-    display_messages TEXT NOT NULL DEFAULT '[]',
-    display_messages_count INTEGER NOT NULL DEFAULT 0,
-    title TEXT DEFAULT NULL,
-    summary TEXT DEFAULT NULL
-)
-SQL
-        );
+        require_once __DIR__ . '/../../../Support/ChatTurnSqlSchema.php';
+        \App\Test\Support\ChatTurnSqlSchema::history($pdo);
 
         $session = $this->createMock(SessionInterface::class);
         $session->method('get')->willReturnMap([
@@ -348,7 +294,7 @@ SQL
             ['threadId', 'thread-1'],
         ]);
 
-        $pdo->exec("INSERT INTO chat_history (user_id, thread_id, messages) VALUES ('user-1', 'thread-1', '[]')");
+        $pdo->exec("INSERT INTO chat_history (user_id, thread_id) VALUES ('user-1', 'thread-1')");
         return [new UserChatHistory($session, $pdo, threadId: 'thread-1'), $pdo, $session];
     }
 }

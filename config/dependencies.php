@@ -137,11 +137,7 @@ return [
     },
     // Doctrine EntityManager.
     EntityManager::class => static function (Configuration $configuration, Connection $connection): EntityManager {
-        $em = new EntityManager($connection, $configuration);
-        $em->getEventManager()->addEventListener(
-            [Doctrine\ORM\Events::preUpdate], new App\Services\AddonPreferenceGuard(),
-        );
-        return $em;
+        return new EntityManager($connection, $configuration);
     },
     EntityManagerInterface::class => DI\get(EntityManager::class),
     App\Repository\AddonRepository::class => static fn (EntityManagerInterface $em) =>

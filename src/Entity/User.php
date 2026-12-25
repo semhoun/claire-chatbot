@@ -25,8 +25,8 @@ class User
     #[ORM\Column(name: 'email', type: 'string', length: 255, nullable: true)]
     private ?string $email = null;
 
-    #[ORM\Column(name: 'params', type: 'string', nullable: true)]
-    private ?string $params = null;
+    #[ORM\OneToOne(mappedBy: 'account', cascade: ['persist', 'refresh'])]
+    private ?AccountPreference $preference = null;
 
     // BLOB en base; Doctrine recommande un type LOB. On utilise string|null pour simplicité.
     #[ORM\Column(name: 'picture', type: 'blob', nullable: true)]
@@ -38,26 +38,14 @@ class User
     /** @return array<string, mixed>|null */
     public function getParams(): ?array
     {
-        if ($this->params === null) {
-            return null;
-        }
-
-        try {
-            return json_decode($this->params, associative: true, flags: JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return null;
-        }
+        return $this->preference?->getParams() ?: null;
     }
 
     /** @param array<string, mixed>|null $params */
     public function setParams(?array $params): void
     {
-        if ($params === null) {
-            $this->params = null;
-            return;
-        }
-
-        $this->params = json_encode($params, JSON_THROW_ON_ERROR);
+        $this->preference ??= new AccountPreference($this);
+        $this->preference->setParams($params ?? []);
     }
 
     public function getId(): string
