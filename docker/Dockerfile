@@ -26,6 +26,7 @@ WORKDIR /src
 
 COPY package.json package-lock.json tsconfig.json vite.config.ts vite.embed.config.ts ./
 COPY frontend ./frontend
+COPY config/themes/contract.json ./config/themes/contract.json
 
 RUN --mount=type=cache,target=/root/.npm \
     npm ci \
