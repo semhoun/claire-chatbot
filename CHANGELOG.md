@@ -7,6 +7,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-25
+
 ### Added
 - **Administration des addons** : depuis le site principal, les administrateurs peuvent créer, modifier et désactiver les assistants et les workflows ComfyUI. La suppression exige la saisie du slug dans une boîte de dialogue et reste bloquée si un compte, une session Telegram ou la configuration utilise encore l’addon.
 - **Éditeur d’assistants** : les instructions et les messages d’accueil disposent d’un aperçu Markdown. Une liste permet de choisir un thème actif ou de conserver le thème par défaut.
@@ -20,24 +22,34 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ### Changed
 - **Historique des conversations** : Claire enregistre uniquement les messages ajoutés ou modifiés au lieu de réécrire toute la conversation. Le contexte du modèle, l’historique affiché et les archives conservent chacun leur ordre et leur contenu.
 - **Stockage relationnel** : les préférences des comptes, les sessions et les envois Telegram, les paramètres des addons, les destinataires des notifications et les sources de la mémoire sémantique disposent désormais de colonnes ou de tables dédiées.
-- **Mise à niveau de la base** : suspendez les écritures et sauvegardez la base avant de lancer `./console migrations:migrate`. La migration `20261225120000` transfère les données. La suivante (`20261225120001`) vérifie le transfert avant de supprimer les anciennes colonnes JSON. Redémarrez les workers avec la nouvelle version avant de rétablir le trafic.
 - **Thèmes en base** : la migration importe les six thèmes fournis et les thèmes YAML locaux, puis convertit les personnalisations des assistants en thèmes indépendants. Modifier un thème partagé change le rendu de tous ses assistants au prochain chargement. Pour personnaliser un seul assistant, clonez le thème et affectez-lui la copie.
 - **Catalogue en base** : tous les assistants, y compris Claire et Einstein, et les workflows ComfyUI sont désormais modifiables sans redémarrage. Les assistants existants restent polyvalents. `DEFAULT_BRAIN` définit l’assistant par défaut (`claire` si non renseigné).
-- **Mémoire de conversation** : Claire transmet la mémoire longue durée au modèle comme contexte, séparément des consignes système, sans l'ajouter à l'historique des messages.
 - **Environnement Docker** : les images de compilation et d'exécution utilisent FrankenPHP 1.14.2 sur Debian Trixie et suivent les mises à jour correctives de PHP 8.6.
 - **Dépendances** : mise à jour des paquets Composer et npm, notamment Neuron AI, Slim, Symfony, Vue et Vite. Rector cible désormais PHP 8.6 et ses règles de modernisation ont été appliquées au code serveur.
 
 ### Fixed
 - **Choix indisponible** : le chat web, le widget et Telegram demandent de choisir un autre assistant ou workflow sans masquer l’historique. Une demande en attente ne bascule plus vers un autre addon, même si le même slug est recréé.
-- **Historique du chat** : les messages marqués comme internes restent masqués, y compris dans les anciennes conversations, sans dépendre des balises `[OC]`.
-- **Telegram** : les mentions littérales de `[OC]` ne sont plus supprimées des réponses ni des légendes.
 - **Image Docker** : les extensions PHP Redis `6.4.0` et OpenTelemetry `1.5.0` sont compilées directement depuis leurs archives pour éviter l'échec de la construction en l'absence de la commande `pecl`.
 
 ### Migration
 - **PHP 8.6 minimum** : hors Docker, mettez à jour PHP avant de lancer `composer install`. Avec Docker, reconstruisez l'image et recréez les conteneurs applicatifs.
-- **Migration SQL requise** : sauvegardez la base et les anciens fichiers d’addons. Suspendez les nouvelles demandes et laissez finir les travaux en cours, notamment les envois Telegram contenant `[OC]`, dont la reprise pourrait renvoyer des fragments déjà livrés. Exécutez `./console migrations:migrate`, puis déployez ensemble le frontend, le serveur HTTP, le service SSE et les workers.
+- **Migration SQL requise** : suspendez les nouvelles demandes, laissez finir les travaux en cours et arrêtez toutes les écritures. Sauvegardez la base et les anciens fichiers d’addons avant de lancer `./console migrations:migrate`. La migration `20261225120000` transfère les données. La suivante (`20261225120001`) vérifie le transfert avant de supprimer les anciennes colonnes JSON.
+- **Déploiement** : déployez ensemble le frontend, le serveur HTTP et le service SSE. Redémarrez les workers avec la nouvelle version avant de rétablir le trafic.
 - **Fichiers YAML** : les migrations installent six assistants et deux workflows officiels. Les variantes locales ne sont pas importées, même à slug identique. Retirez les montages dédiés aux addons et recréez vos variantes depuis l’administration. Voir la [procédure de bascule](README.md#bascule-vers-les-addons-sql).
 - **OpenID Connect** : renseignez `OPENID_ADMIN_GROUP` avec l’identifiant exact du groupe présent dans l’ID token. Adaptez si nécessaire `OPENID_GROUPS_CLAIM` (par défaut `groups`) et `OPENID_GROUPS_SCOPE`. Sans groupe configuré, l’administration reste désactivée.
+
+## [2.3.1] - 2026-12-18
+
+### Changed
+- **Mémoire de conversation** : Claire transmet la mémoire longue durée au modèle comme contexte, séparément des consignes système, sans l'ajouter à l'historique des messages.
+- **Environnement Docker** : les images de compilation et d'exécution passent à FrankenPHP 1.14.2 sur Debian Trixie et suivent les mises à jour correctives de PHP 8.5 publiées par FrankenPHP.
+
+### Fixed
+- **Historique du chat** : les messages marqués comme internes restent masqués, y compris dans les anciennes conversations, sans dépendre des balises `[OC]`.
+- **Telegram** : les mentions littérales de `[OC]` ne sont plus supprimées des réponses ni des légendes.
+
+### Migration
+- Aucune migration SQL. Avant de mettre à jour les workers, laisser se terminer les envois Telegram en cours : la reprise d'une réponse contenant `[OC]` pourrait renvoyer des fragments déjà livrés.
 
 ## [2.3.0] - 2026-12-02
 
@@ -852,7 +864,9 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ---
 
-[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.3.0...HEAD
+[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.4.0...HEAD
+[2.4.0]: https://github.com/semhoun/claire-chatbot/compare/2.3.1...2.4.0
+[2.3.1]: https://github.com/semhoun/claire-chatbot/compare/2.3.0...2.3.1
 [2.3.0]: https://github.com/semhoun/claire-chatbot/compare/2.2.4...2.3.0
 [2.2.4]: https://github.com/semhoun/claire-chatbot/compare/2.2.3...2.2.4
 [2.2.3]: https://github.com/semhoun/claire-chatbot/compare/2.2.2...2.2.3
