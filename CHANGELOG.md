@@ -7,6 +7,9 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+### Added
+- **Administration des assistants** : l’aperçu de l’avatar se met à jour pendant la saisie. Cliquez dessus pour voir l’image en grand, sans recadrage, avant d’enregistrer.
+
 ### Changed
 - **Choix de l’assistant** : dans le chat, le widget et la mini-application Telegram, la liste affiche uniquement le nom de chaque assistant, sans son type.
 

@@ -45,6 +45,37 @@ async function setup(restore = false) {
 }
 
 describe('instance addon editor', () => {
+  it('enlarges the draft avatar without submitting the editor', async () => {
+    const wrapper = await setup()
+    await wrapper.get('.row').trigger('click')
+    const avatar = 'https://example.test/coach.png'
+    await wrapper.get('input[name=avatar]').setValue(avatar)
+    const dialog = wrapper.get<HTMLDialogElement>('.avatar-dialog')
+    await wrapper.get('.avatar-field button').trigger('click')
+    expect(vi.mocked(dialog.element.showModal).mock.contexts.at(-1)).toBe(dialog.element)
+    expect(dialog.get('img').attributes('src')).toBe(avatar)
+    await dialog.get('button').trigger('click')
+    expect(vi.mocked(dialog.element.close).mock.contexts.at(-1)).toBe(dialog.element)
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('updates the avatar preview after a failed image and when cleared', async () => {
+    const wrapper = await setup()
+    await wrapper.get('.row').trigger('click')
+    const input = wrapper.get('input[name=avatar]')
+    const preview = wrapper.get('.identity .portrait')
+    await input.setValue('https://example.test/missing.png')
+    await preview.get('img').trigger('error')
+    expect(preview.get('img').element.hidden).toBe(true)
+    const avatar = 'data:image/png;base64,iVBORw0KGgo='
+    await input.setValue(avatar)
+    expect(preview.get('img').attributes('src')).toBe(avatar)
+    expect(preview.get('img').element.hidden).toBe(false)
+    await input.setValue('')
+    expect(preview.find('img').exists()).toBe(false)
+    expect(preview.text()).toBe('C')
+  })
+
   it('scopes each thumbnail to its validated theme without extra requests', async () => {
     request.mockResolvedValueOnce(Response.json(catalog)).mockResolvedValueOnce(Response.json({ themes: [
       neon, { ...light, active: false, definition: { tokens: { '--claire-accent': 'url(x)' }, variants: {} } },

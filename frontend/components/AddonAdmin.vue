@@ -40,6 +40,8 @@ const deleteTitles = { brain: 'Supprimer cet assistant ?', workflow: 'Supprimer 
 const dialog = ref<HTMLDialogElement>()
 const deleteDialog = ref<HTMLDialogElement>()
 const discardDialog = ref<HTMLDialogElement>()
+const avatarDialog = ref<HTMLDialogElement>()
+const enlargedAvatar = ref('')
 const closeAfterDiscard = ref(false)
 const catalog = ref<Catalog>()
 const draft = ref<Draft>()
@@ -378,7 +380,17 @@ async function submit(remove = false) {
           </label>
           <template v-if="draft.family === 'brain'">
             <label>Description <textarea v-model="draft.description" name="description" rows="3" /><small>{{ errors.description }}</small></label>
-            <label>Avatar <span>URL ou image en base64</span><input v-model="draft.avatar" name="avatar" placeholder="https://…"><small>{{ errors.avatar }}</small></label>
+            <div class="avatar-field">
+              <span class="portrait">
+                <img v-if="draft.avatar && /^(https?:\/\/|data:image\/)/i.test(draft.avatar)" :key="draft.avatar"
+                  :src="draft.avatar" alt="Aperçu de l’avatar" referrerpolicy="no-referrer"
+                  @error="($event.target as HTMLImageElement).hidden = true">
+                <b aria-hidden="true">{{ (draft.name || draft.slug).slice(0, 1) }}</b>
+                <button type="button" aria-label="Agrandir l’avatar" aria-haspopup="dialog"
+                  @click="enlargedAvatar = draft.avatar; avatarDialog?.showModal()" />
+              </span>
+              <label>Avatar <span>URL ou image en base64</span><input v-model="draft.avatar" name="avatar" placeholder="https://…"><small>{{ errors.avatar }}</small></label>
+            </div>
             <div>
               <label>Thème
                 <select v-model="draft.theme" name="theme">
@@ -462,6 +474,12 @@ async function submit(remove = false) {
         <button class="claire-btn claire-btn--primary" :disabled="blocked"><ClaireIcon name="check" />Enregistrer</button>
       </footer>
     </form>
+    <dialog v-if="draft?.family === 'brain'" ref="avatarDialog" class="confirm-dialog avatar-dialog"
+      aria-label="Avatar agrandi" @click="avatarDialog?.close()" @close="enlargedAvatar = ''">
+      <button type="button" class="icon" aria-label="Fermer l’aperçu"><ClaireIcon name="close" /></button>
+      <img v-if="enlargedAvatar" :src="enlargedAvatar" :alt="`Avatar de ${draft.name || draft.slug}`" referrerpolicy="no-referrer">
+    </dialog>
+
     <dialog v-if="draft" ref="discardDialog" class="confirm-dialog" aria-labelledby="discard-title" aria-describedby="discard-description">
       <div class="discard-content">
         <h3 id="discard-title">Abandonner ce brouillon ?</h3>
@@ -600,6 +618,11 @@ h3 { font-size: 1.05rem; }
 .row strong.active::before { background: var(--claire-success); border-color: var(--claire-success); }
 .portrait, .graph { position: relative; display: grid; place-items: center; width: 42px; height: 42px; color: var(--claire-accent-light); background: var(--claire-surface-active); border-radius: 50%; overflow: hidden; }
 .portrait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.avatar-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.avatar-field img:not([hidden]) + b { display: none; }
+.avatar-field button { display: none; position: absolute; inset: 0; border: 0; background: transparent; cursor: zoom-in; }
+.avatar-field img:not([hidden]) ~ button { display: block; }
+.avatar-field .portrait:focus-within { outline: 2px solid currentColor; outline-offset: 3px; }
 .graph { border-radius: var(--claire-radius-md); }
 input:not([type=checkbox]), select, textarea {
   background: var(--claire-field-background); color: inherit; border: 1px solid var(--claire-border);
@@ -652,6 +675,9 @@ button { cursor: pointer; }
 button:disabled, .switch input:disabled { cursor: not-allowed; opacity: .6; }
 .confirm-dialog { margin: auto; width: min(28rem, 94vw); padding: var(--pad); color: inherit; background: var(--claire-dialog-background); border: 1px solid var(--claire-border); border-radius: var(--claire-radius-md); box-shadow: var(--claire-dialog-shadow); }
 .confirm-dialog::backdrop { background: var(--claire-overlay-drawer); }
+.avatar-dialog { width: min(40rem, 90vw); padding: 8px; cursor: zoom-out; }
+.avatar-dialog .icon { width: 44px; margin-left: auto; }
+.avatar-dialog img { display: block; width: 100%; max-height: 75dvh; object-fit: contain; }
 .confirm-dialog form, .discard-content { display: grid; gap: 16px; }
 .confirm-dialog .actions { justify-content: flex-end; flex-wrap: wrap; }
 .danger { color: var(--claire-danger); border-color: currentColor; background: transparent; }
