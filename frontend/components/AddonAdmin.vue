@@ -65,6 +65,59 @@ const storageKey = `claire-addon-draft:${props.config.baseUrl}`
 const subject = props.config.adminSubject
 let timer: number | undefined
 
+const workflowMirror = ref<HTMLElement>()
+function syncWorkflowScroll(event: Event) {
+  const field = event.target as HTMLTextAreaElement
+  if (workflowMirror.value) workflowMirror.value.scrollTop = field.scrollTop
+}
+
+const workflowTokens = computed(() => {
+  const d = draft.value
+  if (d?.family !== 'workflow') return []
+  return d.workflow.match(/"(?:\\.|[^"\\])*"|\{\{SEED\}\}|[^\s"{}\[\],:]+|\s+|\S/g) ?? []
+})
+
+const highlightedWorkflow = computed(() => {
+  const tokens = workflowTokens.value
+  return tokens.flatMap((text, i) => {
+    const next = tokens[i + 1]?.trim() || tokens[i + 2]
+    const kind = text.startsWith('"') ? (next === ':' ? 'property' : 'string')
+      : /^-?\d/.test(text) ? 'number' : /^(true|false|null)$/.test(text) ? 'literal' : 'punctuation'
+    if (!text.includes('{{')) return [{ text, kind }]
+    return text.split(/(\{\{(?:PROMPT|SEED)\}\})/).map((part, index) => ({
+      text: part, kind: index % 2 ? 'variable' : kind,
+    }))
+  })
+})
+
+const formattedWorkflow = computed(() => {
+  const d = draft.value
+  if (d?.family !== 'workflow' || !d.workflow.trim()) return ''
+  try {
+    JSON.parse(d.workflow.replaceAll('{{SEED}}', '0'))
+  } catch {
+    return null
+  }
+
+  // Only change whitespace: preserve large seeds, key order and template strings verbatim.
+  const tokens = workflowTokens.value.filter(token => token.trim())
+  let depth = 0
+  const newline = () => '\n' + '  '.repeat(Math.min(depth, 64))
+  return tokens.map((token, i) => {
+    if (token === '{') {
+      depth++
+      return tokens[i + 1] === '}' ? '{' : '{' + newline()
+    }
+    if (token === '}') {
+      depth--
+      return tokens[i - 1] === '{' ? '}' : newline() + '}'
+    }
+    if (token === ':') return ': '
+    if (token === ',') return ',' + (tokens[i - 1] === '}' || tokens[i + 2] === ':' ? newline() : ' ')
+    return token
+  }).join('')
+})
+
 function editor(family: Family, addon?: Addon) {
   const d = addon?.definition
   return {
@@ -386,10 +439,19 @@ async function submit(remove = false) {
           <button type="button" class="add" @click="draft.welcomes.push('')"><ClaireIcon name="plus" />Ajouter un accueil</button>
         </section>
         <section v-else>
-          <label>Graphe ComfyUI (format API)
-            <span v-pre>Utilisez <code>{{PROMPT}}</code> dans une chaîne et, si nécessaire, <code>{{SEED}}</code> sans guillemets.</span>
-            <textarea v-model="draft.workflow" name="workflow" rows="14" spellcheck="false" required /><small>{{ errors.workflow }}</small>
-          </label>
+          <div class="actions graph-tools">
+            <label for="workflow-json">Graphe ComfyUI (format API)</label>
+            <button type="button" class="add" :disabled="!formattedWorkflow || formattedWorkflow === draft.workflow"
+              @click="draft.workflow = formattedWorkflow ?? draft.workflow">Formater le JSON</button>
+          </div>
+          <p id="workflow-help" v-pre>Utilisez <code>{{PROMPT}}</code> dans une chaîne et, si nécessaire, <code>{{SEED}}</code> sans guillemets.</p>
+          <div class="workflow-editor">
+            <pre ref="workflowMirror" aria-hidden="true"><span v-for="(token, i) in highlightedWorkflow" :key="i" :class="token.kind">{{ token.text }}</span></pre>
+            <textarea id="workflow-json" v-model="draft.workflow" name="workflow" rows="16" spellcheck="false" required
+              autocapitalize="off" autocorrect="off" @scroll="syncWorkflowScroll"
+              aria-describedby="workflow-help workflow-error" placeholder="Collez le JSON exporté depuis ComfyUI…" />
+          </div>
+          <small id="workflow-error">{{ errors.workflow || (formattedWorkflow === null ? 'JSON incomplet ou invalide.' : '') }}</small>
         </section>
       </fieldset>
       <footer class="actions">
@@ -550,13 +612,34 @@ fieldset { margin: 0; padding: var(--pad); border: 0; gap: var(--pad); grid-temp
 fieldset .add { justify-self: start; }
 label { display: block; min-width: 0; font-size: .875rem; font-weight: 600; }
 label span { color: var(--claire-text-secondary); font-size: .8rem; font-weight: 400; margin-left: 6px; }
-.workflow section:last-child span { display: block; margin: 6px 0 10px; }
+.graph-tools { flex-wrap: wrap; }
+#workflow-help { margin: 6px 0 10px; color: var(--claire-text-secondary); font-size: .8rem; line-height: 1.7; }
+#workflow-help code { background: var(--claire-surface-active); color: var(--claire-accent-light); padding: 2px 4px; border-radius: 4px; }
 input:not([type=checkbox]), select, textarea { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font: 400 1rem/1.45 var(--claire-font); }
 textarea { resize: vertical; }
 #assistant-help { display: block; margin: 6px 0 0; }
 input[readonly] { opacity: .8; background: transparent; }
-code, input[name=slug], textarea[name=workflow] { font-family: var(--claire-font-mono); }
-.workflow textarea { font-size: .9rem; line-height: 1.65; tab-size: 2; }
+code, input[name=slug] { font-family: var(--claire-font-mono); }
+.workflow-editor { position: relative; background: var(--claire-field-background); border-radius: var(--claire-radius-md); }
+.workflow-editor :is(pre, textarea) {
+  box-sizing: border-box; margin: 0; padding: 10px 12px; border: 1px solid var(--claire-border);
+  font: 400 .9rem/1.65 var(--claire-font-mono); font-variant-ligatures: none; tab-size: 2;
+  white-space: pre-wrap; overflow-wrap: break-word; scrollbar-gutter: stable;
+}
+.workflow-editor pre { position: absolute; inset: 0; overflow: hidden; pointer-events: none; border-color: transparent; }
+.workflow-editor pre::after { content: '\200b'; }
+.workflow-editor .property { color: var(--claire-accent-light); }
+.workflow-editor .string { color: var(--claire-success-text); }
+.workflow-editor .punctuation { color: var(--claire-text-secondary); }
+.workflow-editor .literal, .workflow-editor .number { color: var(--claire-warning-text, var(--claire-text-primary)); }
+.workflow-editor .variable { color: var(--claire-text-primary); background: var(--claire-surface-active); text-decoration: underline dotted var(--claire-accent-light); }
+.workflow-editor textarea { position: relative; background: transparent; color: transparent; caret-color: var(--claire-text-primary); }
+.workflow-editor textarea::placeholder { color: var(--claire-text-secondary); }
+.workflow-editor textarea::selection { color: HighlightText; background: Highlight; }
+@media (forced-colors: active) {
+  .workflow-editor pre { display: none; }
+  .workflow-editor textarea { color: CanvasText; }
+}
 .switch { min-height: 44px; cursor: pointer; display: flex; align-items: center; gap: 10px; }
 .switch input { appearance: none; flex: 0 0 38px; margin: 0; padding: 3px; border-radius: 20px; background: var(--claire-surface-muted); border: 1px solid var(--claire-border); cursor: pointer; }
 .switch input::before { content: ''; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--claire-text-secondary); }

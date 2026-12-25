@@ -117,6 +117,44 @@ describe('instance addon editor', () => {
     expect(wrapper.get<HTMLSelectElement>('[name=type]').element.value).toBe('rag')
   })
 
+  it('highlights incomplete workflow templates as plain text and follows scrolling', async () => {
+    const wrapper = await setup()
+    await wrapper.get('[aria-label="Créer un workflow"]').trigger('click')
+    const field = wrapper.get<HTMLTextAreaElement>('[name=workflow]')
+    const source = '{\n  "text" : "<img> {{PROMPT}}", "seed": {{SEED}}, "steps": 20,\n'
+    await field.setValue(source)
+    const mirror = wrapper.get('.workflow-editor pre')
+    expect(mirror.element.textContent).toBe(source)
+    expect(mirror.find('img').exists()).toBe(false)
+    expect(mirror.get('.property').text()).toBe('"text"')
+    expect(mirror.get('.number').text()).toBe('20')
+    expect(mirror.findAll('.variable').map(item => item.text())).toEqual(['{{PROMPT}}', '{{SEED}}'])
+    field.element.scrollTop = 42
+    await field.trigger('scroll')
+    expect(mirror.element.scrollTop).toBe(42)
+  })
+
+  it('formats workflow JSON without changing seeds, prompts or node links', async () => {
+    const wrapper = await setup()
+    await wrapper.get('[aria-label="Créer un workflow"]').trigger('click')
+    const field = wrapper.get<HTMLTextAreaElement>('[name=workflow]')
+    const format = wrapper.get<HTMLButtonElement>('.graph-tools button')
+    await field.setValue('{')
+    expect(format.element.disabled).toBe(true)
+    expect(wrapper.get('#workflow-error').text()).toContain('invalide')
+    await field.setValue('{"7":{"seed":{{SEED}},"fixed":9007199254740993,"text":"a,  {{PROMPT}}","model":["4",0]}}')
+    await format.trigger('click')
+    expect(field.element.value).toBe(`{
+  "7": {
+    "seed": {{SEED}},
+    "fixed": 9007199254740993,
+    "text": "a,  {{PROMPT}}",
+    "model": ["4", 0]
+  }
+}`)
+    expect(format.element.disabled).toBe(true)
+  })
+
   it('sends workflow templates verbatim and shows field errors before explicit retry', async () => {
     const wrapper = await setup()
     await wrapper.findAll('section .actions button')[1].trigger('click')
@@ -127,7 +165,7 @@ describe('instance addon editor', () => {
     request.mockResolvedValueOnce(Response.json({ message: 'Invalide', errors: { workflow: 'Graphe invalide' } }, { status: 422 }))
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(wrapper.get('[name=workflow] + small').text()).toBe('Graphe invalide')
+    expect(wrapper.get('#workflow-error').text()).toBe('Graphe invalide')
     expect(request.mock.calls[2][1]?.method).toBe('POST')
     expect(body()).toEqual({ family: 'workflow', slug: 'graph', active: false, definition: { workflow, label: 'Graph' } })
     await wrapper.get('form').trigger('submit')
