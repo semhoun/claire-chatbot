@@ -28,6 +28,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Dépendances** : mise à jour des paquets Composer et npm, notamment Neuron AI, Slim, Symfony, Vue et Vite. Rector cible désormais PHP 8.6 et ses règles de modernisation ont été appliquées au code serveur.
 
 ### Fixed
+- **Administration** : correction de l’erreur qui empêchait de modifier ou de supprimer un addon ou un thème partagé.
+- **CORS** : le serveur répond désormais aux requêtes de prévalidation `OPTIONS` avec le statut HTTP 204 au lieu de renvoyer une erreur interne.
 - **Choix indisponible** : le chat web, le widget et Telegram demandent de choisir un autre assistant ou workflow sans masquer l’historique. Une demande en attente ne bascule plus vers un autre addon, même si le même slug est recréé.
 - **Image Docker** : les extensions PHP Redis `6.4.0` et OpenTelemetry `1.5.0` sont compilées directement depuis leurs archives pour éviter l'échec de la construction en l'absence de la commande `pecl`.
 

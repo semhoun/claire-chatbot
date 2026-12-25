@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Test\Unit\Controller;
 
 use DomainException;
+use DI\Bridge\Slim\Bridge;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManager;
@@ -13,7 +14,6 @@ use Doctrine\ORM\Tools\SchemaTool;
 use PHPUnit\Framework\TestCase;
 use Slim\Factory\AppFactory;
 use Slim\Psr7\Factory\ServerRequestFactory;
-use Slim\Psr7\Response;
 use App\Controller\ThemeController;
 use App\Entity\Addon;
 use App\Entity\AddonWelcome;
@@ -50,13 +50,14 @@ final class ThemeControllerTest extends TestCase
 
     private function send(int $status, string $method, array $data = [], string $id = ''): ?object
     {
-        $request = (new ServerRequestFactory())->createServerRequest($method, '/admin/themes');
+        $app = Bridge::create();
+        $app->get('/admin/themes', [$this->controller, 'index']);
+        $app->post('/admin/themes', [$this->controller, 'create']);
+        $app->map(['PUT', 'DELETE'], '/admin/themes/{id}', [$this->controller, 'change']);
+        $path = $id === '' ? '/admin/themes' : '/admin/themes/' . $id;
+        $request = (new ServerRequestFactory())->createServerRequest($method, $path);
         $request->getBody()->write(json_encode($data, JSON_THROW_ON_ERROR));
-        $response = match ($method) {
-            'GET' => $this->controller->index($request, new Response()),
-            'POST' => $this->controller->create($request, new Response()),
-            default => $this->controller->change($request, new Response(), ['id' => $id]),
-        };
+        $response = $app->handle($request);
         self::assertSame($status, $response->getStatusCode(), (string) $response->getBody());
         self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
 

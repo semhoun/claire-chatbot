@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Test\Unit\Controller;
 
+use DI\Bridge\Slim\Bridge;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManager;
 use Doctrine\ORM\ORMSetup;
@@ -74,10 +75,12 @@ final class AddonControllerTest extends TestCase
 
     private function send(string $method, array $data, string $id = ''): ResponseInterface
     {
-        $request = (new ServerRequestFactory())->createServerRequest($method, '/admin/addons')->withParsedBody($data);
-        return $method === 'POST'
-            ? $this->controller->create($request, new Response())
-            : $this->controller->change($request, new Response(), ['id' => $id]);
+        $app = Bridge::create();
+        $app->post('/admin/addons', [$this->controller, 'create']);
+        $app->map(['PUT', 'DELETE'], '/admin/addons/{id}', [$this->controller, 'change']);
+        $path = $id === '' ? '/admin/addons' : '/admin/addons/' . $id;
+        $request = (new ServerRequestFactory())->createServerRequest($method, $path)->withParsedBody($data);
+        return $app->handle($request);
     }
 
     public function testCollisionAndOptimisticWrites(): void

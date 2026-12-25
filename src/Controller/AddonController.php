@@ -68,10 +68,9 @@ final readonly class AddonController
         return $this->json($response, $row, 201);
     }
 
-    public function change(Request $request, Response $response, array $args): Response
+    public function change(Request $request, Response $response, string $id): Response
     {
         $data = (array) $request->getParsedBody();
-        $id = $args['id'];
         $row = $this->addons->byId($id);
         if ($row === null || ($data['version'] ?? null) !== $row['version']) {
             return $this->json($response, ['message' => self::CONFLICT], 409);

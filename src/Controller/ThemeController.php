@@ -45,10 +45,10 @@ final readonly class ThemeController
         return $this->json($response, $row, 201);
     }
 
-    public function change(Request $request, Response $response, array $args): Response
+    public function change(Request $request, Response $response, string $id): Response
     {
         $data = $this->input($request);
-        $row = $this->themes->byId($args['id']);
+        $row = $this->themes->byId($id);
         if ($row === null || ($data['version'] ?? null) !== $row['version']) {
             return $this->json($response, ['message' => ThemeRepository::CONFLICT], 409);
         }
