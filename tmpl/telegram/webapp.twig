@@ -824,7 +824,7 @@
         brainSelector.addEventListener('click', () => {
             const options = brains.map(b => ({
                 value: b.slug, avatar: b.avatar,
-                label: `${b.name} · ${b.type === 'rag' ? 'Assistant documentaire' : 'Assistant polyvalent'}`
+                label: b.name
             }));
             openModal('Choisir un assistant', options, currentSettings.brain_avatar, async (value) => {
                 await saveSetting('brain_avatar', value);

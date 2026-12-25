@@ -7,6 +7,9 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+### Changed
+- **Choix de l’assistant** : dans le chat, le widget et la mini-application Telegram, la liste affiche uniquement le nom de chaque assistant, sans son type.
+
 ### Fixed
 - **Appels d’outils** : lorsqu’un outil optionnel est indisponible ou qu’un appel échoue de façon récupérable, Claire peut utiliser les autres outils et poursuivre sa réponse. Le chat et le widget distinguent les échecs des interruptions volontaires, en direct comme dans l’historique ([#5](https://github.com/semhoun/claire-chatbot/issues/5)).
 

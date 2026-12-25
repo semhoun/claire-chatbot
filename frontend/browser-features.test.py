@@ -192,7 +192,7 @@ def run_case(browser, mode, viewport):
     expect(page.get_by_text("Réponse partielle", exact=True)).to_be_visible()
     page.get_by_role("button", name="Préférences" if mode == "embed" else "Ouvrir le menu", exact=True).click()
     selector = page.locator("#claire-brain-selector")
-    expect(selector).to_contain_text("Coach · Assistant polyvalent")
+    expect(selector.locator('option[value="coach"]')).to_have_text("Coach")
     preference = page.get_by_role("switch", name="Mémoire sémantique", exact=True)
     expect(preference).not_to_be_checked()
     preference.click()
@@ -265,7 +265,7 @@ def run_case(browser, mode, viewport):
         assert len(writes) == 1 and writes[0][0] == "PUT" and writes[0][1]["version"] == 2
         assert writes[0][1]["definition"]["type"] == "rag"
         save.click()
-        expect(selector).to_contain_text("Coach · Assistant documentaire")
+        expect(selector.locator('option[value="coach"]')).to_have_text("Coach")
         editor.get_by_role("button", name="Coach coach Assistant documentaire Actif").click()
         expect(assistant_type).to_have_value("rag")
         remove = editor.locator('footer').get_by_role('button', name='Supprimer', exact=True)

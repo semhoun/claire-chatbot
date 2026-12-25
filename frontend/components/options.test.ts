@@ -431,7 +431,7 @@ describe.each<DisplayMode>(['normal', 'embed'])('Vue option flows (%s)', mode =>
     request.mockImplementation((path, init) => path === '/config/brain_avatar'
       ? Promise.resolve(new Response('')) : fallback(path, init))
     expect(wrapper.findAll('#claire-brain-selector option').map(option => option.text())).toEqual([
-      'Claire · Assistant polyvalent', 'Einstein · Assistant documentaire',
+      'Claire', 'Einstein',
     ])
     await wrapper.get('#claire-brain-selector').setValue('einstein')
     await flushPromises()

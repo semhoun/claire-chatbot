@@ -7,7 +7,6 @@ import { BrowserAudio } from '../services/browser-audio'
 import type { AudioDictationMode, ChatMessage, ClaireBootstrap, SseUpdate, Theme } from '../types'
 import ChatMessages from './ChatMessages.vue'
 import ClaireIcon from './ClaireIcon.vue'
-import { assistantTypes } from '../types'
 import HistoryList from './HistoryList.vue'
 import FilesList from './FilesList.vue'
 import RagList from './RagList.vue'
@@ -80,9 +79,6 @@ const refreshingChoices = ref(false)
 const currentBrain = ref(props.config.currentBrain)
 const selectedBrain = computed(() => choices.value.brains.find(brain => brain.slug === currentBrain.value))
 const noAssistants = computed(() => choices.value.brains.length === 0)
-const assistantOptions = computed(() => choices.value.brains.map(brain => ({
-  slug: brain.slug, label: `${brain.name} · ${assistantTypes[brain.type ?? 'agent']}`,
-})))
 const choiceNotice = computed(() => {
   if (refreshFailed.value) return 'Impossible de vérifier les choix disponibles.'
   if (noAssistants.value) return 'Aucun assistant actif pour le moment.'
@@ -1880,7 +1876,7 @@ onBeforeUnmount(() => {
                   <select id="claire-brain-selector" v-model="currentBrain" :disabled="refreshingChoices || noAssistants" @change="changeChoice(true)">
                     <option v-if="noAssistants" disabled :value="currentBrain">Aucun assistant actif</option>
                     <option v-else-if="!selectedBrain" disabled :value="currentBrain">Indisponible : {{ currentBrain }}</option>
-                    <option v-for="brain in assistantOptions" :key="brain.slug" :value="brain.slug">{{ brain.label }}</option>
+                    <option v-for="brain in choices.brains" :key="brain.slug" :value="brain.slug">{{ brain.name }}</option>
                   </select>
                 </label>
                 <label v-if="choices.comfyuiEnabled" class="claire-embed-toolbar__subpanel-section">Workflow
@@ -2007,7 +2003,7 @@ onBeforeUnmount(() => {
             <select id="claire-brain-selector" v-model="currentBrain" :disabled="refreshingChoices || noAssistants" @change="changeChoice(true)">
               <option v-if="noAssistants" disabled :value="currentBrain">Aucun assistant actif</option>
               <option v-else-if="!selectedBrain" disabled :value="currentBrain">Indisponible : {{ currentBrain }}</option>
-              <option v-for="brain in assistantOptions" :key="brain.slug" :value="brain.slug">{{ brain.label }}</option>
+              <option v-for="brain in choices.brains" :key="brain.slug" :value="brain.slug">{{ brain.name }}</option>
             </select>
           </label>
           <label v-if="choices.comfyuiEnabled" class="claire-options-item"><span class="claire-options-item__label">Workflow ComfyUI</span>
