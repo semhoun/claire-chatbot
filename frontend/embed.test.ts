@@ -1393,6 +1393,37 @@ describe('embed public API', () => {
     } finally { wrapper.unmount() }
   })
 
+  it.each(['normal', 'embed'] as const)('distinguishes tool errors from interruptions in %s', async mode => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(
+      new URL(input).pathname === '/auth/resource-token' ? capability() : '0',
+    )))
+    const wrapper = mount(ClaireApp, { props: { config: { ...bootstrap(), mode, baseUrl: 'https://claire.test' } } })
+    const failure = { id: 'a1', name: 'search', inputs: [], running: false, failed: true, result: '<b>Unavailable</b>' }
+    try {
+      await flushPromises()
+      const source = FakeEventSource.instances.at(-1)!
+      source.emit('chat.assistant.start', { messageId: 'a' })
+      source.emit('chat.tool.update', { messageId: 'a', toolsCall: [failure] })
+      await flushPromises()
+      expect(wrapper.get('.claire-toolcall__result').text()).toBe(failure.result)
+      expect(wrapper.find('.claire-tools-failed').exists()).toBe(true)
+      expect(wrapper.find('.claire-tools-interrupted').exists()).toBe(false)
+      expect(wrapper.find('.claire-toolcall__icon--done').exists()).toBe(false)
+      source.emit('chat.assistant.done', { messageId: 'a' })
+      source.emit('chat.snapshot', {
+        responding: false, generationStatus: 'done',
+        messages: [{ ...entry('a', 'Answer'), toolsCall: [failure,
+          { id: 'a2', name: 'search', inputs: [], running: false, interrupted: true, result: null }] }],
+      })
+      await flushPromises()
+      expect(wrapper.find('.claire-tools-failed').exists()).toBe(true)
+      expect(wrapper.find('.claire-tools-interrupted').exists()).toBe(true)
+      expect(wrapper.get('#claire-tool-a1').text()).toContain('Échec de l’outil')
+      expect(wrapper.get('#claire-tool-a2').text()).not.toContain('Échec de l’outil')
+      expect(wrapper.text()).not.toContain('une erreur est survenue')
+    } finally { wrapper.unmount() }
+  })
+
   it.each(['normal', 'embed'] as const)('keeps failed tools terminal and a safe error through snapshots and reconnect in %s', async mode => {
     vi.useFakeTimers()
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => new Response(

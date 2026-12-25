@@ -105,7 +105,7 @@ final class PdfGeneratorServiceTest extends TestCase
             ->with('Diagnostic')->willReturn('<p>Diagnostic</p>');
         $service = new PdfGeneratorService($settings, $filesystem, $manager, $markdown);
         if ($viaTool) {
-            $tool = new PdfGeneratorTool($service, $settings, $session, 'test-thread');
+            $tool = new PdfGeneratorTool($service, $settings, $session, 'test-thread', new \Psr\Log\NullLogger());
             $tool->setInputs(['content' => 'Diagnostic', ...$inputs]);
             $tool->execute();
             $result = json_decode($tool->getResult(), true, flags: JSON_THROW_ON_ERROR);

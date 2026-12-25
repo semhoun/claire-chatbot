@@ -10,7 +10,10 @@ use App\Services\AudioGeneratorService;
 use App\Services\Session\SessionInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use League\Flysystem\Filesystem;
+use NeuronAI\Tools\ToolOutput;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 final class TextToSpeechToolTest extends TestCase
 {
@@ -21,7 +24,33 @@ final class TextToSpeechToolTest extends TestCase
         $audioService->method('voices')->willReturn([
             ['id' => 'voice-1', 'label' => 'Voix française'],
         ]);
-        $textToSpeechTool = new TextToSpeechTool(
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')->with('Speech generation failed', [
+            'exceptionClass' => \RuntimeException::class,
+            'threadId' => 'thread-1',
+        ]);
+        $textToSpeechTool = $this->tool($audioService, $logger);
+        $result = $textToSpeechTool('Bonjour');
+
+        self::assertInstanceOf(ToolOutput::class, $result);
+        self::assertTrue($result->isError());
+        self::assertSame('Speech generation failed.', $result->getText());
+        self::assertSame(['text', 'voice', 'filename'], array_keys($textToSpeechTool->getInputSchema()['properties']));
+    }
+
+    public function testProgrammingErrorsPropagate(): void
+    {
+        $audioService = $this->createStub(AudioServiceInterface::class);
+        $audioService->method('isAvailable')->willThrowException(new \TypeError());
+        $tool = $this->tool($audioService, new NullLogger());
+
+        $this->expectException(\TypeError::class);
+        $tool('Bonjour');
+    }
+
+    private function tool(AudioServiceInterface $audioService, LoggerInterface $logger): TextToSpeechTool
+    {
+        return new TextToSpeechTool(
             new AudioGeneratorService(
                 $audioService,
                 $this->createStub(Filesystem::class),
@@ -30,25 +59,7 @@ final class TextToSpeechToolTest extends TestCase
             $audioService,
             $this->createStub(SessionInterface::class),
             'thread-1',
+            $logger,
         );
-
-        $result = json_decode(
-            $textToSpeechTool('Bonjour'),
-            true,
-            flags: JSON_THROW_ON_ERROR,
-        );
-        $reflectionMethod = new \ReflectionMethod(
-            $textToSpeechTool,
-            'properties',
-        );
-        $properties = $reflectionMethod->invoke($textToSpeechTool);
-        $names = array_map(
-            static fn (object $property): string => $property->getName(),
-            $properties,
-        );
-
-        self::assertSame('error', $result['status']);
-        self::assertStringContainsString('not available', $result['message']);
-        self::assertSame(['text', 'voice', 'filename'], $names);
     }
 }

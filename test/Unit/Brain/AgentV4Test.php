@@ -86,6 +86,7 @@ final class AgentV4Test extends TestCase
             $settings,
             new InMemorySession([]),
             'tool-thread',
+            new NullLogger(),
         ) extends PdfGeneratorTool {
             public \ArrayObject $counter;
 
@@ -164,10 +165,7 @@ final class AgentV4Test extends TestCase
             $result = $message->getToolCalls()[0]->getResult();
             self::assertInstanceOf(ToolOutput::class, $result);
             self::assertTrue($result->isError());
-            self::assertStringContainsString(
-                $url === 'not-a-url' ? 'Invalid URL' : 'SSRF protection',
-                $result->getText(),
-            );
+            self::assertSame('Invalid or unavailable URL.', $result->getText());
             self::assertCount(4, $store->loadAll('url-thread'));
         }
     }

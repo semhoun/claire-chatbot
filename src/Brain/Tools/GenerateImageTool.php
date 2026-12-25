@@ -13,6 +13,7 @@ use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolCall;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
 use Psr\Log\LoggerInterface;
 
@@ -41,17 +42,12 @@ EOT;
 
     public function __invoke(
         string $prompt
-    ): string {
+    ): string|ToolOutput {
+        if (! $this->settings->get('tools.comfyui.enabled')) {
+            return ToolOutput::error('Image generation is not enabled.');
+        }
+
         try {
-            $enabled = $this->settings->get('tools.comfyui.enabled');
-
-            if (! $enabled) {
-                return json_encode([
-                    'status' => 'error',
-                    'message' => 'Image generation is not enabled.',
-                ], JSON_THROW_ON_ERROR);
-            }
-
             $imgId = $this->comfyUIService->generateImage($this->session, $this->threadId, $prompt);
 
             return json_encode([
@@ -59,16 +55,12 @@ EOT;
                 'message' => 'Image generated successfully',
                 'id' => $imgId,
             ], JSON_THROW_ON_ERROR);
-        } catch (\Exception $exception) {
+        } catch (\RuntimeException|\InvalidArgumentException|JsonException $exception) {
             $this->logger->error('Image generation failed', [
-                'exception' => $exception,
-                'prompt' => $prompt,
+                'exceptionClass' => $exception::class,
                 'threadId' => $this->threadId,
             ]);
-            return json_encode([
-                'status' => 'error',
-                'message' => 'Error generating image: ' . $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR);
+            return ToolOutput::error('Image generation failed.');
         }
     }
 

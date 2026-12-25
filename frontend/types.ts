@@ -105,6 +105,7 @@ export interface ToolCall {
   inputs: Array<{ name: string; value: unknown }>
   running: boolean
   interrupted?: boolean
+  failed?: boolean
   result: unknown
 }
 

@@ -15,10 +15,34 @@ use App\Services\SseEventFormatter;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use NeuronAI\Chat\Messages\AssistantMessage;
+use NeuronAI\Chat\Messages\ToolCallMessage;
+use NeuronAI\Chat\Messages\ToolResultMessage;
+use NeuronAI\Tools\ToolCall;
+use NeuronAI\Tools\ToolOutput;
 use PHPUnit\Framework\TestCase;
 
 final class ChatDataRendererTest extends TestCase
 {
+    public function testHistoryDistinguishesToolFailuresFromInterruptions(): void
+    {
+        $calls = [
+            (new ToolCall('search', 'a'))->setResult(ToolOutput::error('Unavailable')),
+            (new ToolCall('search', 'b'))->setResult(ToolOutput::error('CANCELLED: not executed')),
+            (new ToolCall('search', 'c'))->setResult(ToolOutput::text('CANCELLED: quoted text')),
+        ];
+        $history = new MessageFormatter([new ToolCallMessage('', $calls), new ToolResultMessage($calls),
+            new AssistantMessage('Answer')]);
+        $renderer = new ChatDataRenderer(new GeneratedFileProcessor(
+            new Settings([]), $this->createStub(EntityManagerInterface::class),
+        ));
+        $tools = $renderer->messages($history->format(), 'owner')[0]['toolsCall'];
+        self::assertSame(['Unavailable', 'CANCELLED: not executed', 'CANCELLED: quoted text'],
+            array_column($tools, 'result'));
+        self::assertSame([false, false, false], array_column($tools, 'running'));
+        self::assertSame(['a'], array_column(array_filter($tools, fn ($tool) => $tool['failed'] ?? false), 'id'));
+        self::assertSame(['b'], array_column(array_filter($tools, fn ($tool) => $tool['interrupted'] ?? false), 'id'));
+    }
+
     public function testSingleClosingAtUuidIsCanonicalizedBeforeOwnerLookup(): void
     {
         $malformed = '@@GENERATED@@5829b4de-0ffe-45be-9883-c80d5f8d0a69@';

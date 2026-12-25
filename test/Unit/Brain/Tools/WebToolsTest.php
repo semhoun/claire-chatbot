@@ -8,13 +8,17 @@ use App\Brain\Tools\WebSearch;
 use App\Brain\Tools\WebUrlReader;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\InvalidArgumentException;
+use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use NeuronAI\Tools\ToolOutput;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 final class WebToolsTest extends TestCase
 {
@@ -24,36 +28,44 @@ final class WebToolsTest extends TestCase
         $client->expects(self::never())->method('request');
         $tool = new WebUrlReader(client: $client);
 
-        foreach (['not-a-url', 'http://127.0.0.1/', 'http://10.0.0.1/', 'http://192.168.1.1/'] as $url) {
+        foreach ([
+            'not-a-url', 'http://127.0.0.1/', 'http://10.0.0.1/', 'http://192.168.1.1/',
+            'http://localhost/', 'http://[::1]/', 'file:///etc/hosts',
+        ] as $url) {
             $result = $tool($url);
 
             self::assertInstanceOf(ToolOutput::class, $result);
             self::assertTrue($result->isError());
-            self::assertStringContainsString(
-                $url === 'not-a-url' ? 'Invalid URL' : 'SSRF protection',
-                $result->getText(),
-            );
+            self::assertSame('Invalid or unavailable URL.', $result->getText());
         }
     }
 
     public function testHttpAndConnectionFailuresAreRecoverableForBothTools(): void
     {
         foreach ([
-            new Response(404, [], 'Not found'),
-            new Response(503, [], 'Unavailable'),
-            new ConnectException('Connection timed out', new Request('GET', 'https://8.8.8.8/')),
-        ] as $failure) {
+            ClientException::class => new Response(404, [], 'Internal path: /srv/private'),
+            ServerException::class => new Response(503, [], 'token=secret'),
+            ConnectException::class => new ConnectException('Timeout at 10.0.0.1', new Request('GET', 'https://8.8.8.8/')),
+        ] as $exception => $failure) {
             foreach (['reader', 'search'] as $type) {
+                $logger = $this->createMock(LoggerInterface::class);
+                $logger->expects(self::once())->method('warning')->with('Web request failed.', [
+                    'tool' => $type === 'reader' ? 'url_reader' : 'web_search',
+                    'type' => $exception,
+                ]);
                 $client = new Client(['handler' => HandlerStack::create(new MockHandler([$failure]))]);
                 $tool = $type === 'reader'
-                    ? new WebUrlReader(client: $client)
-                    : new WebSearch('https://search.test/', $client);
+                    ? new WebUrlReader(client: $client, logger: $logger)
+                    : new WebSearch('https://search.test/', $client, $logger);
 
                 $result = $tool($type === 'reader' ? 'https://8.8.8.8/' : 'example');
 
                 self::assertInstanceOf(ToolOutput::class, $result);
                 self::assertTrue($result->isError());
-                self::assertStringContainsString('Failed to ', $result->getText());
+                self::assertSame(
+                    $type === 'reader' ? 'Failed to read URL.' : 'Failed to search the web.',
+                    $result->getText(),
+                );
             }
         }
     }
@@ -84,10 +96,10 @@ final class WebToolsTest extends TestCase
     public function testReaderDoesNotHideUnexpectedProgrammingExceptions(): void
     {
         $client = $this->createStub(ClientInterface::class);
-        $client->method('request')->willThrowException(new \LogicException('Programming bug'));
+        $client->method('request')->willThrowException(new InvalidArgumentException('Programming bug'));
         $tool = new WebUrlReader(client: $client);
 
-        $this->expectException(\LogicException::class);
+        $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Programming bug');
         $tool('https://8.8.8.8/');
     }

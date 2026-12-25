@@ -7,6 +7,12 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+### Fixed
+- **Appels d’outils** : lorsqu’un outil optionnel est indisponible ou qu’un appel échoue de façon récupérable, Claire peut utiliser les autres outils et poursuivre sa réponse. Le chat et le widget distinguent les échecs des interruptions volontaires, en direct comme dans l’historique ([#5](https://github.com/semhoun/claire-chatbot/issues/5)).
+
+### Security
+- **Confidentialité** : les outils de Claire ne transmettent plus les messages d’exception bruts au modèle. En cas d’échec de la génération d’une image, les journaux d’erreur ComfyUI n’incluent plus le texte de la demande.
+
 ## [2.4.0] - 2026-12-25
 
 ### Added

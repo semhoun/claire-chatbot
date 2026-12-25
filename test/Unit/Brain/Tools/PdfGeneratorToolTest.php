@@ -8,7 +8,10 @@ use App\Brain\Tools\PdfGeneratorTool;
 use App\Entity\File;
 use App\Services\Session\SessionInterface;
 use App\Services\Settings;
+use NeuronAI\Tools\ToolOutput;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 final class PdfGeneratorToolTest extends TestCase
 {
@@ -18,31 +21,30 @@ final class PdfGeneratorToolTest extends TestCase
         $session = $this->createStub(SessionInterface::class);
         $service = $this->createPdfGeneratorService($settings);
 
-        $tool = new PdfGeneratorTool($service, $settings, $session, 'thread-123');
+        $tool = new PdfGeneratorTool($service, $settings, $session, 'thread-123', new NullLogger());
 
         $result = $tool('Test content');
-        $data = json_decode($result, true, 512, JSON_THROW_ON_ERROR);
-
-        $this->assertSame('error', $data['status']);
-        $this->assertStringContainsString('not enabled', $data['message']);
+        self::assertInstanceOf(ToolOutput::class, $result);
+        self::assertTrue($result->isError());
+        self::assertSame('PDF generation is not enabled.', $result->getText());
     }
 
     public function testInvokeReturnsErrorWhenUserNotFound(): void
     {
         $settings = new Settings(['tools' => ['pdf' => ['enabled' => true, 'defaultFormat' => 'html', 'defaultPageSize' => 'A4']]]);
         $session = $this->createStub(SessionInterface::class);
-        $session->method('get')->willReturnMap([
-            ['threadId', null],
-        ]);
         $service = $this->createPdfGeneratorService($settings);
-
-        $tool = new PdfGeneratorTool($service, $settings, $session, 'thread-123');
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')->with('PDF generation failed', [
+            'exceptionClass' => \RuntimeException::class,
+            'threadId' => 'thread-123',
+        ]);
+        $tool = new PdfGeneratorTool($service, $settings, $session, 'thread-123', $logger);
 
         $result = $tool('Test content');
-        $data = json_decode($result, true, 512, JSON_THROW_ON_ERROR);
-
-        $this->assertSame('error', $data['status']);
-        $this->assertStringContainsString('User not found', $data['message']);
+        self::assertInstanceOf(ToolOutput::class, $result);
+        self::assertTrue($result->isError());
+        self::assertSame('PDF generation failed.', $result->getText());
     }
 
     public function testGeneratedPatternMatchesPdfIds(): void
@@ -61,7 +63,7 @@ final class PdfGeneratorToolTest extends TestCase
         $session = $this->createStub(SessionInterface::class);
         $service = $this->createPdfGeneratorService($settings);
 
-        $tool = new PdfGeneratorTool($service, $settings, $session, 'thread-123');
+        $tool = new PdfGeneratorTool($service, $settings, $session, 'thread-123', new NullLogger());
 
         $reflection = new \ReflectionClass($tool);
         $method = $reflection->getMethod('properties');
@@ -82,6 +84,7 @@ final class PdfGeneratorToolTest extends TestCase
             $settings,
             $this->createStub(SessionInterface::class),
             'thread-123',
+            new NullLogger(),
         );
 
         $description = $pdfGeneratorTool->getDescription();
@@ -123,25 +126,23 @@ final class PdfGeneratorToolTest extends TestCase
             $settings,
             $this->createStub(SessionInterface::class),
             'thread-123',
+            new NullLogger(),
         );
 
-        $result = json_decode(
-            $pdfGeneratorTool('<link rel="stylesheet" href="/private/sensitive.css"><p>Report</p>'),
-            true,
-            512,
-            JSON_THROW_ON_ERROR,
-        );
+        $result = $pdfGeneratorTool('<link rel="stylesheet" href="/private/sensitive.css"><p>Report</p>');
 
-        $this->assertSame('error', $result['status']);
-        $this->assertStringContainsString('Error generating PDF:', $result['message']);
-        $this->assertStringNotContainsString('/private/sensitive.css', $result['message']);
-        $this->assertArrayNotHasKey('id', $result);
+        self::assertInstanceOf(ToolOutput::class, $result);
+        self::assertTrue($result->isError());
+        self::assertSame('PDF generation failed.', $result->getText());
     }
 
     private function createPdfGeneratorService(Settings $settings): \App\Services\PdfGeneratorService
     {
         $filesystem = $this->createStub(\League\Flysystem\Filesystem::class);
         $entityManager = $this->createStub(\Doctrine\ORM\EntityManagerInterface::class);
+        $repository = $this->createStub(\App\Repository\UserRepository::class);
+        $repository->method('getCurrentUser')->willReturn(null);
+        $entityManager->method('getRepository')->willReturn($repository);
         $markdown = $this->createStub(\App\Services\Markdown::class);
 
         return new \App\Services\PdfGeneratorService(

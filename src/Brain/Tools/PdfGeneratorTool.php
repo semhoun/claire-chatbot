@@ -13,7 +13,9 @@ use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolCall;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
+use Psr\Log\LoggerInterface;
 
 class PdfGeneratorTool extends Tool implements MessagePostProcessorInterface
 {
@@ -50,6 +52,7 @@ EOT;
         private readonly Settings $settings,
         private readonly SessionInterface $session,
         private readonly string $threadId,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -74,20 +77,15 @@ EOT;
         ?int $margin_bottom = 15,
         ?int $margin_left = 15,
         ?int $margin_right = 15,
-    ): string {
+    ): string|ToolOutput {
+        if (! $this->settings->get('tools.pdf.enabled')) {
+            return ToolOutput::error('PDF generation is not enabled.');
+        }
+
         // Neuron passes explicit null for omitted optional properties.
         $filename = trim($filename ?? '');
         $filename = $filename !== '' ? $filename : 'document';
         try {
-            $enabled = $this->settings->get('tools.pdf.enabled');
-
-            if (! $enabled) {
-                return json_encode([
-                    'status' => 'error',
-                    'message' => 'PDF generation is not enabled.',
-                ], JSON_THROW_ON_ERROR);
-            }
-
             $pdfId = $this->pdfGeneratorService->generatePdf($this->session, $this->threadId, [
                 'content' => $content,
                 'format' => $format ?? 'html',
@@ -110,11 +108,12 @@ EOT;
                 'id' => $pdfId,
                 'name' => $displayName . '.pdf',
             ], JSON_THROW_ON_ERROR);
-        } catch (\Exception $exception) {
-            return json_encode([
-                'status' => 'error',
-                'message' => 'Error generating PDF: ' . $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR);
+        } catch (\RuntimeException|\Mpdf\MpdfException|JsonException $exception) {
+            $this->logger->error('PDF generation failed', [
+                'exceptionClass' => $exception::class,
+                'threadId' => $this->threadId,
+            ]);
+            return ToolOutput::error('PDF generation failed.');
         }
     }
 

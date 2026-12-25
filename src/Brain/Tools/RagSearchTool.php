@@ -9,9 +9,14 @@ use App\Services\Auth;
 use App\Services\RagServiceInterface;
 use App\Services\Session\SessionInterface;
 use Doctrine\ORM\EntityManagerInterface;
+use JsonException;
+use NeuronAI\Exceptions\HttpException;
+use NeuronAI\Exceptions\ProviderException;
+use NeuronAI\Exceptions\VectorStoreException;
 use NeuronAI\RAG\Document;
 use NeuronAI\RAG\VectorStore\SearchRequest;
 use NeuronAI\Tools\Tool;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
 use Psr\Log\LoggerInterface;
 
@@ -35,15 +40,12 @@ EOT;
     ) {
     }
 
-    public function __invoke(string $query): string
+    public function __invoke(string $query): string|ToolOutput
     {
         try {
             $user = $this->currentUser();
             if (! $user instanceof \App\Entity\User) {
-                return json_encode([
-                    'status' => 'error',
-                    'message' => 'No authenticated user.',
-                ], JSON_THROW_ON_ERROR);
+                return ToolOutput::error('No authenticated user.');
             }
 
             $documents = $this->ragService->listForUser($user);
@@ -77,16 +79,12 @@ EOT;
                 'status' => 'success',
                 'results' => $excerpts,
             ], JSON_THROW_ON_ERROR);
-        } catch (\Exception $exception) {
+        } catch (\RuntimeException|HttpException|ProviderException|VectorStoreException|JsonException $exception) {
             $this->logger->error('RAG search failed', [
-                'exception' => $exception,
-                'query' => $query,
+                'exceptionClass' => $exception::class,
             ]);
 
-            return json_encode([
-                'status' => 'error',
-                'message' => 'RAG search failed: ' . $exception->getMessage(),
-            ], JSON_THROW_ON_ERROR);
+            return ToolOutput::error('RAG search failed.');
         }
     }
 

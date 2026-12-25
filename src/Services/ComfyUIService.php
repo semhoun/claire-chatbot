@@ -51,20 +51,12 @@ final readonly class ComfyUIService
 
             return $this->saveImage($session, $threadId, $imageData, $prompt, $slug);
         } catch (GuzzleException $e) {
-            $this->logger->error('ComfyUI API error', [
-                'exception' => $e,
-                'prompt' => $prompt,
-            ]);
             throw new RuntimeException(
                 'ComfyUI API error: ' . $e->getMessage(),
                 (int) $e->getCode(),
                 $e
             );
         } catch (FilesystemException $e) {
-            $this->logger->error('Failed to save generated image', [
-                'exception' => $e,
-                'prompt' => $prompt,
-            ]);
             throw new RuntimeException(
                 'Failed to save generated image: ' . $e->getMessage(),
                 (int) $e->getCode(),

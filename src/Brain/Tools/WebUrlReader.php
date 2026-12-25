@@ -7,14 +7,15 @@ namespace App\Brain\Tools;
 use App\Services\Markdown;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
-use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
-use NeuronAI\Exceptions\ToolException;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 class WebUrlReader extends Tool
 {
@@ -27,26 +28,23 @@ class WebUrlReader extends Tool
     public function __construct(
         private readonly string $maxContentLength = '20000',
         private readonly ?ClientInterface $client = null,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
     public function __invoke(string $url): string|ToolOutput
     {
-        if (! \filter_var($url, \FILTER_VALIDATE_URL)) {
-            return ToolOutput::error('Invalid URL.');
-        }
-
-        try {
-            $this->validateUrlForSsrf($url);
-        } catch (ToolException $exception) {
-            return ToolOutput::error($exception->getMessage());
+        if (! filter_var($url, FILTER_VALIDATE_URL) || ! $this->isAllowedUrl($url)) {
+            return ToolOutput::error('Invalid or unavailable URL.');
         }
 
         try {
             $client = $this->client ?? new Client(['timeout' => 15]);
             $response = $client->request('GET', $url);
-        } catch (GuzzleException $exception) {
-            return ToolOutput::error('Failed to read URL: ' . $exception->getMessage());
+        } catch (TransferException $exception) {
+            $this->logger->warning('Web request failed.', ['tool' => $this->name, 'type' => $exception::class]);
+
+            return ToolOutput::error('Failed to read URL.');
         }
 
         $html = (string) $response->getBody();
@@ -223,34 +221,26 @@ class WebUrlReader extends Tool
         }
     }
 
-    private function validateUrlForSsrf(string $url): void
+    private function isAllowedUrl(string $url): bool
     {
         $host = parse_url($url, PHP_URL_HOST);
-        if ($host === null || $host === false) {
-            throw new ToolException('Invalid URL host.');
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        if (! is_string($host) || ! in_array($scheme, ['http', 'https'], true)) {
+            return false;
         }
 
-        // 1. Check if the host itself is an IP and if it's private
-        if (filter_var($host, FILTER_VALIDATE_IP)) {
-            if (! filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
-                throw new ToolException('SSRF protection: Private or reserved IP range is not allowed.');
-            }
-
-            return;
-        }
-
-        // 2. Resolve the host to get its IP addresses
-        $ips = gethostbynamel($host);
+        $host = trim($host, '[]');
+        $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : gethostbynamel($host);
         if ($ips === false || $ips === []) {
-            // If resolution fails, we'll let Guzzle try, but it will likely fail too.
-            // Or we could be strict and throw an error.
-            return;
+            // Let the HTTP client handle DNS failures and IPv6-only hosts.
+            return true;
         }
-
         foreach ($ips as $ip) {
-            if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
-                throw new ToolException(sprintf('SSRF protection: Host "%s" resolves to a private or reserved IP "%s".', $host, $ip));
+            if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE)) {
+                return false;
             }
         }
+
+        return true;
     }
 }

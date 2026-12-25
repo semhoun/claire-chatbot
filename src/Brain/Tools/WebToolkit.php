@@ -6,14 +6,18 @@ namespace App\Brain\Tools;
 
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\Toolkits\AbstractToolkit;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
- * @method static static make(string $searxngUrl)
+ * @method static static make(string $searxngUrl, LoggerInterface $logger = new NullLogger())
  */
 class WebToolkit extends AbstractToolkit
 {
-    public function __construct(private readonly string $searxngUrl)
-    {
+    public function __construct(
+        private readonly string $searxngUrl,
+        private readonly LoggerInterface $logger = new NullLogger(),
+    ) {
     }
 
     /**
@@ -21,13 +25,9 @@ class WebToolkit extends AbstractToolkit
      */
     public function provide(): array
     {
-        $tools = [
-            new WebUrlReader(),
+        return [
+            new WebUrlReader(logger: $this->logger),
+            new WebSearch($this->searxngUrl, logger: $this->logger),
         ];
-        if (is_string($this->searxngUrl)) {
-            $tools[] = new WebSearch($this->searxngUrl);
-        }
-
-        return $tools;
     }
 }

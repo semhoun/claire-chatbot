@@ -8,6 +8,7 @@ use App\Brain\Agent;
 use App\Brain\RagBrain;
 use App\Services\AddonUnavailable;
 use App\Services\QueuedAddons;
+use App\Brain\ChatHistory\MessageFormatter;
 use App\Brain\ChatHistory\UserChatHistory;
 use App\Brain\Summary;
 use App\Renderer\ChatDataRenderer;
@@ -615,23 +616,8 @@ final class NewMessageJob implements QueueDoer
 
     private function processToolChunk(ToolCallChunk|ToolResultChunk $chunk): void
     {
-        $tool = $chunk->tool;
-        $id = $tool->getCallId();
-        $toolData = [
-            'id' => $id,
-            'name' => $tool->getName(),
-            'inputs' => [],
-            'running' => $chunk instanceof ToolCallChunk,
-            'result' => $chunk instanceof ToolResultChunk ? $tool->getResult() : null,
-        ];
-        foreach ($tool->getInputs() as $name => $val) {
-            $toolData['inputs'][] = [
-                'name' => $name,
-                'value' => $val,
-            ];
-        }
-
-        $this->toolsCall[$id] = $toolData;
+        $toolData = MessageFormatter::formatTool($chunk->tool, $chunk instanceof ToolResultChunk);
+        $this->toolsCall[$toolData['id']] = $toolData;
 
         $this->publish('chat.tool.update', [
             'threadId' => $this->threadId,

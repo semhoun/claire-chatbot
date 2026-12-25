@@ -6,11 +6,13 @@ namespace App\Brain\Tools;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
-use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\TransferException;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 class WebSearch extends Tool
 {
@@ -27,6 +29,7 @@ EOT;
     public function __construct(
         private readonly string $searxngUrl,
         private readonly ?ClientInterface $client = null,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
@@ -53,8 +56,10 @@ EOT;
             $response = $client->request('GET', $this->searxngUrl, [
                 'query' => $queryParams,
             ]);
-        } catch (GuzzleException $exception) {
-            return ToolOutput::error('Failed to search the web: ' . $exception->getMessage());
+        } catch (TransferException $exception) {
+            $this->logger->warning('Web request failed.', ['tool' => $this->name, 'type' => $exception::class]);
+
+            return ToolOutput::error('Failed to search the web.');
         }
 
         return $response->getBody()->getContents();

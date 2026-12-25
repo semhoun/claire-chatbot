@@ -31,6 +31,7 @@ use NeuronAI\Chat\Messages\Stream\Chunks\TextChunk;
 use NeuronAI\Chat\Messages\Stream\Chunks\ToolCallChunk;
 use NeuronAI\Chat\Messages\Stream\Chunks\ToolResultChunk;
 use NeuronAI\Tools\ToolCall;
+use NeuronAI\Tools\ToolOutput;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
@@ -851,7 +852,7 @@ final class NewMessageJobTest extends TestCase
                     yield new TextChunk('tool-round-' . $index, $text);
                     $tool = ToolCall::make('search', 'call-' . $index);
                     yield new ToolCallChunk('tool-round-' . $index, $tool);
-                    $tool->setResult('Result');
+                    $tool->setResult($index === 0 ? ToolOutput::error('Unavailable') : ToolOutput::text('Result'));
                     yield new ToolResultChunk($tool);
                 }
                 yield new TextChunk('provider-id', $finalText);
@@ -867,7 +868,12 @@ final class NewMessageJobTest extends TestCase
             self::assertSame('First. Second. ' . $finalText, $updates[array_key_last($updates)]['payload']['message']);
             $tools = array_values(array_filter($events,
                 static fn (array $event): bool => $event['event'] === 'chat.tool.update'));
-            self::assertCount(2, $tools[array_key_last($tools)]['payload']['toolsCall']);
+            $calls = $tools[array_key_last($tools)]['payload']['toolsCall'];
+            self::assertSame(['Unavailable', 'Result'], array_column($calls, 'result'));
+            self::assertTrue($calls[0]['failed']);
+            self::assertFalse($calls[0]['running']);
+            self::assertArrayNotHasKey('interrupted', $calls[0]);
+            self::assertArrayNotHasKey('failed', $calls[1]);
         }
     }
 

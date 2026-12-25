@@ -10,11 +10,13 @@ use App\Services\Session\SessionInterface;
 use JsonException;
 use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use NeuronAI\Chat\Messages\Message;
+use NeuronAI\Exceptions\HttpException;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolCall;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
-use Throwable;
+use Psr\Log\LoggerInterface;
 
 class TextToSpeechTool extends Tool implements MessagePostProcessorInterface
 {
@@ -26,6 +28,7 @@ class TextToSpeechTool extends Tool implements MessagePostProcessorInterface
         AudioServiceInterface $audioService,
         private readonly SessionInterface $session,
         private readonly string $threadId,
+        private readonly LoggerInterface $logger,
     ) {
         $voices = implode(', ', array_map(
             static fn (array $voice): string => sprintf(
@@ -48,7 +51,7 @@ EOT;
         string $text,
         ?string $voice = null,
         ?string $filename = null,
-    ): string {
+    ): string|ToolOutput {
         try {
             $fileId = $this->audioGeneratorService->generate(
                 $this->session,
@@ -64,11 +67,12 @@ EOT;
                 'id' => $fileId,
                 'name' => ($filename ?? 'synthese-vocale') . '.mp3',
             ], JSON_THROW_ON_ERROR);
-        } catch (Throwable $throwable) {
-            return json_encode([
-                'status' => 'error',
-                'message' => 'Error generating speech: ' . $throwable->getMessage(),
-            ], JSON_THROW_ON_ERROR);
+        } catch (\RuntimeException|\InvalidArgumentException|\LengthException|HttpException|JsonException $exception) {
+            $this->logger->error('Speech generation failed', [
+                'exceptionClass' => $exception::class,
+                'threadId' => $this->threadId,
+            ]);
+            return ToolOutput::error('Speech generation failed.');
         }
     }
 

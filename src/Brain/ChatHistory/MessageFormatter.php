@@ -9,6 +9,7 @@ use NeuronAI\Chat\Messages\ToolCallMessage;
 use NeuronAI\Chat\Messages\ToolResultMessage;
 use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Tools\ToolCall;
+use NeuronAI\Tools\ToolOutput;
 
 final class MessageFormatter
 {
@@ -130,21 +131,21 @@ final class MessageFormatter
                 }
 
                 // On a pas trouvé de réponse donc c'est un tool encore en cours d'éxécution
-                $tools[] = $this->formatTool($toolCall, false);
+                $tools[] = self::formatTool($toolCall, false);
             }
 
             return $tools;
         }
 
         foreach ($message->getToolCalls() as $toolCall) {
-            $tools[] = $this->formatTool($toolCall, $message instanceof ToolResultMessage);
+            $tools[] = self::formatTool($toolCall, true);
         }
 
         return $tools;
     }
 
     /** @return array<string, mixed> */
-    private function formatTool(ToolCall $toolCall, bool $isResult): array
+    public static function formatTool(ToolCall $toolCall, bool $isResult): array
     {
         $toolData = [
             'id' => $toolCall->getCallId(),
@@ -163,10 +164,10 @@ final class MessageFormatter
 
         if ($isResult) {
             $result = $toolCall->getResult();
-            $toolData['result'] = $result instanceof \NeuronAI\Tools\ToolOutput ? $result->getText() : $result;
-            if ($result instanceof \NeuronAI\Tools\ToolOutput && $result->isError()
-                && str_starts_with($result->getText(), 'CANCELLED:')) {
-                $toolData['interrupted'] = true;
+            $toolData['result'] = $result instanceof ToolOutput ? $result->getText() : $result;
+            if ($result instanceof ToolOutput && $result->isError()) {
+                $status = str_starts_with($toolData['result'], 'CANCELLED:') ? 'interrupted' : 'failed';
+                $toolData[$status] = true;
             }
         }
 
