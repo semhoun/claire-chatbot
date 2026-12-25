@@ -13,7 +13,7 @@ use App\Services\Audio\AudioServiceInterface;
 use App\Services\ComfyUIWorkflowRegistry;
 use App\Services\Session\SessionInterface;
 use App\Services\Settings;
-use App\Services\ThemeRegistry;
+use App\Test\Support\FixtureThemes;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -21,6 +21,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\Psr7\Factory\ResponseFactory;
+
+require_once __DIR__ . '/../../Support/FixtureThemes.php';
 
 #[AllowMockObjectsWithoutExpectations]
 final class ConfigControllerTest extends TestCase
@@ -68,7 +70,7 @@ final class ConfigControllerTest extends TestCase
 
         $this->controller = new ConfigController(
             $this->entityManager,
-            new BrainRegistry($settings, $container, new ThemeRegistry($settings),
+            new BrainRegistry($settings, $container, FixtureThemes::registry(),
                 $this->createStub(\App\Repository\AddonRepository::class)),
             new ComfyUIWorkflowRegistry($settings, $this->createStub(\App\Repository\AddonRepository::class)),
             $settings,
@@ -178,7 +180,7 @@ final class ConfigControllerTest extends TestCase
             'tools' => ['comfyui' => ['enabled' => false]]]);
         $addons = $this->createStub(\App\Repository\AddonRepository::class);
         return [new ConfigController($this->entityManager,
-            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings), $addons),
+            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), FixtureThemes::registry(), $addons),
             new ComfyUIWorkflowRegistry($settings, $addons), $settings, $this->createStub(AudioServiceInterface::class)), $sql];
     }
 

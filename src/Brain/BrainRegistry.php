@@ -25,8 +25,13 @@ readonly class BrainRegistry
     public function list(): array
     {
         $out = [];
-        foreach ($this->addons->active('brain') as $slug => $row) {
-            $out[] = ['slug' => $slug] + $this->metadata($row['definition']);
+        $rows = $this->addons->active('brain');
+        $themes = $this->themeRegistry->resolveMany(array_map(
+            static fn (array $row): mixed => $row['definition']['theme'] ?? BrainAvatar::THEME,
+            $rows,
+        ));
+        foreach ($rows as $slug => $row) {
+            $out[] = ['slug' => $slug] + $this->metadata($row['definition'], $themes[$slug]);
         }
 
         return $out;
@@ -59,7 +64,8 @@ readonly class BrainRegistry
     /** @return array{name:string, description:string, avatar:string, type:string, theme:array} */
     public function getMeta(string $slug, ?string $instanceId = null): array
     {
-        return $this->metadata($this->resolve($slug, $instanceId));
+        $definition = $this->resolve($slug, $instanceId);
+        return $this->metadata($definition, $this->themeRegistry->resolve($definition['theme'] ?? BrainAvatar::THEME));
     }
 
     /** @return array<string, mixed> */
@@ -73,14 +79,14 @@ readonly class BrainRegistry
         return $row['definition'];
     }
 
-    private function metadata(array $definition): array
+    private function metadata(array $definition, array $theme): array
     {
         return [
             'name' => $definition['name'],
             'description' => $definition['description'] ?? '',
             'avatar' => $definition['avatar'] ?? '',
             'type' => $definition['type'] ?? 'agent',
-            'theme' => $this->themeRegistry->resolve($definition['theme'] ?? BrainAvatar::THEME),
+            'theme' => $theme,
         ];
     }
 }

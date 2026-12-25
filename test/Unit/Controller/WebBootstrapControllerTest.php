@@ -19,7 +19,7 @@ use App\Services\FrontendConfigFactory;
 use App\Services\Queue\QueueDispatcherInterface;
 use App\Services\Session\InMemorySession;
 use App\Services\Settings;
-use App\Services\ThemeRegistry;
+use App\Test\Support\FixtureThemes;
 use Doctrine\ORM\EntityManagerInterface;
 use NeuronAI\HttpClient\HttpClientInterface;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -28,7 +28,8 @@ use Psr\Container\ContainerInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 use stdClass;
-use Symfony\Component\Yaml\Yaml;
+
+require_once __DIR__ . '/../../Support/FixtureThemes.php';
 
 final class WebBootstrapControllerTest extends TestCase
 {
@@ -53,53 +54,26 @@ final class WebBootstrapControllerTest extends TestCase
         array $variants,
         bool $catalogExists = true,
     ): void {
-        $path = sys_get_temp_dir() . '/claire-bootstrap-themes-' . bin2hex(random_bytes(8));
-        mkdir($path);
-        try {
-            if ($catalogExists) {
-                file_put_contents($path . '/contract.json', json_encode([
-                    'tokens' => ['--claire-accent'],
-                    'variants' => ['controls' => ['solid']],
-                ], JSON_THROW_ON_ERROR));
-                file_put_contents($path . '/cyberpunk.yaml', Yaml::dump([
-                    'tokens' => $tokens, 'variants' => $variants,
-                ]));
-            }
-            $settings = new Settings([
-                'themes' => ['path' => $catalogExists ? $path : $path . '/missing'],
-                'tools' => ['comfyui' => ['enabled' => false]],
-                'files' => ['upload' => ['acceptedExt' => '.txt']],
-                'session' => [
-                    'defaultParams' => ['brain_avatar' => 'test'],
-                    'refresh_before_expire' => 120,
-                    'refresh_min_interval' => 30,
-                ],
-            ]);
-            $addons = $this->addons();
-            $registry = new BrainRegistry(
-                $settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings), $addons,
-            );
-            $factory = new FrontendConfigFactory(
-                $registry, new ComfyUIWorkflowRegistry($settings, $addons),
-                $settings, $this->createStub(AudioServiceInterface::class),
-            );
-            $payload = $factory->create(new InMemorySession(['brain_avatar' => 'test']), 'normal', 'thread', 'tab');
-            $json = json_encode($payload, JSON_THROW_ON_ERROR);
-            $data = json_decode($json, flags: JSON_THROW_ON_ERROR);
-            foreach ([$data->brainInfo->theme, $data->brains[0]->theme] as $theme) {
-                self::assertSame('cyberpunk', $theme->preset);
-                self::assertInstanceOf(stdClass::class, $theme->tokens);
-                self::assertInstanceOf(stdClass::class, $theme->variants);
-                self::assertSame($tokens, (array) $theme->tokens);
-                self::assertSame($variants, (array) $theme->variants);
-            }
-            self::assertSame($tokens, $registry->getMeta('test')['theme']['tokens']);
-            self::assertSame($variants, $registry->getMeta('test')['theme']['variants']);
-        } finally {
-            foreach (glob($path . '/*') ?: [] as $file) {
-                unlink($file);
-            }
-            rmdir($path);
+        $settings = new Settings([
+            'tools' => ['comfyui' => ['enabled' => false]],
+            'files' => ['upload' => ['acceptedExt' => '.txt']],
+            'session' => ['refresh_before_expire' => 120, 'refresh_min_interval' => 30],
+        ]);
+        $addons = $this->addons();
+        $themes = FixtureThemes::registry($catalogExists ? ['cyberpunk' => compact('tokens', 'variants')] : []);
+        $registry = new BrainRegistry($settings, $this->createStub(ContainerInterface::class), $themes, $addons);
+        $factory = new FrontendConfigFactory(
+            $registry, new ComfyUIWorkflowRegistry($settings, $addons),
+            $settings, $this->createStub(AudioServiceInterface::class),
+        );
+        $payload = $factory->create(new InMemorySession(['brain_avatar' => 'test']), 'normal', 'thread', 'tab');
+        $data = json_decode(json_encode($payload, JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR);
+        foreach ([$data->brainInfo->theme, $data->brains[0]->theme] as $theme) {
+            self::assertSame('cyberpunk', $theme->preset);
+            self::assertInstanceOf(stdClass::class, $theme->tokens);
+            self::assertInstanceOf(stdClass::class, $theme->variants);
+            self::assertSame($tokens, (array) $theme->tokens);
+            self::assertSame($variants, (array) $theme->variants);
         }
     }
 
@@ -118,7 +92,7 @@ final class WebBootstrapControllerTest extends TestCase
         ]);
         $addons = $this->addons();
         $factory = new FrontendConfigFactory(
-            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings), $addons),
+            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), FixtureThemes::registry(), $addons),
             new ComfyUIWorkflowRegistry($settings, $addons), $settings, $this->createStub(AudioServiceInterface::class),
         );
         $session = new InMemorySession(['brain_avatar' => 'claire-gf', 'comfyui_workflow' => 'legacy']);
@@ -163,7 +137,7 @@ final class WebBootstrapControllerTest extends TestCase
         ]);
         $addons = $this->addons();
         $factory = new FrontendConfigFactory(
-            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings), $addons),
+            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), FixtureThemes::registry(), $addons),
             new ComfyUIWorkflowRegistry($settings, $addons),
             $settings,
             new MistralAudioService($settings, $this->createStub(HttpClientInterface::class)),
@@ -207,7 +181,7 @@ final class WebBootstrapControllerTest extends TestCase
         ]);
         $addons = $this->addons();
         $factory = new FrontendConfigFactory(
-            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings), $addons),
+            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), FixtureThemes::registry(), $addons),
             new ComfyUIWorkflowRegistry($settings, $addons), $settings, $this->createStub(AudioServiceInterface::class),
         );
         $repository = $this->createMock(ChatHistoryRepository::class);

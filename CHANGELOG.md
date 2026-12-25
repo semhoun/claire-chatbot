@@ -9,12 +9,16 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Added
 - **Administration des addons** : depuis le site principal, les administrateurs peuvent créer, modifier et désactiver les assistants et les workflows ComfyUI. La suppression exige la saisie du slug dans une boîte de dialogue et reste bloquée si un compte, une session Telegram ou la configuration utilise encore l’addon.
-- **Éditeur d’assistants** : les instructions et les messages d’accueil disposent d’un aperçu Markdown. Une liste permet de choisir le thème sans perdre les personnalisations avancées.
+- **Éditeur d’assistants** : les instructions et les messages d’accueil disposent d’un aperçu Markdown. Une liste permet de choisir un thème actif ou de conserver le thème par défaut.
+- **Thèmes partagés** : les administrateurs peuvent comparer les miniatures du catalogue et voir quels assistants utilisent chaque thème. L’éditeur permet de régler les couleurs, les dégradés et les variantes dans un formulaire ou en JSON, avec un aperçu interactif du chat et du widget.
+- **Clonage des addons** : depuis le catalogue, les administrateurs peuvent créer une copie inactive d’un assistant, d’un workflow ComfyUI ou d’un thème. Un assistant cloné conserve la référence au thème partagé.
+- **Brouillons** : après réauthentification, le même administrateur peut retrouver sa saisie dans le même onglet pendant 30 minutes. En cas de conflit, une boîte de dialogue demande confirmation avant d’abandonner les modifications.
 - **Assistant documentaire** : ce mode recherche automatiquement les passages pertinents dans les documents actifs de l’utilisateur. Le mode **Assistant polyvalent** choisit ses outils selon la demande.
 - **Accès administrateur** : le site vérifie le groupe OpenID Connect au chargement et tente une vérification silencieuse après restauration de session ou expiration du droit. L’accès est limité à 15 minutes par preuve. Les traces OpenTelemetry indiquent le motif de la décision sans exposer les groupes ni les jetons.
 - **Connexion au chat** : dans le navigateur et la PWA, Claire distingue les problèmes de connexion des erreurs du serveur et propose de réessayer si le chargement échoue. Si la réception d'un message reste incertaine après 10 secondes, Claire vérifie la connexion sans interrompre l'envoi ni renvoyer le message.
 
 ### Changed
+- **Thèmes en base** : la migration importe les six thèmes fournis et les thèmes YAML locaux, puis convertit les personnalisations des assistants en thèmes indépendants. Modifier un thème partagé change le rendu de tous ses assistants au prochain chargement. Pour personnaliser un seul assistant, clonez le thème et affectez-lui la copie.
 - **Catalogue en base** : tous les assistants, y compris Claire et Einstein, et les workflows ComfyUI sont désormais modifiables sans redémarrage. Les assistants existants restent polyvalents. `DEFAULT_BRAIN` définit l’assistant par défaut (`claire` si non renseigné).
 - **Mémoire de conversation** : Claire transmet la mémoire longue durée au modèle comme contexte, séparément des consignes système, sans l'ajouter à l'historique des messages.
 - **Environnement Docker** : les images de compilation et d'exécution utilisent FrankenPHP 1.14.2 sur Debian Trixie et suivent les mises à jour correctives de PHP 8.6.

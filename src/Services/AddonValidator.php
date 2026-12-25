@@ -63,8 +63,8 @@ final readonly class AddonValidator
             || ! array_all($welcomes, fn (mixed $message): bool => $this->text($message, 8192))) {
             $errors['welcomes'] = 'Indiquez au plus 50 messages non vides de 8 192 caractères maximum chacun.';
         }
-        if (array_key_exists('theme', $definition) && ! $this->theme($definition['theme'])) {
-            $errors['theme'] = 'Vérifiez le préréglage, les variables CSS et les variantes du thème.';
+        if (array_key_exists('theme', $definition) && ! $this->themes->accepts($definition['theme'])) {
+            $errors['theme'] = 'Choisissez un thème actif ou omettez le champ.';
         }
         return $errors;
     }
@@ -73,20 +73,6 @@ final readonly class AddonValidator
     {
         return is_string($value) && mb_strlen($value) <= $max && preg_match('/\S/u', $value) === 1
             && ! str_contains($value, "\0");
-    }
-
-    private function theme(mixed $theme): bool
-    {
-        if (! $this->themes->accepts($theme)) {
-            return false;
-        }
-        foreach ($theme['tokens'] ?? [] as $value) {
-            if (! $this->text($value, 1024)
-                || preg_match('~[{};<>\\\\@]|/\*|(?:url|image-set|expression)\s*\(~i', $value)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private function avatar(mixed $value): bool

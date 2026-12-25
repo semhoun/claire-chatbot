@@ -105,6 +105,13 @@ def run_case(browser, mode, viewport):
             assert mode == "normal" and request.method == "POST" and request.headers.get("x-claire-auth")
             config.update(admin=True, adminExpiresAt=deadline - 3000)
             route.fulfill(status=204)
+        elif path == '/image/icon-192.png':
+            route.fulfill(path=ROOT / 'public/image/icon-192.png')
+        elif path == "/admin/themes":
+            route.fulfill(json={"themes": [
+                {"id": slug, "slug": slug, "active": True, "version": 1, "usages": [],
+                 "definition": {"tokens": {"--claire-accent": "#008899"}, "variants": {}}}
+                for slug in ("cyberpunk", "neon")]})
         elif path == "/admin/addons":
             assert mode == "normal" and request.method == "GET"
             route.fulfill(json={"addons": addons, "themes": ["cyberpunk", "neon"]})
@@ -211,16 +218,31 @@ def run_case(browser, mode, viewport):
         create_workflow = editor.get_by_role("button", name="Créer un workflow")
         expect(create_workflow).to_be_visible()
         assert editor.evaluate("el => el.scrollWidth <= el.clientWidth")
+        thumbnail = editor.locator('.theme-thumb').first
+        expect(thumbnail).to_be_visible()
+        assert thumbnail.evaluate('el => el.offsetHeight < el.offsetWidth && el.scrollWidth <= el.clientWidth')
         page.screenshot(path=str(ARTIFACTS / f"catalog-{viewport['width']}.png"))
+        editor.get_by_role("button", name="Modifier neon").click()
+        preview = editor.locator(".theme-preview-frame")
+        for view in ("Chat", "Widget"):
+            editor.get_by_role("button", name=view, exact=True).click()
+            sent = preview.locator('[data-group="sent"]')
+            expect(sent).to_be_visible()
+            assert editor.evaluate('el => el.scrollWidth <= el.clientWidth')
+            page.screenshot(path=str(ARTIFACTS / f"theme-{view}-{viewport['width']}.png"))
+            sent.click()
+            expect(editor.locator(":focus")).to_contain_text("Messages envoyés")
+        cancel = editor.get_by_role("button", name="Annuler", exact=True)
+        cancel.click()
         create_workflow.click()
         expect(editor.locator('[name=workflow]')).to_be_visible()
         assert editor.evaluate("el => el.scrollWidth <= el.clientWidth")
-        editor.get_by_text("Annuler").click()
+        cancel.click()
         editor.get_by_role("button", name="Créer un assistant").click()
         assistant_type = editor.locator('[name=type]')
         expect(assistant_type).to_have_value("agent")
         expect(editor).to_contain_text("Choisit les outils")
-        editor.get_by_text("Annuler").click()
+        cancel.click()
         editor.get_by_role("button", name="Coach coach Assistant polyvalent Actif").click()
         assistant_type.select_option("rag")
         expect(editor).to_contain_text("documents actifs de l’utilisateur")

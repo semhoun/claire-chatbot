@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace App\Test\Unit\Services;
 
 use App\Services\AddonValidator;
-use App\Services\Settings;
-use App\Services\ThemeRegistry;
+use App\Test\Support\FixtureThemes;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/../../Support/FixtureThemes.php';
 
 final class AddonValidatorTest extends TestCase
 {
@@ -18,10 +19,10 @@ final class AddonValidatorTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->validator = new AddonValidator(new ThemeRegistry(new Settings([])));
+        $this->validator = new AddonValidator(FixtureThemes::registry(['light' => ['tokens' => [], 'variants' => []]]));
     }
 
-    public function testBrainSupportsPresetsAndContractOverrides(): void
+    public function testBrainSupportsOnlyActiveSlugsAndOmission(): void
     {
         self::assertSame([], $this->validator->errors('brain', self::BRAIN));
         self::assertSame([], $this->validator->errors('brain', self::BRAIN + [
@@ -32,11 +33,6 @@ final class AddonValidatorTest extends TestCase
             'name' => str_repeat('é', 120),
             'avatar' => 'https://example.org/avatar.png',
             'welcomes' => ["Bonjour !\n" . str_repeat('a', 4000)],
-            'theme' => [
-                'preset' => 'energy',
-                'tokens' => ['--claire-accent' => 'rgb(1 2 3)'],
-                'variants' => ['controls' => 'soft', 'effects' => 'glow'],
-            ],
         ] + self::BRAIN));
     }
 
@@ -75,6 +71,8 @@ final class AddonValidatorTest extends TestCase
         yield ['avatar', 'data:image/png;base64,SGVsbG8='];
         yield ['avatar', 'data:image/svg+xml,<svg onload="alert(1)"></svg>'];
         yield ['avatar', 'https://example.org/' . str_repeat('a', 1048576)];
+        yield ['theme', null];
+        yield ['theme', ['preset' => 'light']];
         yield ['theme', ['preset' => ['energy']]];
         yield ['theme', ['css' => 'body {}']];
         yield ['theme', ['tokens' => false]];

@@ -1,32 +1,59 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { SessionClient } from '../services/session-client'
 import { assistantTypes, type AssistantType, type ClaireBootstrap } from '../types'
 import ClaireIcon from './ClaireIcon.vue'
 import MarkdownField from './MarkdownField.vue'
+import ThemeEditor from './ThemeEditor.vue'
+import { validateTheme, type ThemeDefinition, type ThemeDraft } from './themeEditor'
 
 type Family = 'brain' | 'workflow'
-interface Addon {
+interface Metadata {
   id: string
   version: number
-  family: Family
   slug: string
   active: boolean
+}
+interface Addon extends Metadata {
+  family: Family
   definition: {
     type?: AssistantType
-    name?: string; description?: string; avatar?: string; theme?: string | object
+    name?: string; description?: string; avatar?: string; theme?: string
     welcomes?: string[]; instruction?: string; label?: string; workflow?: string
   }
 }
-interface Catalog { addons: Addon[]; themes: string[] }
+interface Theme extends Metadata {
+  definition: ThemeDefinition
+  usages: { slug: string; active: boolean; default: boolean }[]
+}
+interface Catalog { addons: Addon[]; themes: string[]; shared: Theme[] }
+type Draft = ReturnType<typeof editor> | (Partial<Pick<Metadata, 'id' | 'version'>> & {
+  family: 'theme'; slug: string; active: boolean; theme: ThemeDraft
+})
 
 const props = defineProps<{ config: ClaireBootstrap; client: Pick<SessionClient, 'request'> }>()
 const emit = defineEmits<{ changed: [] }>()
 const families = { brain: 'Assistants', workflow: 'Workflows ComfyUI' }
+const titles = { brain: 'Assistant', workflow: 'Workflow ComfyUI', theme: 'Thème partagé' }
+const createTitles = { brain: 'Nouvel assistant', workflow: 'Nouveau workflow', theme: 'Nouveau thème' }
+const deleteTitles = { brain: 'Supprimer cet assistant ?', workflow: 'Supprimer ce workflow ?', theme: 'Supprimer ce thème ?' }
 const dialog = ref<HTMLDialogElement>()
 const deleteDialog = ref<HTMLDialogElement>()
+const discardDialog = ref<HTMLDialogElement>()
+const closeAfterDiscard = ref(false)
 const catalog = ref<Catalog>()
-const draft = ref<ReturnType<typeof editor>>()
+const draft = ref<Draft>()
+const conflict = ref(false)
+const currentTheme = computed(() => catalog.value?.shared.find(item => item.id === draft.value?.id))
+const protectedTheme = computed(() => draft.value?.family === 'theme' && !!draft.value.id &&
+  (!currentTheme.value || draft.value.slug === 'cyberpunk' || currentTheme.value.usages.length > 0))
+const blocked = computed(() => {
+  const d = draft.value
+  if (!d || conflict.value || expired.value || busy.value || !catalog.value) return true
+  if (d.family === 'theme') return !!d.theme.error || (protectedTheme.value && !d.active && !!currentTheme.value)
+  return d.family === 'brain' && (d.confirmTheme || (!!d.theme && !catalog.value.themes.includes(d.theme)))
+})
+let initial = ''
 const confirmation = ref('')
 const busy = ref(false)
 const notice = ref('')
@@ -40,42 +67,90 @@ let timer: number | undefined
 
 function editor(family: Family, addon?: Addon) {
   const d = addon?.definition
-  const { preset = '', ...overrides } = typeof d?.theme === 'object'
-    ? d.theme as { preset?: string; tokens?: object; variants?: object } : { preset: d?.theme }
   return {
     family, id: addon?.id, version: addon?.version, slug: addon?.slug ?? '', active: addon?.active ?? false,
     type: d?.type ?? 'agent', name: d?.name ?? '', description: d?.description ?? '', avatar: d?.avatar ?? '',
-    theme: preset, customTheme: typeof d?.theme === 'object',
-    overrides: Object.keys(overrides).length ? JSON.stringify(overrides, null, 2) : '',
+    theme: d?.theme ?? '', confirmTheme: false,
     welcomes: [...(d?.welcomes ?? [])], instruction: d?.instruction ?? '',
     label: d?.label ?? '', workflow: d?.workflow ?? '',
   }
 }
 
 function reset() {
+  conflict.value = false
   errors.value = {}
   failure.value = notice.value = ''
 }
 
-function edit(family: Family, addon?: Addon) {
+function copySlug(slug: string, siblings: Metadata[]) {
+  const taken = new Set(siblings.map(item => item.slug))
+  for (let i = 1; ; i++) {
+    const suffix = i === 1 ? '-copie' : `-copie-${i}`
+    const candidate = slug.slice(0, 64 - suffix.length) + suffix
+    if (!taken.has(candidate)) return candidate
+  }
+}
+
+function editTheme(item?: Theme, clone = false) {
+  const themes = catalog.value!.shared
+  const source = item ?? themes.find(t => t.slug === 'cyberpunk')
+  if (!source || validateTheme(source.definition)) {
+    failure.value = 'Définition du thème indisponible ou invalide.'
+    return
+  }
+  const raw = JSON.stringify(source.definition, null, 2)
+  edit({
+    family: 'theme', slug: item?.slug ?? '', active: item?.active ?? false, id: item?.id, version: item?.version,
+    theme: { mode: 'form', raw, error: '', definition: JSON.parse(raw) },
+  }, clone)
+}
+
+function edit(value: Draft, clone = false) {
   reset()
   confirmation.value = ''
-  draft.value = editor(family, addon)
+  if (clone) {
+    const { shared, addons } = catalog.value!
+    value.slug = copySlug(value.slug, value.family === 'theme' ? shared : addons.filter(a => a.family === value.family))
+    value.id = value.version = undefined
+    value.active = false
+  }
+  initial = JSON.stringify(value)
+  draft.value = value
   void nextTick(() => {
     if (!dialog.value) return
     dialog.value.scrollTop = 0
-    dialog.value.querySelector<HTMLInputElement>('input:not([readonly])')?.focus({ preventScroll: true })
+    dialog.value.querySelector<HTMLInputElement>('.identity input:not([readonly]):not(:disabled), .identity input[name=slug]')?.focus({ preventScroll: true })
   })
 }
 
 function open() {
   dialog.value?.showModal()
-  if (!busy.value && !draft.value) void load()
-  else if (!busy.value && draft.value?.family === 'brain' && !catalog.value) void request('GET')
+  if (!busy.value) void refresh()
 }
 defineExpose({ open })
 
+function leave(close = false) {
+  if (busy.value) return
+  if (draft.value && (conflict.value || initial !== JSON.stringify(draft.value))) {
+    closeAfterDiscard.value = close
+    discardDialog.value?.showModal()
+    return
+  }
+  finishLeaving(close)
+}
+
+function finishLeaving(close: boolean) {
+  discardDialog.value?.close()
+  if (!close && conflict.value) { void refresh(true); return }
+  draft.value = undefined
+  reset()
+  if (dialog.value) dialog.value.scrollTop = 0
+  if (close) dialog.value?.close()
+  else if (!catalog.value) void refresh()
+}
+
 function expire() {
+  if (discardDialog.value?.open) discardDialog.value.close()
   if (deleteDialog.value?.open) deleteDialog.value.close()
   expired.value = true
   catalog.value = undefined
@@ -95,6 +170,36 @@ function reauthorize(event: MouseEvent) {
   }
 }
 
+function restore(value: Draft & { customTheme?: boolean; overrides?: string }): Draft | undefined {
+  if (value.family === 'theme') {
+    const { theme, slug, active, id, version } = value
+    if (!theme || !['form', 'json'].includes(theme.mode) || typeof theme.raw !== 'string' ||
+        typeof slug !== 'string' || typeof active !== 'boolean' || validateTheme(theme.definition) ||
+        (id !== undefined && (!id || typeof id !== 'string' || !Number.isInteger(version)))) return
+    try {
+      const parsed = JSON.parse(theme.raw)
+      theme.error = validateTheme(parsed)
+      if (!theme.error) theme.definition = parsed
+    } catch { theme.error = 'JSON invalide.' }
+    return { family: 'theme', theme, slug, active, id, version }
+  }
+  if (!['brain', 'workflow'].includes(value.family) || !Array.isArray(value.welcomes)) return
+  const { customTheme, overrides, ...fields } = value
+  const restored = { ...editor(value.family), ...fields }
+  if (value.family === 'brain') {
+    let theme: unknown = restored.theme
+    if (typeof theme === 'string' && theme.trim().startsWith('{')) {
+      try { theme = JSON.parse(theme) } catch { theme = null }
+    }
+    if (customTheme || overrides?.trim() || typeof theme !== 'string') {
+      restored.confirmTheme = true
+      if (theme && typeof theme === 'object' && 'preset' in theme) theme = theme.preset
+      restored.theme = typeof theme === 'string' ? theme : ''
+    }
+  }
+  return restored
+}
+
 onMounted(() => {
   if (!expired.value) timer = window.setTimeout(expire, deadline - Date.now())
   try {
@@ -102,14 +207,11 @@ onMounted(() => {
     if (!raw) return
     sessionStorage.removeItem(storageKey)
     const saved = JSON.parse(raw)
-    if (expired.value || !subject || saved?.subject !== subject || !(Date.now() - saved.saved < 1800000)) return
+    const age = Date.now() - saved?.saved
+    if (expired.value || !subject || saved?.subject !== subject || !(age >= 0 && age < 1800000)) return
     if (saved.draft) {
-      if (!['brain', 'workflow'].includes(saved.draft.family) || !Array.isArray(saved.draft.welcomes)) return
-      if (saved.draft.theme?.trim().startsWith('{')) {
-        const { preset, ...overrides } = JSON.parse(saved.draft.theme)
-        Object.assign(saved.draft, { theme: preset ?? '', customTheme: true, overrides: JSON.stringify(overrides, null, 2) })
-      }
-      draft.value = { ...editor(saved.draft.family), ...saved.draft }
+      draft.value = restore(saved.draft)
+      if (!draft.value) return
       notice.value = 'Brouillon restauré. Vérifiez vos modifications avant de les enregistrer.'
     }
     open()
@@ -117,22 +219,24 @@ onMounted(() => {
 })
 onBeforeUnmount(() => window.clearTimeout(timer))
 
-async function request(method: string, id?: string, body?: object) {
+async function request(resource: 'themes' | 'addons', method = 'GET', id?: string, body?: object) {
   if (expired.value || Date.now() >= deadline) { expire(); return }
   busy.value = true
   try {
-    const response = await props.client.request(`/admin/addons${id ? `/${encodeURIComponent(id)}` : ''}`, {
+    const response = await props.client.request(`/admin/${resource}${id ? `/${encodeURIComponent(id)}` : ''}`, {
       method, cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
     if ([401, 403].includes(response.status)) { expire(); return }
-    if (response.ok) {
-      if (method === 'GET' && !expired.value) catalog.value = await response.json()
-      return true
-    }
+    if (response.ok) return method === 'GET' ? await response.json() : true
     const result = await response.json()
     failure.value = result.message || `Erreur ${response.status}`
     errors.value = result.errors ?? {}
+    if (id && response.status === 409) {
+      if (resource === 'themes' && currentTheme.value && result.usages?.length) {
+        currentTheme.value.usages = result.usages
+      } else conflict.value = true
+    }
   } catch {
     failure.value = method === 'GET' ? 'Chargement impossible.' : 'Résultat inconnu. Vérifiez la liste avant de réessayer.'
   } finally {
@@ -141,56 +245,63 @@ async function request(method: string, id?: string, body?: object) {
   }
 }
 
-async function load() {
-  reset()
-  draft.value = catalog.value = undefined
-  confirmation.value = ''
+async function refresh(discard = false) {
+  failure.value = ''
+  catalog.value = undefined
+  const addons = await request('addons')
+  if (!addons) return
+  const themes = await request('themes')
+  if (!themes || expired.value) return
+  catalog.value = { addons: addons.addons, themes: addons.themes, shared: themes.themes }
+  if (discard) {
+    reset()
+    draft.value = undefined
+  }
   if (dialog.value) dialog.value.scrollTop = 0
-  await request('GET')
 }
 
 async function submit(remove = false) {
-  if (busy.value || !draft.value) return
+  const d = draft.value
+  if (!d || busy.value || expired.value || conflict.value || !catalog.value) return
+  if (!remove && blocked.value) return
   reset()
-  const { family, slug, active, id, version, name, description, avatar, welcomes, instruction, label, workflow } = draft.value
+  const { family, slug, active, id, version } = d
   let body: object
   if (remove) {
-    if (!id || confirmation.value !== slug) return
+    if (!id || protectedTheme.value || confirmation.value !== slug) return
     deleteDialog.value?.close()
     body = { version, confirm: slug }
   } else {
-    let theme: string | object = draft.value.theme.trim()
-    if (family === 'brain' && (draft.value.overrides.trim() || draft.value.customTheme)) {
-      try {
-        const overrides = JSON.parse(draft.value.overrides.trim() || '{}')
-        if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides) || 'preset' in overrides) {
-          errors.value.theme = 'Utilisez la liste pour le thème et un objet pour les personnalisations.'
-          return
-        }
-        if (theme || Object.keys(overrides).length) theme = { ...overrides, ...(theme ? { preset: theme } : {}) }
-      } catch { errors.value.theme = 'Objet JSON invalide.'; return }
+    let definition: object
+    if (d.family === 'theme') {
+      definition = d.theme.definition
+      failure.value = validateTheme(definition)
+      if (failure.value) return
+    } else {
+      const { type, name, description, avatar, welcomes, instruction, theme, label, workflow } = d
+      definition = family === 'brain'
+        ? { type, name, description, avatar, welcomes, instruction, theme: theme || undefined }
+        : { label, workflow }
     }
-    const definition = family === 'brain'
-      ? { type: draft.value.type, name, description, avatar, welcomes, instruction, theme: theme || undefined }
-      : { label, workflow }
-    body = id ? { version, active, definition } : { family, slug, active, definition }
+    body = id ? { version, active, definition } : { family: family === 'theme' ? undefined : family, slug, active, definition }
   }
-  if (await request(remove ? 'DELETE' : id ? 'PUT' : 'POST', id, body)) {
+  if (await request(family === 'theme' ? 'themes' : 'addons', remove ? 'DELETE' : id ? 'PUT' : 'POST', id, body)) {
     emit('changed')
-    await load()
+    draft.value = undefined
+    await refresh()
     notice.value = `${slug} : ${remove ? 'suppression effectuée' : 'modifications enregistrées'}.`
   }
 }
 </script>
 
 <template>
-  <dialog v-if="config.admin === true || config.adminExpiresAt" ref="dialog" class="addon-admin" aria-labelledby="addon-title" @keydown.stop>
+  <dialog v-if="config.admin === true || config.adminExpiresAt" ref="dialog" class="addon-admin" :class="{ wide: draft?.family === 'theme' }" aria-labelledby="addon-title" @keydown.stop @cancel.self.prevent="leave(true)">
     <header>
       <div>
-        <p class="context">{{ !draft ? 'Administration' : draft.family === 'brain' ? 'Assistant' : 'Workflow ComfyUI' }}</p>
-        <h2 id="addon-title">{{ !draft ? 'Addons de l’instance' : draft.id ? draft.slug : draft.family === 'brain' ? 'Nouvel assistant' : 'Nouveau workflow' }}</h2>
+        <p class="context">{{ draft ? titles[draft.family] : 'Administration' }}</p>
+        <h2 id="addon-title">{{ !draft ? 'Addons de l’instance' : draft.id ? draft.slug : createTitles[draft.family] }}</h2>
       </div>
-      <button class="icon" aria-label="Fermer l’administration" @click="dialog?.close()"><ClaireIcon name="close" /></button>
+      <button class="icon" aria-label="Fermer l’administration" :disabled="busy" @click="leave(true)"><ClaireIcon name="close" /></button>
     </header>
     <div v-if="expired" role="alert">
       Accès administrateur expiré. <a :href="`${config.baseUrl}/auth/sso?reauth=1`" @click="reauthorize">Se reconnecter via SSO</a>
@@ -198,6 +309,8 @@ async function submit(remove = false) {
     </div>
     <div v-if="failure" role="alert" tabindex="-1">{{ failure }}
       <p v-for="(error, field) in errors" :key="field">{{ field }} : {{ error }}</p>
+      <p v-if="conflict">Copiez vos modifications avant de recharger la liste. Votre brouillon ne sera pas enregistré.</p>
+      <button v-if="!catalog && draft && !conflict && !expired" class="add" @click="refresh()">Réessayer</button>
     </div>
     <p v-if="notice || busy" role="status">{{ busy ? 'Opération en cours…' : notice }}</p>
     <form v-if="draft" @submit.prevent="submit()">
@@ -205,8 +318,11 @@ async function submit(remove = false) {
         <section class="identity">
           <h3 v-if="draft.family === 'brain'">Profil</h3>
           <label v-if="draft.family === 'brain'">Nom <input v-model="draft.name" name="name" required><small>{{ errors.name }}</small></label>
-          <label v-else>Libellé <input v-model="draft.label" name="label" required><small>{{ errors.label }}</small></label>
-          <label>Slug <span>{{ draft.id ? 'Non modifiable' : 'Identifiant unique' }}</span><input v-model="draft.slug" name="slug" :readonly="!!draft.id" :placeholder="draft.family === 'brain' ? 'mon-assistant' : 'mon-workflow'" required><small>{{ errors.slug }}</small></label>
+          <label v-else-if="draft.family === 'workflow'">Libellé <input v-model="draft.label" name="label" required><small>{{ errors.label }}</small></label>
+          <label>Slug <span>{{ draft.id ? 'Non modifiable' : 'Identifiant unique' }}</span>
+            <input v-model="draft.slug" name="slug" :readonly="!!draft.id" :placeholder="draft.family === 'brain' ? 'mon-assistant' : draft.family === 'theme' ? 'mon-theme' : 'mon-workflow'" autocapitalize="none" required>
+            <small>{{ errors.slug }}</small>
+          </label>
           <template v-if="draft.family === 'brain'">
             <label>Description <textarea v-model="draft.description" name="description" rows="3" /><small>{{ errors.description }}</small></label>
             <label>Avatar <span>URL ou image en base64</span><input v-model="draft.avatar" name="avatar" placeholder="https://…"><small>{{ errors.avatar }}</small></label>
@@ -218,16 +334,38 @@ async function submit(remove = false) {
                   <option v-for="preset in catalog?.themes" :key="preset" :value="preset">{{ preset }}</option>
                 </select>
               </label>
-              <details class="custom-theme" :open="!!errors.theme || undefined">
-                <summary>Personnalisation avancée{{ draft.overrides ? ' (active)' : '' }}</summary>
-                <label>Variables et variantes (JSON)<textarea v-model="draft.overrides" name="overrides" rows="5" spellcheck="false" /></label>
-              </details>
+              <div v-if="draft.confirmTheme" role="alert" class="info">
+                Les réglages personnalisés de cet ancien brouillon sont obsolètes et ne seront pas enregistrés.
+                <button type="button" class="add" @click="draft.confirmTheme = false">Confirmer le thème choisi</button>
+              </div>
               <small>{{ errors.theme }}</small>
             </div>
           </template>
-          <label class="switch"><input v-model="draft.active" type="checkbox"> Actif pour toute l’instance</label>
+          <label class="switch"><input v-model="draft.active" type="checkbox" :disabled="protectedTheme && draft.active"> Actif pour toute l’instance</label>
         </section>
-        <section v-if="draft.family === 'brain'">
+        <template v-if="draft.family === 'theme'">
+          <div class="info">
+            <p v-if="!draft.id">Aucun assistant affecté. Activez le thème pour le proposer dans la liste des assistants.</p>
+            <template v-else-if="currentTheme">
+              <p v-if="!currentTheme.usages.length">Aucun assistant affecté.</p>
+              <template v-else>
+                <strong>Assistants concernés au prochain chargement</strong>
+                <ul>
+                  <li v-for="usage in currentTheme.usages" :key="usage.slug">
+                    <code>{{ usage.slug }}</code> · {{ usage.active ? 'actif' : 'inactif' }} · {{ usage.default ? 'par défaut' : 'choix explicite' }}
+                  </li>
+                </ul>
+              </template>
+              <p v-if="draft.slug === 'cyberpunk'">Le thème par défaut doit rester actif et ne peut pas être supprimé.</p>
+              <p v-else-if="protectedTheme">Réaffectez ces assistants avant de désactiver ou supprimer ce thème.</p>
+              <p v-if="protectedTheme && !draft.active">Cochez « Actif pour toute l’instance » pour enregistrer vos modifications.</p>
+              <p>Pour créer une variante, clonez le thème depuis la liste avant de le modifier.</p>
+            </template>
+            <p v-else-if="!busy">Thème indisponible.</p>
+          </div>
+          <ThemeEditor v-model="draft.theme" :slug="draft.slug" />
+        </template>
+        <section v-else-if="draft.family === 'brain'">
           <h3>Conversation</h3>
           <label>Type d’assistant
             <select v-model="draft.type" name="type" required aria-describedby="assistant-help">
@@ -255,16 +393,26 @@ async function submit(remove = false) {
         </section>
       </fieldset>
       <footer class="actions">
-        <button v-if="draft.id && !expired" type="button" class="claire-btn danger" :disabled="busy" aria-haspopup="dialog" @click="confirmation = ''; deleteDialog?.showModal()">
+        <button v-if="draft.id && !expired" type="button" class="claire-btn danger" :disabled="busy || conflict || protectedTheme || !catalog" aria-haspopup="dialog" @click="confirmation = ''; deleteDialog?.showModal()">
           <ClaireIcon name="delete" />Supprimer
         </button>
-        <button class="claire-btn claire-btn--secondary" type="button" :disabled="busy" @click="load">Annuler</button>
-        <button class="claire-btn claire-btn--primary" :disabled="expired || busy"><ClaireIcon name="check" />Enregistrer</button>
+        <button class="claire-btn claire-btn--secondary" type="button" :disabled="busy" @click="leave()">{{ conflict ? 'Recharger' : 'Annuler' }}</button>
+        <button class="claire-btn claire-btn--primary" :disabled="blocked"><ClaireIcon name="check" />Enregistrer</button>
       </footer>
     </form>
-    <dialog v-if="draft?.id && !expired" ref="deleteDialog" class="delete-dialog" aria-labelledby="delete-title">
+    <dialog v-if="draft" ref="discardDialog" class="confirm-dialog" aria-labelledby="discard-title" aria-describedby="discard-description">
+      <div class="discard-content">
+        <h3 id="discard-title">Abandonner ce brouillon ?</h3>
+        <p id="discard-description">Les modifications non enregistrées seront perdues.</p>
+        <div class="actions">
+          <button type="button" class="claire-btn claire-btn--secondary" autofocus @click="discardDialog?.close()">Continuer la modification</button>
+          <button type="button" class="claire-btn danger" @click="finishLeaving(closeAfterDiscard)">{{ conflict && !closeAfterDiscard ? 'Abandonner et recharger' : 'Abandonner' }}</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog v-if="draft?.id && !expired" ref="deleteDialog" class="confirm-dialog delete-dialog" aria-labelledby="delete-title">
       <form @submit.prevent="submit(true)">
-        <h3 id="delete-title">{{ draft.family === 'brain' ? 'Supprimer cet assistant ?' : 'Supprimer ce workflow ?' }}</h3>
+        <h3 id="delete-title">{{ deleteTitles[draft.family] }}</h3>
         <p>Cette suppression est définitive pour toute l’instance.</p>
         <label>Pour confirmer, saisissez <code>{{ draft.slug }}</code>
           <input v-model="confirmation" name="confirm" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus required>
@@ -278,10 +426,11 @@ async function submit(remove = false) {
     <div v-if="catalog && !draft && !expired" class="catalog">
       <section v-for="(title, family) in families" :key="family">
         <div class="actions"><h3>{{ title }}</h3>
-          <button class="add" :aria-label="family === 'brain' ? 'Créer un assistant' : 'Créer un workflow'" @click="edit(family)"><ClaireIcon name="plus" />Créer</button>
+          <button class="add" :aria-label="family === 'brain' ? 'Créer un assistant' : 'Créer un workflow'" @click="edit(editor(family))"><ClaireIcon name="plus" />Créer</button>
         </div>
         <div class="entries">
-          <button v-for="addon in catalog.addons.filter(item => item.family === family)" :key="addon.id" class="row" @click="edit(family, addon)">
+          <div v-for="addon in catalog.addons.filter(item => item.family === family)" :key="addon.id" class="entry">
+          <button class="row" @click="edit(editor(family, addon))">
             <span v-if="family === 'brain'" class="portrait" aria-hidden="true">
               {{ (addon.definition.name || addon.slug).slice(0, 1) }}
               <img v-if="addon.definition.avatar" :src="addon.definition.avatar" alt="" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).hidden = true">
@@ -293,13 +442,35 @@ async function submit(remove = false) {
               <small v-if="family === 'brain'">{{ assistantTypes[addon.definition.type ?? 'agent'] }}</small>
             </span>
             <strong :class="{ active: addon.active }">{{ addon.active ? 'Actif' : 'Inactif' }}</strong>
-            <ClaireIcon class="arrow" name="chevron-down" />
+            <span class="modify">Modifier</span>
           </button>
+          <button class="add" :aria-label="`Cloner ${addon.slug}`" @click="edit(editor(family, addon), true)">Cloner</button>
+          </div>
           <p v-if="!catalog.addons.some(item => item.family === family)" class="empty">{{ family === 'brain' ? 'Aucun assistant' : 'Aucun workflow' }}</p>
         </div>
       </section>
+      <section class="themes">
+        <div class="actions"><h3>Thèmes</h3>
+          <button class="add" aria-label="Créer un thème" @click="editTheme()"><ClaireIcon name="plus" />Créer</button>
+        </div>
+        <div class="entries">
+          <div v-for="theme in catalog.shared" :key="theme.id" class="entry">
+            <button class="row" :aria-label="`Modifier ${theme.slug}`" @click="editTheme(theme)">
+              <span class="theme-thumb claire-app-base" aria-hidden="true"
+                :style="validateTheme(theme.definition) ? undefined : theme.definition.tokens">
+                <span class="received">Bonjour !</span>
+                <span class="sent">Salut !</span>
+              </span>
+              <span>{{ theme.slug }} <small>{{ theme.usages.length }} assistant{{ theme.usages.length === 1 ? '' : 's' }}</small></span>
+              <strong :class="{ active: theme.active }">{{ theme.active ? 'Actif' : 'Inactif' }}</strong>
+              <span class="modify">Modifier</span>
+            </button>
+            <button class="add" :aria-label="`Cloner ${theme.slug}`" @click="editTheme(theme, true)">Cloner</button>
+          </div>
+        </div>
+      </section>
     </div>
-    <button v-else-if="!draft && !busy && !expired" class="claire-btn claire-btn--secondary" @click="load">Réessayer</button>
+    <button v-else-if="!draft && !busy && !expired" class="claire-btn claire-btn--secondary" @click="refresh()">Réessayer</button>
   </dialog>
 </template>
 
@@ -315,6 +486,10 @@ async function submit(remove = false) {
   overflow-wrap: anywhere; overscroll-behavior: contain;
 }
 .addon-admin::backdrop { background: var(--claire-overlay-drawer); backdrop-filter: blur(6px); }
+.wide { width: min(86rem, 96vw); }
+.theme .identity { grid-template-columns: minmax(0, 25rem) auto; align-items: end; }
+.info { display: grid; gap: 6px; background: var(--claire-surface-muted); padding: 12px 16px; border-radius: var(--claire-radius-md); font-size: .875rem; }
+.info ul { margin: 0; padding-left: 18px; }
 header, .actions, .add, .icon, .row strong { display: flex; align-items: center; gap: 8px; }
 header, .actions { justify-content: space-between; }
 header { position: sticky; top: 0; z-index: 2; background: inherit; padding: 18px var(--pad); border-bottom: 1px solid var(--line); }
@@ -328,11 +503,32 @@ h3 { font-size: 1.05rem; }
 .row, .icon, .add { background: transparent; color: inherit; border: 0; font: inherit; font-weight: 600; }
 .icon, .add { justify-content: center; min-height: 44px; border-radius: var(--claire-radius-md); }
 .icon { flex: 0 0 44px; }
-.addon-admin :deep(svg:not(.graph)) { width: 20px; height: 20px; flex: 0 0 20px; }
+.icon :deep(svg), .add :deep(svg), footer :deep(svg) { width: 20px; height: 20px; flex: 0 0 20px; }
 .add { overflow-wrap: normal; white-space: nowrap; }
 .add { padding: 0 12px; font-size: .875rem; color: var(--claire-accent-light); background: var(--claire-surface-active); }
 .row { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 14px; text-align: left; }
-.row + .row { border-top: 1px solid var(--line); }
+.themes { grid-column: 1 / -1; }
+.theme-thumb {
+  display: flex; flex-direction: column; gap: 4px; width: 108px; height: auto; overflow: hidden;
+  padding: 7px; border-radius: 10px; border: 1px solid var(--claire-border);
+  background: var(--claire-surface-chat); font: 600 11px/14px var(--claire-font);
+}
+.theme-thumb > span {
+  padding: 3px 8px; border-radius: clamp(2px, var(--claire-bubble-radius), 10px); white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--claire-bubble-border);
+}
+.theme-thumb .received {
+  align-self: flex-start;
+  background: var(--claire-bubble-received-background); color: var(--claire-bubble-received-text);
+  border-bottom-left-radius: 2px;
+}
+.theme-thumb .sent {
+  align-self: flex-end; border-bottom-right-radius: 2px;
+  background: var(--claire-bubble-sent-background); color: var(--claire-bubble-sent-text);
+}
+.entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-right: 8px; }
+.entry + .entry { border-top: 1px solid var(--line); }
+.modify { color: var(--claire-accent-light); font-size: .875rem; }
 .row:hover, .icon:hover, .add:hover { background: var(--claire-surface-muted); }
 .row:focus-visible { outline-offset: -3px; }
 .row code, .row small, .empty { display: block; font-size: .8125rem; color: var(--claire-text-secondary); font-weight: 400; }
@@ -340,7 +536,6 @@ h3 { font-size: 1.05rem; }
 .row strong { font-size: .8rem; font-weight: 500; }
 .row strong::before { content: ''; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--claire-text-secondary); }
 .row strong.active::before { background: var(--claire-success); border-color: var(--claire-success); }
-.arrow { transform: rotate(-90deg); color: var(--claire-text-secondary); }
 .portrait, .graph { position: relative; display: grid; place-items: center; width: 42px; height: 42px; color: var(--claire-accent-light); background: var(--claire-surface-active); border-radius: 50%; overflow: hidden; }
 .portrait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .graph { border-radius: var(--claire-radius-md); }
@@ -360,7 +555,7 @@ input:not([type=checkbox]), select, textarea { display: block; width: 100%; marg
 textarea { resize: vertical; }
 #assistant-help { display: block; margin: 6px 0 0; }
 input[readonly] { opacity: .8; background: transparent; }
-code, input[name=slug], textarea[name=workflow], textarea[name=overrides] { font-family: var(--claire-font-mono); }
+code, input[name=slug], textarea[name=workflow] { font-family: var(--claire-font-mono); }
 .workflow textarea { font-size: .9rem; line-height: 1.65; tab-size: 2; }
 .switch { min-height: 44px; cursor: pointer; display: flex; align-items: center; gap: 10px; }
 .switch input { appearance: none; flex: 0 0 38px; margin: 0; padding: 3px; border-radius: 20px; background: var(--claire-surface-muted); border: 1px solid var(--claire-border); cursor: pointer; }
@@ -368,20 +563,17 @@ code, input[name=slug], textarea[name=workflow], textarea[name=overrides] { font
 .switch input:checked { background: var(--claire-accent); }
 .switch input:checked::before { transform: translateX(14px); background: var(--claire-dialog-background); }
 .welcome { display: flex; gap: 4px; align-items: center; }
-.custom-theme { border: none; margin: 0; padding: 0; }
-.custom-theme summary { color: var(--claire-text-secondary); }
 .welcome button { margin-top: 24px; color: var(--claire-danger); }
 footer.actions { position: sticky; bottom: 0; padding: 14px var(--pad); justify-content: flex-end; background: var(--claire-dialog-background); border-top: 1px solid var(--line); }
-summary, button { cursor: pointer; }
-.delete-dialog { margin: auto; width: min(28rem, 94vw); padding: var(--pad); color: inherit; background: var(--claire-dialog-background); border: 1px solid var(--claire-border); border-radius: var(--claire-radius-md); box-shadow: var(--claire-dialog-shadow); }
-.delete-dialog::backdrop { background: var(--claire-overlay-drawer); }
-.delete-dialog form { display: grid; gap: 16px; }
-.delete-dialog .actions { justify-content: flex-end; flex-wrap: wrap; }
+button { cursor: pointer; }
+button:disabled, .switch input:disabled { cursor: not-allowed; opacity: .6; }
+.confirm-dialog { margin: auto; width: min(28rem, 94vw); padding: var(--pad); color: inherit; background: var(--claire-dialog-background); border: 1px solid var(--claire-border); border-radius: var(--claire-radius-md); box-shadow: var(--claire-dialog-shadow); }
+.confirm-dialog::backdrop { background: var(--claire-overlay-drawer); }
+.confirm-dialog form, .discard-content { display: grid; gap: 16px; }
+.confirm-dialog .actions { justify-content: flex-end; flex-wrap: wrap; }
 .danger { color: var(--claire-danger); border-color: currentColor; background: transparent; }
 .danger:hover:not(:disabled) { background: color-mix(in srgb, var(--claire-danger) 12%, transparent); }
 footer .danger { margin-right: auto; }
-summary { padding: 12px 0; font-size: .875rem; }
-details label { margin: 6px 0 14px; max-width: 26rem; }
 form small { color: var(--claire-danger); }
 form small:not(:empty) { display: block; margin-top: 4px; }
 .addon-admin > [role], .addon-admin > button { margin: 16px var(--pad); }
@@ -389,18 +581,25 @@ form small:not(:empty) { display: block; margin-top: 4px; }
 [role=alert] { border-left: 3px solid var(--claire-danger); }
 a { color: var(--claire-accent-light); }
 @media (max-width: 52rem) {
-  .brain, .workflow .identity { grid-template-columns: minmax(0, 1fr); }
+  .brain, .workflow .identity, .theme .identity { grid-template-columns: minmax(0, 1fr); }
   .brain section + section { padding-top: 20px; border-top: 1px solid var(--line); }
   .catalog { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .row { padding: 12px 10px; gap: 8px; }
 }
 @media (max-width: 34rem) {
+  .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .themes .row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .theme-thumb { width: 80px; padding: 5px; font-size: 10px; }
+  .theme-thumb > span { padding: 2px 6px; }
+  .theme-thumb + span { grid-row: span 2; }
+  .row .portrait, .row .graph { display: none; }
+  .row > span:first-of-type:not(.portrait), .row .portrait + span { grid-row: span 2; }
   .addon-admin { max-width: 100vw; width: 100%; max-height: 100dvh; height: 100dvh; border: 0; border-radius: 0; }
   header { padding-block: 12px; }
   footer.actions { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
   footer .claire-btn { min-width: 0; padding-inline: 8px; font-size: .875rem; }
   footer :deep(svg) { display: none; }
-  .delete-dialog .claire-btn { width: 100%; }
+  .confirm-dialog .claire-btn { width: 100%; }
 }
 @media (max-height: 28rem) { header, footer.actions { position: static; } }
 </style>

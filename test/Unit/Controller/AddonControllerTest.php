@@ -21,7 +21,9 @@ use App\Repository\AddonRepository;
 use App\Services\AddonPreferenceGuard;
 use App\Services\AddonValidator;
 use App\Services\Settings;
-use App\Services\ThemeRegistry;
+use App\Test\Support\FixtureThemes;
+
+require_once __DIR__ . '/../../Support/FixtureThemes.php';
 
 final class AddonControllerTest extends TestCase
 {
@@ -46,12 +48,18 @@ final class AddonControllerTest extends TestCase
         ));
         $this->addons = $this->em->getRepository(Addon::class);
         $settings = new Settings([
-            'themes' => ['path' => Settings::getAppRoot() . '/config/themes'],
             'session' => ['defaultParams' => ['brain_avatar' => 'default', 'comfyui_workflow' => null]],
             'tools' => ['comfyui' => ['default_workflow' => 'flux']],
         ]);
-        $themes = new ThemeRegistry($settings);
+        $themes = FixtureThemes::registry(array_fill_keys(['neon', 'cyberpunk'], ['tokens' => [], 'variants' => []]));
         $this->controller = new AddonController($this->addons, new AddonValidator($themes), $settings, $themes);
+    }
+
+    public function testRejectsEvenAnObjectContainingOnlyAnActivePreset(): void
+    {
+        $data = self::INPUT;
+        $data['definition']['theme'] = ['preset' => 'neon'];
+        self::assertSame(422, $this->send('POST', $data)->getStatusCode());
     }
 
     public function testCatalogListsAvailableThemePresets(): void

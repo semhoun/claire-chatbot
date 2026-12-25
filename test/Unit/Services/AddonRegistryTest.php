@@ -6,10 +6,12 @@ namespace App\Test\Unit\Services;
 
 use App\Brain\BrainRegistry;
 use App\Entity\Addon;
+use App\Entity\Theme;
 use App\Services\ComfyUIWorkflowRegistry;
 use App\Services\Session\SessionInterface;
 use App\Services\Settings;
 use App\Services\ThemeRegistry;
+use App\Services\ThemeValidator;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Schema\Schema;
 use Doctrine\ORM\EntityManager;
@@ -18,6 +20,8 @@ use InvalidArgumentException;
 use Migrations\Version20261223220000;
 use Migrations\Version20261223220100;
 use Migrations\Version20261224173000;
+use Migrations\Version20261224210000;
+use Migrations\Version20261224210100;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
@@ -30,7 +34,8 @@ final class AddonRegistryTest extends TestCase
         $config = ORMSetup::createAttributeMetadataConfiguration([Settings::getAppRoot() . '/src/Entity'], true);
         $config->enableNativeLazyObjects(true);
         $em = new EntityManager($db, $config);
-        $versions = [Version20261223220000::class, Version20261223220100::class, Version20261224173000::class];
+        $versions = [Version20261223220000::class, Version20261223220100::class, Version20261224173000::class,
+            Version20261224210000::class, Version20261224210100::class];
         foreach ($versions as $version) {
             $migration = new $version($db, new NullLogger());
             $migration->up(new Schema());
@@ -41,16 +46,15 @@ final class AddonRegistryTest extends TestCase
 
         $addons = $em->getRepository(Addon::class);
         $settings = new Settings([
-            'themes' => ['path' => Settings::getAppRoot() . '/config/themes'],
             'tools' => ['comfyui' => ['enabled' => true, 'default_workflow' => 'zit']],
         ]);
-        $brains = new BrainRegistry($settings, $this->createStub(ContainerInterface::class),
-            new ThemeRegistry($settings), $addons);
+        $themes = new ThemeRegistry($em->getRepository(Theme::class), new ThemeValidator(), new NullLogger());
+        $brains = new BrainRegistry($settings, $this->createStub(ContainerInterface::class), $themes, $addons);
         $workflows = new ComfyUIWorkflowRegistry($settings, $addons);
         self::assertSame(['calliope', 'claire', 'coach', 'einstein', 'thanos', 'waifu'],
             array_column($brains->list(), 'slug'));
         self::assertSame(['flux', 'zit'], array_column($workflows->list(), 'slug'));
-        $validator = new \App\Services\AddonValidator(new ThemeRegistry($settings));
+        $validator = new \App\Services\AddonValidator($themes);
         foreach (['claire' => 'cyberpunk', 'einstein' => 'neon'] as $slug => $preset) {
             $row = $addons->active('brain')[$slug];
             self::assertSame([], $validator->errors('brain', $row['definition']), $slug);

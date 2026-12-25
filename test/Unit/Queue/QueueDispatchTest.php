@@ -65,6 +65,8 @@ final class QueueDispatchTest extends TestCase
         $builder->addDefinitions([
             Settings::class => new Settings([]),
             \App\Repository\AddonRepository::class => $this->createStub(\App\Repository\AddonRepository::class),
+            \App\Repository\ThemeRepository::class => $this->createStub(\App\Repository\ThemeRepository::class),
+            \Psr\Log\LoggerInterface::class => new \Psr\Log\NullLogger(),
             \Doctrine\DBAL\Connection::class => $this->createStub(\Doctrine\DBAL\Connection::class),
         ]);
         $container = $builder->build();

@@ -29,7 +29,7 @@ use App\Services\RagServiceInterface;
 use App\Services\RedisClient;
 use App\Services\Session\HttpSession;
 use App\Services\Settings;
-use App\Services\ThemeRegistry;
+use App\Test\Support\FixtureThemes;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use League\Flysystem\Filesystem;
@@ -51,6 +51,8 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
 use Slim\Psr7\Response;
 use Slim\Psr7\UploadedFile;
+
+require_once __DIR__ . '/../../Support/FixtureThemes.php';
 
 final class LongHandlerSessionLeaseTest extends TestCase
 {
@@ -230,7 +232,7 @@ final class LongHandlerSessionLeaseTest extends TestCase
             'tools' => ['comfyui' => ['enabled' => false]]]);
         $addons = $this->createStub(\App\Repository\AddonRepository::class);
         $controller = new ConfigController($em,
-            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), new ThemeRegistry($settings), $addons),
+            new BrainRegistry($settings, $this->createStub(ContainerInterface::class), FixtureThemes::registry(), $addons),
             new ComfyUIWorkflowRegistry($settings, $addons), $settings, $this->createStub(AudioServiceInterface::class));
         $request = new ServerRequestFactory()->createServerRequest('POST', '/config/memory')
             ->withAttribute('session', $session);

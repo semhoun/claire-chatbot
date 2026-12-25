@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repository;
 
-use App\Entity\Addon;
+use DomainException;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityRepository;
+use App\Entity\Addon;
 
 /** @extends EntityRepository<Addon> */
 class AddonRepository extends EntityRepository
@@ -54,20 +55,47 @@ class AddonRepository extends EntityRepository
     {
         $id = bin2hex(random_bytes(16));
         $row = compact('id', 'family', 'slug', 'active', 'definition') + ['version' => 1];
-        $this->getEntityManager()->getConnection()->insert('addon', $row, [
-            'active' => 'boolean',
-            'definition' => 'json',
-        ]);
+        $this->assign($family, $definition, static function (Connection $db) use ($row): void {
+            $db->insert('addon', $row, ['active' => 'boolean', 'definition' => 'json']);
+        });
 
         return $row;
     }
 
     public function revise(string $id, int $version, bool $active, array $definition): bool
     {
-        return $this->getEntityManager()->getConnection()->executeStatement(
+        $db = $this->getEntityManager()->getConnection();
+        $family = $db->fetchOne('SELECT family FROM addon WHERE id = ?', [$id]);
+        if ($family === false) {
+            return false;
+        }
+
+        return $this->assign($family, $definition, static fn (Connection $db): bool => $db->executeStatement(
             'UPDATE addon SET active = ?, definition = ?, version = version + 1 WHERE id = ? AND version = ?',
             [(int) $active, json_encode($definition, JSON_THROW_ON_ERROR), $id, $version],
-        ) === 1;
+        ) === 1);
+    }
+
+    private function assign(string $family, array $definition, callable $save): mixed
+    {
+        $db = $this->getEntityManager()->getConnection();
+        // The implicit default cannot be retired. Only explicit assignments need a lock.
+        if ($family !== 'brain' || ! array_key_exists('theme', $definition)) {
+            return $save($db);
+        }
+
+        $slug = $definition['theme'];
+        return $db->transactional(static function (Connection $db) use ($slug, $save): mixed {
+            if (! is_string($slug)) {
+                throw new DomainException('Slug de thème requis.');
+            }
+            $db->executeStatement('UPDATE theme SET version = version WHERE slug = ?', [$slug]);
+            if ($db->fetchOne('SELECT slug FROM theme WHERE slug = ? AND active = 1', [$slug]) !== $slug) {
+                throw new DomainException('Ce thème n’est plus disponible. Rechargez la liste.');
+            }
+
+            return $save($db);
+        });
     }
 
     /** Lock before the first consistent read, including on SQLite (deferred transactions). */

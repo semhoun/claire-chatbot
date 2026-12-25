@@ -374,6 +374,8 @@ final class RedisQueueBackendTest extends TestCase
             Settings::class => $this->settings,
             \Doctrine\DBAL\Connection::class => $sql,
             \App\Repository\AddonRepository::class => $addons,
+            \App\Repository\ThemeRepository::class => $this->createStub(\App\Repository\ThemeRepository::class),
+            \Psr\Log\LoggerInterface::class => new \Psr\Log\NullLogger(),
         ]);
         $container = $builder->build();
         $dispatcher = $container->get(\App\Services\Queue\QueueDispatcherInterface::class);

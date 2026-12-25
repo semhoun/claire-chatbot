@@ -9,8 +9,9 @@ use App\Brain\BrainRegistry;
 use App\Repository\AddonRepository;
 use App\Services\Session\SessionInterface;
 use App\Services\Settings;
-use App\Services\ThemeRegistry;
 use Psr\Container\ContainerInterface;
+
+require_once __DIR__ . '/FixtureThemes.php';
 
 /** Use real addon resolution and pin checks, but a deterministic agent for job execution. */
 final readonly class FixtureBrainRegistry extends BrainRegistry
@@ -22,7 +23,7 @@ final readonly class FixtureBrainRegistry extends BrainRegistry
         AddonRepository $addons,
         private string $agentClass,
     ) {
-        parent::__construct($settings, $testContainer, new ThemeRegistry($settings), $addons);
+        parent::__construct($settings, $testContainer, FixtureThemes::registry(), $addons);
     }
 
     #[\Override]

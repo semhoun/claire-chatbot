@@ -15,7 +15,7 @@ use App\Services\QueuedAddons;
 use App\Services\RagServiceInterface;
 use App\Services\Session\InMemorySession;
 use App\Services\Settings;
-use App\Services\ThemeRegistry;
+use App\Test\Support\FixtureThemes;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
@@ -28,6 +28,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+
+require_once __DIR__ . '/../../Support/FixtureThemes.php';
 
 final class RagBrainExecutionTest extends TestCase
 {
@@ -109,7 +111,7 @@ final class RagBrainExecutionTest extends TestCase
             'definition' => ['type' => 'rag', 'name' => 'Reports', 'instruction' => 'Assist {{USER}}'],
         ]]);
         $queue = new QueuedAddons(
-            new BrainRegistry($settings, $container, new ThemeRegistry($settings), $addons),
+            new BrainRegistry($settings, $container, FixtureThemes::registry(), $addons),
             new ComfyUIWorkflowRegistry($settings, $addons),
             $settings,
         );

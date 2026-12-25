@@ -37,7 +37,7 @@ Le projet utilise PHP 8.6, Slim 4 et Neuron AI côté serveur, Vue 3 et TypeScri
 | --- | --- |
 | Conversations | Réponses en streaming SSE, arrêt coopératif, rendu Markdown et code, historique, reprise de conversation et suppression du dernier échange. |
 | Assistants | Profils polyvalents ou documentaires, tous modifiables depuis l’administration. |
-| Apparence | Six thèmes, personnalisation par agent et composants partagés entre interface normale et widget. |
+| Apparence | Six thèmes initiaux, thèmes partagés et clonables avec aperçu du chat et du widget. |
 | Documents | Pièces jointes et recherche augmentée par documents personnels : fichiers, texte collé et URL. |
 | Mémoire | Résumé automatique du contexte court, synthèse durable et rappel sémantique facultatifs entre les conversations. |
 | Recherche web | Outil de recherche via une instance SearXNG. |
@@ -279,15 +279,19 @@ Configurez le fournisseur pour inclure dans chaque nouvel **ID token** du site u
 
 Le droit expire au plus tard 15 minutes après l'émission du jeton et jamais après son expiration. Ni le renouvellement de session ni « se souvenir de moi » ne le prolongent. Repassez par le SSO et vérifiez votre brouillon avant de le soumettre manuellement. Un retrait du groupe est pris en compte à la prochaine preuve ; en cas de panne du fournisseur, aucun nouveau droit n'est accordé.
 
-### Créer et retirer un addon
+### Créer, cloner et retirer un addon
 
-Choisissez un slug immuable et unique dans sa famille (lettre minuscule initiale puis lettres minuscules, chiffres, `_` ou `-`, 64 caractères au total). Pour un agent, indiquez le nom et l'instruction, puis éventuellement la description, l'avatar, les accueils et le thème. Réservez ce droit à des personnes de confiance : instructions et graphes affectent tous les utilisateurs.
+Choisissez un slug immuable et unique dans sa famille (lettre minuscule initiale puis lettres minuscules, chiffres ou `-`, 64 caractères au total ; `_` également admis pour les assistants et workflows). Pour un agent, indiquez le nom et l'instruction, puis éventuellement la description, l'avatar, les accueils et le thème. Réservez ce droit à des personnes de confiance : instructions et graphes affectent tous les utilisateurs.
+
+Depuis la liste, **Cloner** ouvre une création inactive à partir de la version enregistrée, même si l’original est inactif. Adaptez le slug proposé (`neon-copie`, puis `neon-copie-2` si nécessaire). Annuler n’écrit rien. Enregistrer crée un identifiant distinct en version 1, sans historique, préférences ni tâches. Un assistant de tout type conserve la référence au même thème ; un workflow ComfyUI reprend son libellé et son contenu. Cloner un thème ne réaffecte aucun assistant.
 
 Désactivez un addon pour le retirer des choix. Les conversations et fichiers restent lisibles. Un choix devenu indisponible doit être remplacé explicitement. Les demandes en attente ne sont pas redirigées, même si le slug est recréé ; une exécution déjà commencée peut finir. La suppression exige la saisie du slug et refuse les références dans `account.params`, `telegram_session.session_data` ou les défauts configurés. En cas de conflit (`409`), corrigez ces références ou rechargez la version actuelle avant de réessayer.
 
 ### Choisir un thème
 
-| Preset | Ambiance |
+Dans le formulaire de l’assistant, choisissez un thème actif ou laissez le choix par défaut (`cyberpunk`). Dans sa définition, écrivez par exemple `"theme": "energy"` ou omettez la clé. Un objet, même `{"preset":"energy"}`, est refusé (`422`). Si vous reprenez un ancien brouillon personnalisé, confirmez le choix du thème avant d’enregistrer.
+
+| Thème initial | Ambiance |
 | --- | --- |
 | `cyberpunk` | Violet et rose, fond dégradé ; défaut de Claire. |
 | `neon` | Cyan et bleu ; thème d'Einstein. |
@@ -296,35 +300,40 @@ Désactivez un addon pour le retirer des choix. Les conversations et fichiers re
 | `romantic` | Rouge et bordeaux, finition satinée. |
 | `dark` | Presque noir, accents bleus, fond uni. |
 
-Les six presets sont versionnés dans [`config/themes/`](config/themes/).
+**Modifier un thème change le rendu de tous ses assistants au prochain chargement** du chat ou du widget, sans diffusion aux sessions ouvertes ni changement dans Telegram. Consultez la liste des usages avant d’enregistrer : elle distingue les affectations explicites du choix par défaut et inclut les assistants inactifs.
 
-Le raccourci `"energy"` sélectionne un preset. Pour personnaliser un agent, remplacez cette valeur par un objet :
+Pour personnaliser un seul assistant :
+
+1. Dans **Thèmes**, cliquez sur **Cloner** dans la liste avant toute modification, ou créez un thème à partir des valeurs de `cyberpunk`. Le nouveau thème est indépendant, sans héritage.
+2. Modifiez la copie et comparez les aperçus **Chat** et **Widget**. Activez le thème et enregistrez-le. **Enregistrer** dans l’éditeur d’un thème existant modifie celui-ci, sans créer de copie.
+3. Sélectionnez le nouveau slug dans l’assistant concerné et enregistrez l’assistant. Les autres continuent de suivre l’original.
+
+Réaffectez tous les assistants avant de désactiver ou supprimer leur thème. La suppression exige la saisie du slug. `cyberpunk` reste modifiable mais ne peut être ni désactivé ni supprimé.
+
+### Modifier et prévisualiser un thème
+
+En mode **Formulaire**, sélectionnez une zone de la miniature par clic, toucher, Entrée ou Espace pour ouvrir ses réglages. Les échanges sont fictifs, sans session, envoi ni appel IA. Testez aussi le widget ouvert (400 × 600) ou réduit. Les changements restent dans la miniature. **Réinitialiser** retire la variable : la valeur affichée vient de [`foundations.css`](frontend/styles/foundations.css), sans être ajoutée à la définition.
+
+Réglez la couleur, son opacité ou sa valeur CSS. Pour les fonds compatibles, passez de **Couleur unie** à **Dégradé** et ajustez l’angle en degrés. Ajoutez un point sur la barre, déplacez-le à la souris, au doigt ou au clavier, puis ajustez sa position (0 à 100 %) et sa couleur. Conservez au moins deux points. Seul le mode choisi est enregistré. Utilisez la saisie CSS pour les expressions complexes, ombres, polices et dégradés radiaux ou coniques.
+
+L’onglet **JSON** édite le même brouillon, sans slug, état ni version. Exemple de définition de thème (pas d’assistant) :
 
 ```json
 {
-  "preset": "light",
   "tokens": {"--claire-accent": "#005c9f", "--claire-bubble-radius": "14px"},
   "variants": {"controls": "solid", "effects": "none"}
 }
 ```
 
-Les champs `preset`, `tokens` et `variants` sont optionnels. Les clés sont sensibles à la casse et les valeurs des tokens doivent être des chaînes. L'administration refuse les surcharges incompatibles avec le contrat.
+Les objets `tokens` et `variants` sont requis, éventuellement vides (`{}`). En JSON, la sélection des zones est désactivée. Si la saisie est invalide, le dernier aperçu valide reste visible. Corrigez la saisie ou restaurez explicitement la dernière définition valide pour revenir au formulaire ou enregistrer.
 
-Le thème est modifiable indépendamment du mode de l’assistant.
+Après redirection SSO, le même administrateur peut retrouver une seule fois son brouillon dans le même onglet sous 30 minutes (`sessionStorage`), y compris le JSON incomplet. Vérifiez-le avant de le soumettre. En cas de conflit de version (`409`), copiez vos changements avant de confirmer le rechargement. Aucun écrasement ni clonage automatique.
 
 ### Résolution et sécurité des thèmes
 
-`ThemeRegistry` charge le répertoire local de confiance `themes.path`, défini dans [`config/settings/themes.php`](config/settings/themes.php), par défaut `<dépôt>/config/themes`. Il n'existe pas de variable intégrée `THEMES_PATH`.
+`ThemeRegistry` lit les thèmes actifs en base à chaque opération, sans cache persistant ni fusion. Une référence absente ou invalide conduit à `cyberpunk`, puis aux styles communs si nécessaire. Les YAML ne sont plus relus au démarrage.
 
-Un preset tel que `light.yaml` contient directement les maps `tokens` et `variants`, sans enveloppe `theme` ni clé `preset`. Son nom respecte `[a-z][a-z0-9-]*`. Les deux maps sont requises mais peuvent être vides. Un fichier illisible ou de structure incorrecte est ignoré ; les entrées individuelles inconnues ou invalides sont filtrées.
-
-Les règles de résolution sont les suivantes :
-
-- Sans thème, ou avec une référence invalide ou inconnue, le preset sélectionné est `cyberpunk`. Une référence est un slug exact, jamais un chemin, une URL ou `light.yaml`.
-- Les surcharges autorisées remplacent les valeurs du preset clé par clé, même lorsqu'une référence inconnue a déclenché le repli sur `cyberpunk`.
-- Si le répertoire ou le contrat est indisponible ou invalide, la résolution renvoie `cyberpunk` avec des maps vides. Si seul le preset de repli manque, les surcharges autorisées par un contrat valide restent applicables.
-- Les presets ne sont pas implicitement fusionnés avec `cyberpunk.yaml`. Les styles communs du frontend fournissent les valeurs de secours.
-- Le contrat valide les noms et les types, **pas la sécurité ni la syntaxe des valeurs CSS**. Réservez ces fichiers à des administrateurs de confiance. Fournissez des valeurs de propriétés, pas des sélecteurs, des blocs `:root`, des `@import` ou des feuilles de style.
+Fournissez uniquement des valeurs de propriété CSS (chaînes non vides, 1 024 caractères maximum). Les clés sont sensibles à la casse. Les déclarations, sélecteurs, chargements externes, commentaires et échappements sont refusés. L’API administrateur liste ou crée les thèmes sur `GET` ou `POST /admin/themes` ; `PUT` et `DELETE /admin/themes/{id}` exigent la version courante. Une définition invalide produit une erreur par champ (`422`), un doublon ou conflit d’usage ou de version un `409`.
 
 Le bootstrap expose toujours un objet de la forme suivante dans `brainInfo` et `brains`, y compris lorsque les maps sont vides :
 
@@ -355,18 +364,28 @@ La source officielle est [`config/themes/contract.json`](config/themes/contract.
 - **Succès (4)** : `--claire-success`, `--claire-success-text`, `--claire-success-background`, `--claire-success-border`.
 - **Scrollbars et lien Telegram (4)** : `--claire-scrollbar-track`, `--claire-scrollbar-thumb`, `--claire-scrollbar-hover`, `--claire-telegram-link`.
 
-Deux variantes sont publiques : `controls: solid | outline | soft` et `effects: none | glow | satin`. Toute autre clé ou valeur est ignorée. Les variantes réutilisent les styles communs et [`frontend/styles/variants.css`](frontend/styles/variants.css), sans sélecteur propre à chaque preset. La coloration du code suit également les tokens sémantiques du thème.
+Deux variantes sont publiques : `controls: solid | outline | soft` et `effects: none | glow | satin`. Toute autre clé ou valeur est refusée. Les variantes réutilisent les styles communs et [`frontend/styles/variants.css`](frontend/styles/variants.css), sans sélecteur propre à chaque thème. La coloration du code suit également les tokens sémantiques du thème.
 
 Les autres variables CSS internes, notamment celles des dimensions du widget, ne sont pas automatiquement des tokens publics d'agent.
 
 ### Bascule vers les addons SQL
 
-1. **Les variantes locales ne sont pas importées**, même si leur slug correspond à un exemple officiel. Sauvegardez les anciens fichiers et la base. Suspendez les soumissions, videz ou arrêtez les travaux en cours et prenez une sauvegarde cohérente avant migration.
+1. **Les variantes locales des assistants et workflows ne sont pas importées** (pour les thèmes, voir la procédure suivante). Sauvegardez les anciens fichiers et la base. Suspendez les soumissions, videz ou arrêtez les travaux en cours et prenez une sauvegarde cohérente avant migration.
 2. Retirez les montages dédiés aux addons sans effacer les anciens répertoires hôtes. Exécutez `./console migrations:migrate` avec la nouvelle version, puis déployez ensemble HTTP, frontend, SSE et workers. Régénérez les caches DI et routes.
 3. Vérifiez le SSO et les six assistants `calliope`, `claire`, `coach`, `einstein`, `thanos`, `waifu` ainsi que les workflows `flux` et `zit`. Recréez manuellement les variantes souhaitées. Les éditions SQL s'appliquent au prochain travail sans redémarrage ; rechargez les interfaces ouvertes. Relancer les migrations ou les workers ne réinstalle pas un exemple supprimé.
 4. Pour revenir en arrière, arrêtez les soumissions et sauvegardez les nouvelles éditions avant de restaurer l'ancienne version, ses montages et la sauvegarde cohérente. Aucune conversion automatique vers YAML.
 
 Lors d'un changement de configuration ou de code/DI, videz aussi le cache compilé **avant** le redémarrage. `cache:init` génère les proxies Doctrine : ce n'est pas une commande de rechargement des thèmes. Vider le cache disque ne recharge pas les instances déjà actives ; hors debug, le bootstrap web reconstruit le conteneur DI compilé.
+
+### Bascule vers les thèmes SQL
+
+1. Suspendez les écritures administratives et retirez le service du trafic. Sauvegardez la base et les YAML **avant** de remplacer l’ancienne version. Rendez les fichiers `*.yaml` locaux accessibles à la commande de migration sous `themes.path` ([réglage](config/settings/themes.php), `config/themes` par défaut). Vérifiez les montages et ne masquez pas le nouveau `contract.json`.
+2. Avec la nouvelle version, exécutez `./console migrations:migrate`. `Version20261224210000` crée `theme`. `Version20261224210100` compare les YAML à [l’instantané des six originaux](migrations/Version20261224210100/), importe les modifications et thèmes supplémentaires valides sans écraser un slug déjà en SQL, puis vérifie tous les assistants, actifs ou non.
+3. Les objets sans différence effective deviennent un slug (`cyberpunk` sans `preset`). Chaque personnalisation effective devient un thème actif indépendant `brain-…` contenant l’ancien rendu fusionné. La conversion incrémente la version des assistants modifiés dans la même transaction que l’import. Si une donnée est invalide ou une référence indisponible, gardez le service fermé, corrigez la source signalée et relancez la commande. La table peut déjà exister ; ne la supprimez pas.
+4. Contrôlez `./console migrations:status`, les slugs, états et versions (`SELECT slug, active, version FROM theme ORDER BY slug`) et les références `theme` des définitions `addon` de famille `brain`. Chaque slug doit être actif ; une clé omise utilise `cyberpunk`. Comparez les thèmes personnalisés aux sauvegardes. Une fois la migration enregistrée, les modifications des YAML ne sont plus importées.
+5. Déployez ensemble frontend, HTTP, SSE et workers. Videz les caches DI et routes avec `./console cache:clear`, redémarrez les processus et laissez le bootstrap les reconstruire. Avant réouverture, contrôlez les usages dans **Thèmes**, le chat et `/embed`, notamment les profils convertis et le choix par défaut.
+
+**Retour arrière :** suspendez à nouveau les écritures et sauvegardez la base après migration. Conservez la table `theme` et ses éditions : les deux migrations sont irréversibles. Avant de réactiver l’ancienne version, exportez chaque thème SQL créé ou modifié nécessaire aux assistants (y compris les `brain-…` et `cyberpunk`) dans son ancien répertoire sous `<slug>.yaml`, avec `tokens` et `variants` à la racine, sans métadonnées. Vérifiez chaque référence et les deux rendus. Ne restaurez pas une ancienne base par-dessus les éditions récentes.
 
 ## Widget embarqué
 
@@ -582,7 +601,7 @@ Les limites détaillées sont définies dans [`config/settings/sse.php`](config/
 
 Consultez le [CHANGELOG](CHANGELOG.md) et privilégiez une version d'image identifiée pour vos déploiements reproductibles.
 
-1. Sauvegardez la base SQL, les fichiers, les agents locaux et Redis selon une procédure cohérente avec les traitements en cours.
+1. Sauvegardez la base SQL, les fichiers, les agents locaux, les YAML de thèmes et Redis selon une procédure cohérente avec les traitements en cours. Pour le premier import, suivez la [bascule vers les thèmes SQL](#bascule-vers-les-thèmes-sql) avant de remplacer les fichiers locaux.
 2. Retirez le service du trafic et arrêtez les anciens workers avant de modifier le schéma ou le code.
 3. Déployez la nouvelle version. Dans un environnement de maintenance utilisant le nouveau code et les mêmes volumes, exécutez `./console cache:clear`, `./console migrations:migrate --no-interaction`, puis `./console app:generate-proxies`.
 4. Redémarrez ensemble le web, le daemon SSE et les workers avec la nouvelle configuration. Après modification de l'environnement Compose, recréez les conteneurs : un simple `restart` n'applique pas de nouvelles variables.
@@ -770,7 +789,7 @@ Les conventions de contribution sont décrites dans [`AGENTS.md`](AGENTS.md). Po
 | RAG indisponible | Configurer un modèle d'embeddings accessible et activer au moins un document. |
 | Audio indisponible ou silencieux | Vérifier activation, clé Mistral, modèles, voix et autorisations de lecture du navigateur. |
 | ComfyUI absent | Vérifier activation, URL et présence de workflows complets dans le répertoire des extensions. |
-| Thème ou agent inchangé | Recharger le client ; pour un changement de preset sur disque ou de configuration, vider les caches et redémarrer les processus persistants. |
+| Thème ou agent inchangé | Recharger le client et vérifier le slug actif dans l’administration. Après migration, modifier le thème en base via l’éditeur, pas le YAML. |
 | Nouvelle variable non prise en compte | Recréer le conteneur, puis recharger les processus et caches concernés. Un `restart` seul conserve l'ancien environnement. |
 | PWA non proposée | Vérifier HTTPS, manifeste JSON public et icônes ; les possibilités d'installation dépendent du navigateur. |
 
