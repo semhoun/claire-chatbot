@@ -136,7 +136,7 @@ http://127.0.0.1:8082 {
   route {
     @internal {
       method POST
-      path /open /snapshot /close
+      path /open /snapshot /check /close
     }
     handle @internal {
       rewrite * /sse-internal.php

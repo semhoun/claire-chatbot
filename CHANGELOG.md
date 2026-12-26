@@ -19,6 +19,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Choix de l’assistant** : dans le chat, le widget et la mini-application Telegram, la liste affiche uniquement le nom de chaque assistant, sans son type.
 
 ### Fixed
+- **Connexion au chat** : sous Docker, la vérification des droits toutes les 15 secondes n’interrompt plus le flux de réponses lorsque la session est valide.
 - **Détection des fichiers** : les deux parcours d’import RAG utilisent le type détecté dans le contenu du fichier pour choisir la conversion, même si le navigateur indique un type générique.
 - **Indexation RAG** : si la reconstruction de l’index échoue pendant un import, Claire conserve l’index précédent et tente de supprimer les données de l’import incomplet.
 - **Appels d’outils** : lorsqu’un outil optionnel est indisponible ou qu’un appel échoue de façon récupérable, Claire peut utiliser les autres outils et poursuivre sa réponse. Le chat et le widget distinguent les échecs des interruptions volontaires, en direct comme dans l’historique ([#5](https://github.com/semhoun/claire-chatbot/issues/5)).
