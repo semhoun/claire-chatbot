@@ -58,7 +58,7 @@ def run_case(browser, mode, viewport):
         "brainInfo": {"name": "Coach", "description": "Assistant", "avatar": "",
                       "theme": {"preset": "cyberpunk", "tokens": {}, "variants": {}}},
         "currentBrain": "coach", "brains": [], "comfyuiEnabled": False, "workflows": [], "currentWorkflow": "",
-        "longTermMemoryEnabled": False, "layoutMode": "full", "audioAvailable": False, "audioEnabled": False,
+        "longTermMemoryEnabled": False, "audioAvailable": False, "audioEnabled": False,
         "audioAutoGenerate": False, "audioDictationMode": "review", "audioVoice": "", "audioVoices": [],
         "audioTranscriptionModel": "", "audioSpeechModel": "", "audioMaxRecordingSeconds": 60,
         "user": None, "refreshBeforeExpire": 120, "refreshMinInterval": 30,
@@ -228,6 +228,13 @@ def run_case(browser, mode, viewport):
             editor.get_by_role("button", name=view, exact=True).click()
             sent = preview.locator('[data-group="sent"]')
             expect(sent).to_be_visible()
+            if view == "Chat":
+                assert preview.locator('.claire-app > .claire-chat-panel').evaluate('''panel => {
+                    const chat = panel.getBoundingClientRect()
+                    const frame = panel.parentElement.getBoundingClientRect()
+                    return chat.left > frame.left && chat.right < frame.right
+                        && chat.top > frame.top && chat.bottom < frame.bottom
+                }''')
             assert editor.evaluate('el => el.scrollWidth <= el.clientWidth')
             page.screenshot(path=str(ARTIFACTS / f"theme-{view}-{viewport['width']}.png"))
             sent.click()

@@ -30,9 +30,6 @@
     background: var(--claire-bubble-sent-background);
     color: var(--claire-bubble-sent-text);
 }
-.claire-message--received:not(.claire-message--tools-only, [role="alert"]) {
-    max-width: min(100%, 70ch);
-}
 .claire-message--received:not(.claire-message--tools-only, [role="alert"]) .claire-message__bubble {
     padding-block: var(--claire-space-3);
     border-inline-start: 3px solid var(--claire-accent-border-strong);

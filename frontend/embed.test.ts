@@ -89,7 +89,6 @@ function bootstrap(): ClaireBootstrap {
     workflows: [],
     currentWorkflow: '',
     longTermMemoryEnabled: false,
-    layoutMode: 'full',
     audioAvailable: false,
     audioEnabled: false,
     audioAutoGenerate: false,
@@ -941,36 +940,26 @@ describe('embed public API', () => {
     } finally { wrapper.unmount() }
   })
 
-  it.each(['full', 'compact'] as const)('initializes persisted %s layout and toggles only the normal app boundary', async layoutMode => {
+  it('ignores a legacy full layout preference and offers no width toggle', async () => {
     const fetchMock = vi.fn(async (input: string | URL, _init?: RequestInit) =>
       new Response(new URL(input).pathname === '/auth/resource-token' ? capability() : '0'))
     vi.stubGlobal('fetch', fetchMock)
     const bodyAttributes = document.body.outerHTML.split('>')[0]
-    const config: ClaireBootstrap = { ...bootstrap(), mode: 'normal', layoutMode, baseUrl: 'https://claire.test' }
+    const config = { ...bootstrap(), mode: 'normal' as const, layoutMode: 'full', baseUrl: 'https://claire.test' }
     const wrapper = mount(ClaireApp, { props: { config } })
     try {
       const root = wrapper.get('.claire-app')
-      expect(root.attributes('data-layout')).toBe(layoutMode)
+      expect(root.attributes('data-layout')).toBeUndefined()
       expect(wrapper.find('.claire-chat-panel > .claire-options-panel').exists()).toBe(true)
       expect(wrapper.find('.claire-chat-panel > .claire-options-backdrop').exists()).toBe(true)
       await wrapper.get('.claire-options-toggle').trigger('click')
-      for (const next of [layoutMode === 'compact' ? 'full' : 'compact', layoutMode]) {
-        await wrapper.get('#claire-toggle-layout-mode').trigger('click')
-        await flushPromises()
-        expect(root.attributes('data-layout')).toBe(next)
-        expect(wrapper.get('.claire-options-panel').classes()).toContain('claire-is-open')
-        expect(wrapper.get('#claire-toggle-layout-mode').text()).toContain(next === 'compact' ? 'Largeur 800px' : 'Plein écran')
-      }
-      const saves = fetchMock.mock.calls.filter(([url]) => new URL(url).pathname === '/config/layout_mode')
-      expect(saves.map(([, init]) => ({ method: init?.method, mode: (init?.body as URLSearchParams).get('mode') }))).toEqual([
-        { method: 'POST', mode: layoutMode === 'compact' ? 'full' : 'compact' },
-        { method: 'POST', mode: layoutMode },
-      ])
+      expect(wrapper.get('.claire-options-panel').classes()).toContain('claire-is-open')
+      expect(wrapper.find('#claire-toggle-layout-mode').exists()).toBe(false)
       expect(document.body.outerHTML.split('>')[0]).toBe(bodyAttributes)
     } finally { wrapper.unmount() }
   })
 
-  it.each(['normal', 'embed'] as const)('replaces theme bindings on the same compact root before settings resolve in %s', async mode => {
+  it.each(['normal', 'embed'] as const)('replaces theme bindings on the same root before settings resolve in %s', async mode => {
     const pending: Array<(response: Response) => void> = []
     const fetchMock = vi.fn(async (input: string | URL) => {
       const path = new URL(input).pathname
@@ -979,7 +968,7 @@ describe('embed public API', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     const bodyAttributes = document.body.outerHTML.split('>')[0]
-    const config: ClaireBootstrap = { ...bootstrap(), mode, layoutMode: 'compact', baseUrl: 'https://claire.test' }
+    const config: ClaireBootstrap = { ...bootstrap(), mode, baseUrl: 'https://claire.test' }
     config.brainInfo.theme = {
       preset: 'neon', tokens: { '--claire-accent': '#ff0000', '--claire-body-background': '#160b24', '--custom-old': '12px' },
       variants: { controls: 'outline', effects: 'glow', custom: 'old' },
@@ -993,7 +982,6 @@ describe('embed public API', () => {
     const wrapper = mount(ClaireApp, { props: { config } })
     try {
       const root = wrapper.get<HTMLElement>('.claire-app').element
-      expect(root.dataset.layout).toBe('compact')
       expect(root.style.getPropertyValue('--claire-body-background')).toBe('#160b24')
       expect(root.dataset.theme).toBe('neon')
       expect(root.dataset.themeControls).toBe('outline')
@@ -1005,7 +993,6 @@ describe('embed public API', () => {
       await wrapper.get('#claire-brain-selector').setValue('other')
       expect(wrapper.get('.claire-app').element).toBe(root)
       expect(root.dataset.theme).toBe('light')
-      expect(root.dataset.layout).toBe('compact')
       expect(root.style.getPropertyValue('--claire-body-background')).toBe('#ffffff')
       expect(root.dataset.themeControls).toBe('solid')
       expect(root.hasAttribute('data-theme-effects')).toBe(false)

@@ -527,7 +527,7 @@ describe('SessionClient', () => {
     client.initialize(token())
     const refresh = client.request('/auth/refresh')
     const first = client.request('/config/audio', { method: 'POST' })
-    const second = client.request('/config/layout_mode', { method: 'POST' })
+    const second = client.request('/config/audio', { method: 'POST' })
     await Promise.resolve()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const refreshed = token().replace('signature', 'refreshed')

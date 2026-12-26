@@ -84,7 +84,7 @@
     --claire-avatar-size: 44px;
     --claire-avatar-border: color-mix(in srgb, var(--claire-accent) 45%, var(--claire-border));
     --claire-avatar-shadow: var(--claire-elevation-low);
-    --claire-bubble-width: 82%;
+    --claire-bubble-width: 85%;
     --claire-bubble-radius: 18px;
     --claire-bubble-join-radius: 5px;
     --claire-bubble-tail-radius: 5px;

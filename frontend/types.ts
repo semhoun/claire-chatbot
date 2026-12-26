@@ -46,7 +46,6 @@ export interface UserInfo {
 }
 
 export type DisplayMode = 'normal' | 'embed'
-export type LayoutMode = 'full' | 'compact'
 export type AudioDictationMode = 'review' | 'auto_send'
 
 export interface AudioVoice {
@@ -75,7 +74,6 @@ export interface ClaireBootstrap {
   stopAvailable?: boolean
   semanticMemoryAvailable?: boolean
   semanticMemoryEnabled?: boolean
-  layoutMode: LayoutMode
   audioAvailable: boolean
   audioEnabled: boolean
   audioAutoGenerate: boolean

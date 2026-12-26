@@ -59,16 +59,17 @@ describe('common CSS contract', () => {
     expect(declarations('layout.css', '#claire-vue-app')).toEqual({ width: '100%', 'min-width': '0' })
     expect(declarations('layout.css', '.claire-app')).toMatchObject({ width: '100%', height: '100dvh', overflow: 'hidden' })
     expect(declarations('foundations.css', '.claire-app,\n.claire-app-base').background).toBe('var(--claire-body-background)')
-    const selector = '.claire-app[data-mode="normal"][data-layout="compact"] > .claire-chat-panel'
+    const selector = ':where(#claire-vue-app) .claire-app[data-mode="normal"] > .claire-chat-panel'
     expect(declarations('responsive.css', selector)).toEqual({
-      'max-width': '800px', margin: '24px auto', height: 'calc(100dvh - 48px)',
-      border: 'var(--claire-border-width) solid var(--claire-border)',
+      '--claire-reading-width': '1024px', 'max-width': 'var(--claire-reading-width)',
+      margin: '24px auto', height: 'calc(100dvh - 48px)',
+      border: 'calc(2 * var(--claire-border-width)) solid var(--claire-border)',
       'border-radius': 'var(--claire-radius)', 'box-shadow': 'var(--claire-shadow)',
     })
     for (const root of roots) root.walkRules(rule => {
       expect(rule.selector).not.toContain('claire-compact')
-      if (!rule.selector.includes('[data-layout=')) return
-      expect(rule.selector).toBe(selector)
+      expect(rule.selector).not.toContain('[data-layout=')
+      if (rule.selector !== selector) return
       expect(rule.parent?.type).toBe('atrule')
       expect((rule.parent as postcss.AtRule).params).toBe('(min-width: 681px)')
     })

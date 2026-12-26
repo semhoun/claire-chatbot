@@ -113,7 +113,6 @@ const currentWorkflow = ref(props.config.currentWorkflow)
 const longTermMemory = ref(props.config.longTermMemoryEnabled)
 const semanticMemory = ref(props.config.semanticMemoryEnabled === true)
 const semanticMemoryBusy = ref(false)
-const layoutMode = ref(props.config.layoutMode)
 const audioEnabled = ref(props.config.audioEnabled)
 const audioAutoGenerate = ref(props.config.audioAutoGenerate)
 const audioDictationMode = ref<AudioDictationMode>(props.config.audioDictationMode)
@@ -298,10 +297,6 @@ function beginNavigation(): void {
 }
 
 const brainName = computed(() => selectedBrain.value?.name ?? 'Assistant indisponible')
-
-const layoutLabel = computed(() => {
-  return layoutMode.value === 'compact' ? 'Largeur 800px' : 'Plein écran'
-})
 
 const selectionBlocked = computed(() => !!choiceNotice.value || refreshingChoices.value)
 const composerDisabled = computed(() => busy.value || responding.value || selectionBlocked.value)
@@ -1618,11 +1613,6 @@ function rebuildMemory(): void {
   })
 }
 
-async function toggleLayout(): Promise<void> {
-  layoutMode.value = layoutMode.value === 'full' ? 'compact' : 'full'
-  await postSetting('/config/layout_mode', { mode: layoutMode.value })
-}
-
 async function logout(): Promise<void> {
   {
     try {
@@ -1738,7 +1728,6 @@ onBeforeUnmount(() => {
     ref="rootElement"
     class="claire-app"
     :data-mode="config.mode"
-    :data-layout="layoutMode"
     :style="theme.tokens"
     :data-theme="theme.preset"
     :data-theme-controls="theme.variants.controls"
@@ -1913,7 +1902,6 @@ onBeforeUnmount(() => {
               <option v-for="workflow in choices.workflows" :key="workflow.slug" :value="workflow.slug">{{ workflow.label }}</option>
             </select>
           </label>
-          <button id="claire-toggle-layout-mode" class="claire-options-item" type="button" @click="toggleLayout"><span class="claire-options-item__label">Mode largeur</span><span class="claire-options-item__badge">{{ layoutLabel }}</span></button>
          </section>
          <section class="claire-options-panel__section"><h2 class="claire-options-panel__title">Mémoire</h2>
           <label class="claire-options-item"><span class="claire-options-item__label">Mémoire longue durée</span><input id="claire-long-term-memory" v-model="longTermMemory" type="checkbox" role="switch" @change="changeMemory"></label>

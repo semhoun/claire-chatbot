@@ -85,7 +85,6 @@ final readonly class FrontendConfigFactory
             'stopAvailable' => $this->settings->get('llm.stop.enabled', false) === true,
             'semanticMemoryAvailable' => $semanticAvailable,
             'semanticMemoryEnabled' => $semanticEnabled,
-            'layoutMode' => $session->get('layout_mode', 'full'),
             'audioAvailable' => $this->audioService->isAvailable(),
             'audioEnabled' => $session->get(
                 AudioServiceInterface::ENABLED_SESSION_KEY,

@@ -248,7 +248,7 @@ describe.each<DisplayMode>(['normal', 'embed'])('draft protection (%s)', mode =>
     const config: ClaireBootstrap = {
       mode, baseUrl: 'https://claire.test', acceptedExt: '.txt', threadId: 'original', sessionId: 'session',
       brainInfo, currentBrain: 'coach', brains: [{ ...brainInfo, slug: 'coach' }], comfyuiEnabled: false, workflows: [], currentWorkflow: '',
-      longTermMemoryEnabled: false, layoutMode: 'full', audioAvailable: true, audioEnabled: true,
+      longTermMemoryEnabled: false, audioAvailable: true, audioEnabled: true,
       audioAutoGenerate: false, audioDictationMode: 'auto_send', audioVoice: '', audioVoices: [],
       audioTranscriptionModel: '', audioSpeechModel: '', audioMaxRecordingSeconds: 60,
       user: { id: 'user', displayName: 'User' }, refreshBeforeExpire: 120, refreshMinInterval: 30,

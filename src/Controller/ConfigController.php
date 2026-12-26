@@ -108,34 +108,6 @@ final readonly class ConfigController
     }
 
     /**
-     * Set current layout width mode in session ("full" | "compact").
-     */
-    public function layoutMode(Request $request, Response $response): Response
-    {
-        $session = $this->getSession($request);
-
-        $data = (array) ($request->getParsedBody() ?? []);
-        $mode = (string) ($data['mode'] ?? '');
-        if (! in_array($mode, ['full', 'compact'], true)) {
-            return $response->withStatus(400);
-        }
-
-        $session->set('layout_mode', $mode);
-
-        $user = $this->entityManager->getRepository(User::class)->find($session->get(Auth::USERID));
-        if ($user === null) {
-            return $response->withStatus(404);
-        }
-
-        $params = $user->getParams() ?? [];
-        $params['layout_mode'] = $mode;
-        $user->setParams($params);
-        $this->entityManager->flush();
-
-        return $response->withStatus(204);
-    }
-
-    /**
      * Set current brain avatar in session (e.g. "claire" | "einstein").
      */
     public function brainAvatar(Request $request, Response $response): Response

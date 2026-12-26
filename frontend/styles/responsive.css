@@ -4,7 +4,6 @@
         --claire-chat-gutter: var(--claire-space-2);
         --claire-header-padding: var(--claire-space-2) var(--claire-space-3);
         --claire-header-gutter: var(--claire-space-3);
-        --claire-bubble-width: 94%;
         --claire-composer-padding: var(--claire-space-2);
     }
 
@@ -62,12 +61,13 @@
 
 /* Page and viewport overlays use viewport queries, not chat/container queries. */
 @media (min-width: 681px) {
-    .claire-app[data-mode="normal"][data-layout="compact"] > .claire-chat-panel {
-        max-width: 800px;
+    :where(#claire-vue-app) .claire-app[data-mode="normal"] > .claire-chat-panel {
+        --claire-reading-width: 1024px;
+        max-width: var(--claire-reading-width);
         margin: 24px auto;
         height: calc(100vh - 48px);
         height: calc(100dvh - 48px);
-        border: var(--claire-border-width) solid var(--claire-border);
+        border: calc(2 * var(--claire-border-width)) solid var(--claire-border);
         border-radius: var(--claire-radius);
         box-shadow: var(--claire-shadow);
     }
@@ -76,9 +76,6 @@
 @media (max-width: 680px) {
     .claire-app {
         --claire-embed-inset: var(--claire-space-2);
-    }
-    #claire-toggle-layout-mode {
-        display: none;
     }
 }
 

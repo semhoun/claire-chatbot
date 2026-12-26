@@ -26,6 +26,12 @@ onMounted(() => {
   sheet.textContent = styles + `
     :host { position: relative; inset: auto; z-index: auto; pointer-events: auto; }
     .claire-app { height: 600px; transform-origin: top left; }
+    .claire-app[data-mode="normal"] { box-sizing: border-box; padding: 24px 6%; }
+    .claire-app[data-mode="normal"] > .claire-chat-panel {
+      border: calc(2 * var(--claire-border-width)) solid var(--claire-border);
+      border-radius: var(--claire-radius);
+      box-shadow: var(--claire-shadow);
+    }
     .contents { display: contents; }
     .claire-embed-wrapper { position: absolute; inset: auto 0 0 auto; }
     .claire-embed:not(.is-collapsed) { width: 400px; height: 600px; }
@@ -82,7 +88,7 @@ const messages = [
     </div>
     <div ref="frame" class="theme-preview-frame" :class="{ widget }" :style="{ height: `${600 * scale}px` }" />
     <Teleport v-if="target" :to="target">
-      <div class="claire-app" :data-mode="widget ? 'embed' : 'normal'" data-layout="full"
+      <div class="claire-app" :data-mode="widget ? 'embed' : 'normal'"
         :data-theme="slug" :data-theme-controls="definition.variants.controls" :data-theme-effects="definition.variants.effects"
         :style="[definition.tokens, { width: `${naturalWidth}px`, transform: `scale(${scale})` }]" @click.stop @keydown.stop>
         <div :class="widget ? 'claire-embed-wrapper' : 'claire-chat-panel'">

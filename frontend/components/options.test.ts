@@ -16,7 +16,7 @@ function config(mode: DisplayMode): ClaireBootstrap {
   return {
     mode, baseUrl: 'https://claire.test/subpath', acceptedExt: '.txt', threadId: 'current', sessionId: 'session-1',
     brainInfo, currentBrain: 'claire', brains: [{ ...brainInfo, slug: 'claire' }],
-    comfyuiEnabled: false, workflows: [], currentWorkflow: '', longTermMemoryEnabled: false, layoutMode: 'full',
+    comfyuiEnabled: false, workflows: [], currentWorkflow: '', longTermMemoryEnabled: false,
     audioAvailable: false, audioEnabled: false, audioAutoGenerate: false, audioDictationMode: 'review',
     audioVoice: '', audioVoices: [], audioTranscriptionModel: '', audioSpeechModel: '', audioMaxRecordingSeconds: 60,
     user: { id: 'user-1', displayName: 'User' }, refreshBeforeExpire: 120, refreshMinInterval: 30,

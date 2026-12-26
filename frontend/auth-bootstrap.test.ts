@@ -70,14 +70,14 @@ describe('normal server-backed authentication bootstrap', () => {
 
   it('checks status before bootstrap and transfers authoritative theme and deadlines', async () => {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: 'opaque' }))
-    const fetchMock = vi.fn().mockResolvedValueOnce(status()).mockResolvedValueOnce(Response.json({ ...config, layoutMode: 'compact' }))
+    const fetchMock = vi.fn().mockResolvedValueOnce(status()).mockResolvedValueOnce(Response.json(config))
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mount(PublicApp, { props: { data: { page: 'app', baseUrl: '' } }, global: {
       stubs: { ClaireApp: { name: 'ClaireApp', props: ['config'], template: '<div data-chat>Chat</div>' } },
     } })
     await flushPromises()
     expect(wrapper.find('[data-chat]').exists()).toBe(true)
-    expect(wrapper.getComponent({ name: 'ClaireApp' }).props('config')).toMatchObject({ brainInfo: { theme }, layoutMode: 'compact', sessionToken: 'opaque',
+    expect(wrapper.getComponent({ name: 'ClaireApp' }).props('config')).toMatchObject({ brainInfo: { theme }, sessionToken: 'opaque',
       sessionMetadata: { tokenRefreshAt: expect.any(Number) } })
     expect(fetchMock.mock.calls.map(call => new URL(call[0]).pathname)).toEqual(['/auth/status', '/'])
     expect(new Headers(fetchMock.mock.calls[0][1].headers).get('X-Claire-Auth')).toBe('Bearer opaque')

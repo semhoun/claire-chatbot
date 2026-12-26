@@ -7,12 +7,17 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-26
+
 ### Added
 - **Suivi de l’OCR** : les métriques OpenTelemetry indiquent le nombre de requêtes distantes, leur durée, les pages envoyées et les catégories d’erreur, sans enregistrer le contenu des documents.
 - **PDF scannés dans le RAG** : Mistral OCR peut convertir les PDF en Markdown. Désactivée par défaut, cette option (`MISTRAL_OCR_ENABLED=true`) transmet le document complet au fournisseur configuré, avec facturation par page.
 - **Bibliothèque d’avatars** : les administrateurs peuvent importer des fichiers PNG, JPEG ou WebP (1 Mio maximum), agrandir les aperçus et partager un portrait entre plusieurs assistants. La galerie affiche le nombre d’utilisations et permet de supprimer les images inutilisées.
 
 ### Changed
+- **Affichage du chat** : sur ordinateur, le chat reste centré avec une largeur maximale de 1 024 px et une bordure extérieure deux fois plus épaisse. Le choix de largeur et le mode plein écran ont été supprimés.
+- **Messages** : les bulles de l’utilisateur et de l’assistant occupent au maximum 85 % de la largeur disponible, sur ordinateur, sur mobile et dans le widget.
+- **Options du chat** : une infobulle présente désormais l’aide sur la mémoire sémantique.
 - **Mémoire sémantique** : Claire détecte automatiquement la taille des vecteurs sans appel supplémentaire au fournisseur. Laissez `SEMANTIC_MEMORY_DIMENSIONS` à `0` ou omettez la variable pour utiliser ce mode. Un entier positif conserve la validation stricte.
 - **Configuration OCR** : au démarrage, Claire vérifie les limites de taille et de pages des PDF. Si l’OCR distant est activé, elle exige aussi une clé, un modèle et une URL HTTPS.
 - **Import de PDF** : Poppler extrait désormais le texte localement par défaut. Claire vérifie la taille et le nombre de pages avant tout envoi à l’OCR (limites configurables de 20 Mio et 200 pages par défaut). Utilisez la nouvelle image Docker ou installez `poppler-utils` hors Docker, même si l’OCR est activé.
@@ -20,6 +25,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 - **Choix de l’assistant** : dans le chat, le widget et la mini-application Telegram, la liste affiche uniquement le nom de chaque assistant, sans son type.
 
 ### Fixed
+- **Aperçu des thèmes** : l’éditeur affiche désormais le fond du thème autour du chat, avec la même bordure extérieure que dans l’application.
 - **Connexion au chat** : sous Docker, la vérification des droits toutes les 15 secondes n’interrompt plus le flux de réponses lorsque la session est valide.
 - **Détection des fichiers** : les deux parcours d’import RAG utilisent le type détecté dans le contenu du fichier pour choisir la conversion, même si le navigateur indique un type générique.
 - **Indexation RAG** : si la reconstruction de l’index échoue pendant un import, Claire conserve l’index précédent et tente de supprimer les données de l’import incomplet.
@@ -889,7 +895,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ---
 
-[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.4.0...HEAD
+[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.4.1...HEAD
+[2.4.1]: https://github.com/semhoun/claire-chatbot/compare/2.4.0...2.4.1
 [2.4.0]: https://github.com/semhoun/claire-chatbot/compare/2.3.1...2.4.0
 [2.3.1]: https://github.com/semhoun/claire-chatbot/compare/2.3.0...2.3.1
 [2.3.0]: https://github.com/semhoun/claire-chatbot/compare/2.2.4...2.3.0
