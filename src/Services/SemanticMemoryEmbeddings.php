@@ -13,7 +13,7 @@ final readonly class SemanticMemoryEmbeddings implements EmbeddingsProviderInter
 {
     public function __construct(private EmbeddingsProviderInterface $embeddingsProvider, private int $dimensions)
     {
-        if ($dimensions < 1) {
+        if ($dimensions < 0) {
             throw new \InvalidArgumentException('Invalid semantic memory dimensions');
         }
     }
@@ -22,7 +22,7 @@ final readonly class SemanticMemoryEmbeddings implements EmbeddingsProviderInter
     public function embedText(string $text): array
     {
         $embedding = $this->embeddingsProvider->embedText($text);
-        self::validate($embedding, $this->dimensions);
+        self::validate($embedding, $this->dimensions ?: count($embedding));
         return $embedding;
     }
 

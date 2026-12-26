@@ -187,7 +187,7 @@ final class SemanticMemoryTest extends TestCase
         }
         self::assertNull($this->registry->source('ALICE', $id));
         self::assertNull($this->registry->source('alice', strtoupper($id)));
-        self::assertSame([], $this->registry->threads('ALICE', 'other'));
+        self::assertSame([], $this->registry->threadsByDimensions('ALICE', 'other', 'synthetic/model-v1'));
         self::assertFalse($this->memory->index('ALICE', $id));
         self::assertSame('', $this->memory->recall('ALICE', 'other', 'query'));
         $this->memory->purge('ALICE');
@@ -220,7 +220,7 @@ final class SemanticMemoryTest extends TestCase
             $this->sql->update($table, ['user_id' => 'ALICE'], ['user_id' => 'alice']);
             self::assertNull($this->registry->source('alice', $id));
             self::assertSame([], $this->registry->pending());
-            self::assertSame([], $this->registry->threads('alice', 'other'));
+            self::assertSame([], $this->registry->threadsByDimensions('alice', 'other', 'synthetic/model-v1'));
             self::assertFalse($this->memory->index('alice', $id));
             $this->sql->update($table, ['user_id' => 'alice'], ['user_id' => 'ALICE']);
         }
@@ -237,7 +237,7 @@ final class SemanticMemoryTest extends TestCase
         $this->sql->update('account', ['id' => 'ALICE'], ['id' => 'alice']);
         self::assertNull($this->registry->source('alice', $id));
         self::assertSame([], $this->registry->pending());
-        self::assertSame([], $this->registry->threads('alice', 'other'));
+        self::assertSame([], $this->registry->threadsByDimensions('alice', 'other', 'synthetic/model-v1'));
         self::assertFalse($this->memory->index('alice', $pending));
         self::assertSame('', $this->memory->recall('alice', 'other', 'query'));
         $this->sql->delete('account', ['id' => 'ALICE']);
@@ -724,6 +724,45 @@ final class SemanticMemoryTest extends TestCase
         self::assertSame('', $this->memory->recall('alice', 'other', 'query'));
     }
 
+    public function testAutoDimensionsReuseExistingIndexWithoutProbeOrRedis(): void
+    {
+        $this->registry->setEnabled('alice', true);
+        $auto = $this->service(dimensions: 0, cache: static fn () => throw new \RuntimeException());
+        self::assertSame('', $auto->recall('alice', 'other', 'query'));
+        self::assertTrue($auto->index('alice', $this->turn('first')));
+        self::assertSame(1, $this->embeddings->calls);
+        self::assertFileExists($this->indexPath());
+        self::assertStringContainsString('thread-first', $this->memory->recall('alice', 'other', 'query'));
+        self::assertTrue($this->memory->index('alice', $this->turn('second')));
+        $fresh = $this->service(dimensions: 0);
+        self::assertStringContainsString('thread-second', $fresh->recall('alice', 'other', 'query'));
+        self::assertSame(4, $this->embeddings->calls);
+        $this->embeddings->vector = [1.0, 0.0];
+        self::assertSame('', $fresh->recall('alice', 'other', 'query'));
+    }
+
+    public function testAutoDimensionsUseCacheToDisambiguateIndexes(): void
+    {
+        $this->registry->setEnabled('alice', true);
+        self::assertTrue($this->memory->index('alice', $this->turn('old')));
+        $redis = $this->createMock(\App\Services\RedisClient::class);
+        $key = 'claire:semantic:dimensions:' . hash('sha256', 'synthetic/model-v1');
+        $redis->expects(self::once())->method('setex')->with($key, 86400, '2')->willReturn(true);
+        $redis->expects(self::once())->method('get')->with($key)->willReturn('2');
+        $auto = $this->service(dimensions: 0, cache: static fn () => $redis);
+        $id = $this->turn('new');
+        $this->embeddings->vector = [];
+        self::assertFalse($auto->index('alice', $id));
+        $this->embeddings->vector = [1.0, 0.0];
+        self::assertTrue($auto->index('alice', $id));
+        $calls = $this->embeddings->calls;
+        self::assertSame('', $this->service(dimensions: 0)->recall('alice', 'other', 'query'));
+        self::assertSame($calls, $this->embeddings->calls);
+        $result = $auto->recall('alice', 'other', 'query');
+        self::assertStringContainsString('thread-new', $result);
+        self::assertStringNotContainsString('thread-old', $result);
+    }
+
     public function testEmbeddingFailureAndDimensionChangeAreFailOpenAndReplayable(): void
     {
         $this->registry->setEnabled('alice', true);
@@ -874,10 +913,13 @@ final class SemanticMemoryTest extends TestCase
         self::assertSame([], glob(dirname($this->indexPath()) . '/.semantic-*'));
     }
 
-    private function service(string $model = 'synthetic/model-v1'): SemanticMemoryService
-    {
+    private function service(
+        string $model = 'synthetic/model-v1',
+        int $dimensions = 3,
+        ?\Closure $cache = null,
+    ): SemanticMemoryService {
         return new SemanticMemoryService($this->sql, $this->registry, $this->embeddings,
-            new NullLogger(), $this->directory, $model, 3, enabled: true);
+            new NullLogger(), $this->directory, $model, $dimensions, enabled: true, dimensionCache: $cache);
     }
 
     private function indexPath(): string

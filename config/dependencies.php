@@ -181,6 +181,7 @@ return [
                 (int) $settings->get('llm.semanticMemory.dimensions', 0),
                 $settings->get('llm.semanticMemory.enabled', false) === true,
                 (int) $settings->get('llm.semanticMemory.topK', 4),
+                static fn (): RedisClient => $container->get(RedisClient::class),
             ),
     ),
     Logger::class => static function (Settings $settings): Logger {

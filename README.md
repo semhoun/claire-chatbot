@@ -179,7 +179,7 @@ Pour MySQL/MariaDB ou PostgreSQL, ajoutez `DATABASE_HOST`, `DATABASE_PORT`, `DAT
 | RAG | `OPENAPI_MODEL_EMBED`, `RAG_CHUNK_SIZE=1000`, `RAG_TOP_K=4`. |
 | Mémoire durable | `LONG_TERM_MEMORY_MAX_CHARACTERS=4000`, `LONG_TERM_MEMORY_UPDATE_EVERY_USER_MESSAGES=5`, `LONG_TERM_MEMORY_REBUILD_BATCH_SIZE=20`. |
 | Arrêt coopératif | `CLAIRE_STOP_ENABLED=true` par défaut. Les migrations SQL doivent être appliquées ; utiliser `false` pendant la bascule des processus. |
-| Mémoire sémantique | `SEMANTIC_MEMORY_ENABLED=false`, `OPENAPI_MODEL_EMBED` (fournisseur/modèle RAG partagé), `SEMANTIC_MEMORY_DIMENSIONS` (dimension exacte du modèle, obligatoire avant activation). |
+| Mémoire sémantique | `SEMANTIC_MEMORY_ENABLED=false`, `OPENAPI_MODEL_EMBED` (fournisseur/modèle RAG partagé), `SEMANTIC_MEMORY_DIMENSIONS` (absent ou `0` : détection automatique ; entier positif : validation stricte). |
 | Images | `COMFYUI_ENABLED=false`, `COMFYUI_URL`, `COMFYUI_DEFAULT_WORKFLOW`. |
 | PDF | `PDF_ENABLED=true`, `PDF_DEFAULT_FORMAT=html`, `PDF_DEFAULT_PAGE_SIZE=A4`, `PDF_MAX_PAGES=100`, `PDF_TEMP_DIR`. |
 | Telegram | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` pour `/stop@nomdubot`. |
@@ -238,6 +238,8 @@ Lorsque l'arrêt coopératif est activé sur le serveur, le bouton **Arrêter** 
 Cette conservation dépend de la confirmation durable de l'état `stopped`. Une panne avant cette confirmation peut entraîner la restauration du checkpoint antérieur, plutôt que la conservation du texte partiel.
 
 La **mémoire sémantique** est une option séparée du profil textuel. Après activation serveur, chaque utilisateur choisit explicitement de l'activer dans les options web/widget ou la Mini-App. Seuls les nouveaux échanges éligibles, terminés avec succès sous ce consentement, envoient des extraits au fournisseur d'embeddings configuré. Aucun historique ancien n'est réindexé automatiquement. Le rappel partage les sources entre agents du même utilisateur, exclut la conversation courante et traite leur contenu comme des données non fiables. Une panne d'embeddings ne doit pas faire échouer le chat.
+
+En mode automatique, Claire mesure les vecteurs reçus lors de l’indexation, sans requête de test. Le rappel réutilise les index compatibles existants. Si plusieurs dimensions sont admissibles pour le même fournisseur et modèle, Claire utilise la dernière taille observée en cache Redis (24 h). En cas d’ambiguïté sans cache, le rappel est ignoré jusqu’à la prochaine indexation ou au choix d’une dimension explicite.
 
 Lors du rappel, le texte de la requête courante est également envoyé au fournisseur d'embeddings lorsqu'un index admissible existe. Tenez compte de ces transmissions et de leur coût avant d'activer cette fonction.
 

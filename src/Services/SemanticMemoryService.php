@@ -26,6 +26,7 @@ final readonly class SemanticMemoryService
         private int $dimensions,
         private bool $enabled = false,
         private int $topK = 4,
+        private ?\Closure $dimensionCache = null,
     ) {
         if ($directory === '' || $topK < 1 || $topK > 20) {
             throw new \InvalidArgumentException('Invalid semantic memory configuration');
@@ -51,12 +52,15 @@ final readonly class SemanticMemoryService
             }
 
             // Network work must not hold a SQL or filesystem lock.
-            $embedding = $this->embeddings()->embedText($source['content']);
+            $embedding = $this->embeddings($this->dimensions)->embedText($source['content']);
+            $dimensions = count($embedding);
+            $this->cachedDimensions($dimensions);
             return $this->withLock($userId, fn (string $directory): bool => $this->connection->transactional(function () use (
                 $userId,
                 $documentId,
                 $pref,
                 $embedding,
+                $dimensions,
                 $directory,
             ): bool {
                 $this->semanticMemoryRegistry->lock($userId);
@@ -69,12 +73,12 @@ final readonly class SemanticMemoryService
                     return false;
                 }
 
-                $name = $this->name($pref['indexVersion']);
+                $name = $this->name($pref['indexVersion'], $dimensions);
                 $documents = $this->readValid($userId, $directory . '/' . $name . '.store');
                 $documents[$documentId] = $this->document($source, $embedding);
                 $this->replace($directory, $name, array_values($documents));
                 $this->connection->update('semantic_memory_excerpt', [
-                    'status' => 'indexed', 'model' => $this->model, 'dimensions' => $this->dimensions,
+                    'status' => 'indexed', 'model' => $this->model, 'dimensions' => $dimensions,
                     'updated_at' => time(),
                 ], ['id' => $documentId, 'user_id' => $userId, 'status' => 'pending']);
                 return true;
@@ -103,16 +107,23 @@ final readonly class SemanticMemoryService
                 return '';
             }
 
-            $threads = $this->semanticMemoryRegistry->threads($userId, $currentThread);
+            $groups = $this->semanticMemoryRegistry->threadsByDimensions($userId, $currentThread, $this->model);
+            if ($groups === []) {
+                return '';
+            }
+
+            $dimensions = $this->dimensions
+                ?: (count($groups) === 1 ? array_key_first($groups) : $this->cachedDimensions());
+            $threads = $groups[$dimensions] ?? [];
             $directory = $this->ownerDirectory($userId);
-            $name = $this->name($pref['indexVersion']);
+            $name = $this->name($pref['indexVersion'], $dimensions);
             if ($threads === [] || ! is_file($directory . '/' . $name . '.store')) {
                 return '';
             }
 
             $semanticMemoryRetrieval = new SemanticMemoryRetrieval(
                 new FileVectorStore($directory, topK: $this->topK, name: $name),
-                $this->embeddings(),
+                $this->embeddings($dimensions),
                 $threads,
             );
             $documents = $semanticMemoryRetrieval->retrieve(new UserMessage(mb_substr($query, 0, 8000)));
@@ -124,6 +135,7 @@ final readonly class SemanticMemoryService
                 $budget,
                 $currentThread,
                 $threads,
+                $dimensions,
             ): string {
                 $this->semanticMemoryRegistry->lock($userId);
                 if ($this->semanticMemoryRegistry->preference($userId) !== $pref) {
@@ -141,7 +153,7 @@ final readonly class SemanticMemoryService
                     $source = $this->semanticMemoryRegistry->source($userId, (string) $document->getId());
                     if ($source === null || $source['status'] !== 'indexed'
                         || $source['thread_id'] === $currentThread || ! in_array($source['thread_id'], $threads, true)
-                        || $source['model'] !== $this->model || (int) $source['dimensions'] !== $this->dimensions) {
+                        || $source['model'] !== $this->model || (int) $source['dimensions'] !== $dimensions) {
                         continue;
                     }
 
@@ -286,7 +298,7 @@ final readonly class SemanticMemoryService
                 'consentRevision' => (int) $source['consent_revision'],
                 'indexVersion' => (int) $source['index_version'],
                 'model' => $source['model'] ?? $this->model,
-                'dimensions' => (int) ($source['dimensions'] ?? $this->dimensions),
+                'dimensions' => count($embedding),
             ]);
     }
 
@@ -347,19 +359,41 @@ final readonly class SemanticMemoryService
         return rtrim($this->directory, '/') . '/' . hash('sha256', $userId);
     }
 
-    private function name(int $version): string
+    /** Only a hint for choosing between multiple authorized indexes, never a substitute for validation. */
+    private function cachedDimensions(?int $observed = null): int
     {
-        return 'v' . $version . '-' . hash('sha256', $this->model . ':' . $this->dimensions);
+        if ($this->dimensions !== 0 || $this->dimensionCache === null) {
+            return 0;
+        }
+
+        try {
+            $redis = ($this->dimensionCache)();
+            $key = 'claire:semantic:dimensions:' . hash('sha256', $this->model);
+            if ($observed === null) {
+                return (int) $redis->get($key);
+            }
+
+            $redis->setex($key, 86400, (string) $observed);
+        } catch (Throwable $throwable) {
+            $this->log('dimension-cache', $throwable);
+        }
+
+        return 0;
     }
 
-    private function embeddings(): SemanticMemoryEmbeddings
+    private function name(int $version, int $dimensions): string
+    {
+        return 'v' . $version . '-' . hash('sha256', $this->model . ':' . $dimensions);
+    }
+
+    private function embeddings(int $dimensions): SemanticMemoryEmbeddings
     {
         if (! $this->embeddingsProvider instanceof EmbeddingsProviderInterface
             || $this->model === '' || strlen($this->model) > 255) {
             throw new RuntimeException('Semantic embeddings are not configured');
         }
 
-        return new SemanticMemoryEmbeddings($this->embeddingsProvider, $this->dimensions);
+        return new SemanticMemoryEmbeddings($this->embeddingsProvider, $dimensions);
     }
 
     private function log(string $operation, Throwable $throwable): void

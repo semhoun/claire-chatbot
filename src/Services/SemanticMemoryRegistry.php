@@ -392,11 +392,11 @@ final readonly class SemanticMemoryRegistry
         return $ids === [] ? null : array_intersect_key($source, $row) + ['source_ids' => $ids];
     }
 
-    /** @return list<string> Server-derived allowlist, never supplied by the client. */
-    public function threads(string $userId, string $currentThread): array
+    /** @return array<int, list<string>> Authorized threads grouped by vector size. */
+    public function threadsByDimensions(string $userId, string $currentThread, string $model): array
     {
-        return $this->connection->fetchFirstColumn(
-            'SELECT DISTINCT e.thread_id FROM semantic_memory_excerpt e'
+        $rows = $this->connection->iterateAssociative(
+            'SELECT DISTINCT e.thread_id, e.dimensions FROM semantic_memory_excerpt e'
             . ' JOIN account a ON a.id = e.user_id AND ' . $this->exactIdentity('a.id', 'e.user_id')
             . ' JOIN chat_history h ON h.user_id = e.user_id AND h.thread_id = e.thread_id'
             . ' AND ' . $this->exactIdentity('h.user_id', 'e.user_id')
@@ -404,9 +404,16 @@ final readonly class SemanticMemoryRegistry
             . ' JOIN semantic_memory_preference p ON p.user_id = e.user_id AND p.index_version = e.index_version'
             . ' AND ' . $this->exactIdentity('p.user_id', 'e.user_id')
             . " WHERE e.user_id = ? AND e.thread_id <> ? AND e.status = 'indexed' AND p.enabled = 1"
-            . ' AND ' . $this->exactIdentity('e.user_id', '?'),
-            [$userId, $currentThread, $userId],
+            . ' AND ' . $this->exactIdentity('e.user_id', '?')
+            . ' AND e.dimensions > 0 AND ' . $this->exactIdentity('e.model', '?'),
+            [$userId, $currentThread, $userId, $model],
         );
+        $groups = [];
+        foreach ($rows as $row) {
+            $groups[(int) $row['dimensions']][] = $row['thread_id'];
+        }
+
+        return $groups;
     }
 
     /** Serialize with consent/deletion transactions, including under MySQL REPEATABLE READ. */
