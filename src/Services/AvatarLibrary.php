@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use InvalidArgumentException;
-use LogicException;
-use RuntimeException;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use InvalidArgumentException;
+use LogicException;
+use RuntimeException;
 
 final readonly class AvatarLibrary
 {
@@ -49,10 +49,13 @@ final readonly class AvatarLibrary
             if (@file_put_contents($temporary, $image) !== strlen($image) || ! @rename($temporary, $path)) {
                 throw new RuntimeException('Écriture de l’avatar impossible.');
             }
-            $result = $this->verified(compact('id', 'name', 'width', 'height') + [
+            $avatar = ['id' => $id, 'name' => $name, 'width' => $width, 'height' => $height];
+            $result = $this->verified($avatar + [
                 'usageCount' => 0, 'activeCount' => 0,
             ], $image);
-            $this->db->insert('avatar', compact('id', 'fingerprint', 'name', 'mime', 'width', 'height') + [
+            $this->db->insert('avatar', $avatar + [
+                'fingerprint' => $fingerprint,
+                'mime' => $mime,
                 'size_bytes' => strlen($image),
             ]);
             $inserted = true;
@@ -68,57 +71,6 @@ final readonly class AvatarLibrary
         }
     }
 
-    private function verified(array $avatar, string $image): array
-    {
-        if (! preg_match(self::ID, $avatar['id'])
-            || @file_get_contents($this->directory . '/' . $avatar['id'], length: strlen($image) + 1) !== $image) {
-            throw new RuntimeException('Avatar absent ou endommagé.');
-        }
-        return $avatar;
-    }
-
-    /** @return array{string,string,int,int} */
-    private function encode(string $bytes, bool $legacy): array
-    {
-        if (strlen($bytes) > self::MAX_BYTES * ($legacy ? 5 : 1)) {
-            throw new InvalidArgumentException('Image trop volumineuse.');
-        }
-        $info = @getimagesizefromstring($bytes);
-        if (! $info || (! in_array($info[2], self::TYPES, true) && ! ($legacy && $info[2] === IMAGETYPE_GIF))) {
-            throw new InvalidArgumentException('Fichier PNG, JPEG ou WebP attendu.');
-        }
-        [$w, $h, $type] = $info;
-        if ($w < 1 || $h < 1 || $w * $h > 16_000_000) {
-            throw new InvalidArgumentException('Dimensions invalides (16 mégapixels maximum).');
-        }
-        $source = @imagecreatefromstring($bytes);
-        if (! $source) {
-            throw new InvalidArgumentException('Image illisible.');
-        }
-        $scale = min(1, 512 / max($w, $h));
-        $width = max(1, (int) round($w * $scale));
-        $height = max(1, (int) round($h * $scale));
-        $image = imagecreatetruecolor($width, $height);
-        imagealphablending($image, false);
-        imagesavealpha($image, true);
-        imagecopyresampled($image, $source, 0, 0, 0, 0, $width, $height, imagesx($source), imagesy($source));
-        ob_start();
-        try {
-            $ok = match ($type) {
-                IMAGETYPE_JPEG => imagejpeg($image, null, 90),
-                IMAGETYPE_WEBP => imagewebp($image, null, 90),
-                default => imagepng($image),
-            };
-            $encoded = ob_get_contents();
-        } finally {
-            ob_end_clean();
-        }
-        if (! $ok || ! $encoded || ! @imagecreatefromstring($encoded)) {
-            throw new RuntimeException('Encodage de l’avatar impossible.');
-        }
-        return [$encoded, $type === IMAGETYPE_GIF ? 'image/png' : $info['mime'], $width, $height];
-    }
-
     public function catalog(?string $fingerprint = null): array
     {
         $filter = $fingerprint === null ? '' : 'WHERE v.fingerprint = ?';
@@ -126,7 +78,7 @@ final readonly class AvatarLibrary
             SELECT v.id, v.name, v.width, v.height, COUNT(a.avatar_id) AS usage_count,
                 COUNT(CASE WHEN a.active = TRUE AND a.family = 'brain' THEN 1 END) AS active_count
             FROM avatar v LEFT JOIN addon a ON a.avatar_id = v.id
-            $filter
+            {$filter}
             GROUP BY v.id, v.name, v.width, v.height ORDER BY v.name, v.id
             SQL, $fingerprint === null ? [] : [$fingerprint]);
         return array_map(static fn (array $row): array => [
@@ -187,5 +139,56 @@ final readonly class AvatarLibrary
             throw new RuntimeException('Suppression du fichier impossible.');
         }
         return true;
+    }
+
+    private function verified(array $avatar, string $image): array
+    {
+        if (! preg_match(self::ID, $avatar['id'])
+            || @file_get_contents($this->directory . '/' . $avatar['id'], length: strlen($image) + 1) !== $image) {
+            throw new RuntimeException('Avatar absent ou endommagé.');
+        }
+        return $avatar;
+    }
+
+    /** @return array{string,string,int,int} */
+    private function encode(string $bytes, bool $legacy): array
+    {
+        if (strlen($bytes) > self::MAX_BYTES * ($legacy ? 5 : 1)) {
+            throw new InvalidArgumentException('Image trop volumineuse.');
+        }
+        $info = @getimagesizefromstring($bytes);
+        if (! $info || (! in_array($info[2], self::TYPES, true) && (! $legacy || $info[2] !== IMAGETYPE_GIF))) {
+            throw new InvalidArgumentException('Fichier PNG, JPEG ou WebP attendu.');
+        }
+        [$w, $h, $type] = $info;
+        if ($w < 1 || $h < 1 || $w * $h > 16_000_000) {
+            throw new InvalidArgumentException('Dimensions invalides (16 mégapixels maximum).');
+        }
+        $source = @imagecreatefromstring($bytes);
+        if (! $source) {
+            throw new InvalidArgumentException('Image illisible.');
+        }
+        $scale = min(1, 512 / max($w, $h));
+        $width = max(1, (int) round($w * $scale));
+        $height = max(1, (int) round($h * $scale));
+        $image = imagecreatetruecolor($width, $height);
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+        imagecopyresampled($image, $source, 0, 0, 0, 0, $width, $height, imagesx($source), imagesy($source));
+        ob_start();
+        try {
+            $ok = match ($type) {
+                IMAGETYPE_JPEG => imagejpeg($image, null, 90),
+                IMAGETYPE_WEBP => imagewebp($image, null, 90),
+                default => imagepng($image),
+            };
+            $encoded = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        if (! $ok || ! $encoded || ! @imagecreatefromstring($encoded)) {
+            throw new RuntimeException('Encodage de l’avatar impossible.');
+        }
+        return [$encoded, $type === IMAGETYPE_GIF ? 'image/png' : $info['mime'], $width, $height];
     }
 }

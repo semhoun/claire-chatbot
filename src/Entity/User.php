@@ -38,7 +38,9 @@ class User
     /** @return array<string, mixed>|null */
     public function getParams(): ?array
     {
-        return $this->preference?->getParams() ?: null;
+        $params = $this->preference?->getParams();
+
+        return $params === [] ? null : $params;
     }
 
     /** @param array<string, mixed>|null $params */

@@ -5,18 +5,13 @@ declare(strict_types=1);
 use App\Middleware\AuthMiddleware;
 use App\Middleware\BaseUrlMiddleware;
 use App\Middleware\CorsMiddleware;
-use App\Middleware\HttpSessionMiddleware;
 use App\Middleware\PingMiddleware;
+use App\Middleware\RouteSessionMiddleware;
 use App\Renderer\HtmlErrorRenderer;
 use App\Renderer\JsonErrorRenderer;
 use App\Services\Settings;
-use Psr\Http\Message\ResponseInterface;
-use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 use RKA\Middleware\ProxyDetection;
 use Slim\App;
-use Slim\MiddlewareDispatcher;
-use Slim\Routing\RouteContext;
 
 return static function (App $app): void {
     $container = $app->getContainer();
@@ -24,18 +19,7 @@ return static function (App $app): void {
 
     // Must be first because called in reverse order, so Auth must be the last called
     $app->add(AuthMiddleware::class);
-    $app->add(function (
-        ServerRequestInterface $request,
-        RequestHandlerInterface $next,
-    ) use ($container): ResponseInterface {
-        if (RouteContext::fromRequest($request)->getRoute()?->getName() === 'avatar.public') {
-            return $next->handle($request);
-        }
-        $sessions = new MiddlewareDispatcher($next);
-        $sessions->add($container->get(HttpSessionMiddleware::class));
-        $sessions->add($container->get(\Semhoun\SlimSession\Http\SessionMiddleware::class));
-        return $sessions->handle($request);
-    });
+    $app->add(new RouteSessionMiddleware($container));
     // Resolve the public image route before opening a session.
     $app->addRoutingMiddleware();
 

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "901f5e1dbc4258675d889137a86fc22e",
+    "content-hash": "f7b95e8cce7db7e5a692d9acd93f2c0c",
     "packages": [
         {
             "name": "akrabat/proxy-detection-middleware",
@@ -3724,65 +3724,6 @@
             },
             "time": "2026-11-28T09:04:03+00:00",
             "published-time": "2026-12-09T10:47:39+00:00"
-        },
-        {
-            "name": "open-telemetry/opentelemetry-auto-session",
-            "version": "0.3.1",
-            "source": {
-                "type": "git",
-                "url": "https://github.com/opentelemetry-php/contrib-auto-session.git",
-                "reference": "a97dc6c45ba436fd40f8c940ed30698943aebebb"
-            },
-            "dist": {
-                "type": "zip",
-                "url": "https://api.github.com/repos/opentelemetry-php/contrib-auto-session/zipball/a97dc6c45ba436fd40f8c940ed30698943aebebb",
-                "reference": "a97dc6c45ba436fd40f8c940ed30698943aebebb",
-                "shasum": ""
-            },
-            "require": {
-                "ext-opentelemetry": "*",
-                "ext-session": "*",
-                "open-telemetry/api": "^1.0",
-                "open-telemetry/sem-conv": "^1.36",
-                "php": "^8.2"
-            },
-            "require-dev": {
-                "friendsofphp/php-cs-fixer": "^3",
-                "open-telemetry/sdk": "^1.0",
-                "phan/phan": "^6.0",
-                "php-http/mock-client": "*",
-                "phpstan/phpstan": "^2.0",
-                "phpstan/phpstan-phpunit": "^2.0",
-                "phpunit/phpunit": "^9.5",
-                "psalm/plugin-phpunit": "^0.19.2",
-                "vimeo/psalm": "^6.4"
-            },
-            "type": "library",
-            "autoload": {
-                "psr-4": {
-                    "OpenTelemetry\\Contrib\\Instrumentation\\PhpSession\\": "src/"
-                }
-            },
-            "notification-url": "https://packagist.org/downloads/",
-            "license": [
-                "Apache-2.0"
-            ],
-            "description": "OpenTelemetry auto-instrumentation for PHP Session functions",
-            "homepage": "https://opentelemetry.io/docs/languages/php/",
-            "keywords": [
-                "open-telemetry",
-                "opentelemetry",
-                "otel",
-                "php",
-                "session",
-                "tracing"
-            ],
-            "support": {
-                "issues": "https://github.com/opentelemetry-php/contrib-auto-session/issues",
-                "source": "https://github.com/opentelemetry-php/contrib-auto-session/tree/0.3.1"
-            },
-            "time": "2026-09-08T12:20:53+00:00",
-            "published-time": "2026-10-24T20:01:18+00:00"
         },
         {
             "name": "open-telemetry/opentelemetry-auto-slim",
@@ -13287,6 +13228,9 @@
     "platform": {
         "php": "^8.6",
         "ext-curl": "*",
+        "ext-ctype": "*",
+        "ext-filter": "*",
+        "ext-mbstring": "*",
         "ext-fileinfo": "*",
         "ext-json": "*",
         "ext-libxml": "*",
@@ -13296,6 +13240,8 @@
         "ext-posix": "*",
         "ext-redis": "*"
     },
-    "platform-dev": {},
+    "platform-dev": {
+        "ext-pdo_sqlite": "*"
+    },
     "plugin-api-version": "2.11.0"
 }

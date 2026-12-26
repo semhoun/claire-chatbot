@@ -13,6 +13,8 @@ use App\Services\Auth;
 use App\Services\RagServiceInterface;
 use App\Services\Session\InMemorySession;
 use App\Services\Settings;
+use App\Services\UploadConverter;
+use App\Services\UploadHandler;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
@@ -43,8 +45,9 @@ final class RagControllerTest extends TestCase
         $this->document->onPrePersist();
         $this->entityManager->method('getReference')->willReturnMap([[User::class, 'user-1', $this->user]]);
         $this->entityManager->method('getRepository')->willReturnMap([[RagDocument::class, $this->repository]]);
-        $this->controller = new RagController($this->entityManager, $this->service,
-            new Settings(['files' => ['upload' => ['acceptedExt' => '.txt']]]));
+        $settings = new Settings(['files' => ['upload' => ['acceptedExt' => '.txt']]]);
+        $this->controller = new RagController($this->entityManager, $this->service, $settings,
+            new UploadHandler($settings, new UploadConverter($settings)));
     }
 
     public function testListReturnsTypedMetadata(): void
@@ -103,7 +106,7 @@ final class RagControllerTest extends TestCase
     {
         $this->service->expects(self::never())->method('listForUser');
         $request = $this->request()->withAttribute(HttpSessionMiddleware::SESSION_ATTRIBUTE, new InMemorySession([]));
-        foreach (['list', 'segments', 'toggle', 'delete'] as $action) {
+        foreach (['list', 'segments', 'toggle', 'delete', 'upload'] as $action) {
             self::assertSame(403, $this->controller->$action($request, new Response())->getStatusCode());
         }
     }

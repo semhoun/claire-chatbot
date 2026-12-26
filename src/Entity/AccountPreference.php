@@ -20,7 +20,7 @@ class AccountPreference
     public function __construct(
         #[ORM\Id]
         #[ORM\OneToOne(inversedBy: 'preference')]
-        #[ORM\JoinColumn(name: 'account_id', nullable: false, onDelete: 'CASCADE')]
+        #[ORM\JoinColumn(name: 'account_id', onDelete: 'CASCADE')]
         private User $account,
     ) {
     }

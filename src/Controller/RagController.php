@@ -7,15 +7,14 @@ namespace App\Controller;
 use App\Entity\RagDocument;
 use App\Entity\User;
 use App\Services\Auth;
-use App\Services\UploadConverter;
 use App\Services\RagServiceInterface;
 use App\Services\Session\HttpSession;
 use App\Services\Session\Trait\SessionFromRequest;
 use App\Services\Settings;
+use App\Services\UploadHandler;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
-use Psr\Http\Message\UploadedFileInterface;
 
 final readonly class RagController
 {
@@ -25,6 +24,7 @@ final readonly class RagController
         private EntityManagerInterface $entityManager,
         private RagServiceInterface $ragService,
         private Settings $settings,
+        private UploadHandler $uploads,
     ) {
     }
 
@@ -84,26 +84,11 @@ final readonly class RagController
             return $response->withStatus(403);
         }
 
-        $file = $this->getUploadedFile($request);
-        if (! $file instanceof UploadedFileInterface || $file->getError() !== UPLOAD_ERR_OK) {
-            return $response->withStatus(400);
+        $file = $this->uploads->prepare($request, $session, forRag: true);
+        if (is_int($file)) {
+            return $response->withStatus($file);
         }
-
-        if ($session instanceof HttpSession) {
-            $session->saveAndClose();
-        }
-
-        $content = $this->readUploadedFile($file);
-        try {
-            $processed = new UploadConverter($this->settings)->convert($file->getClientMediaType(), $content);
-        } catch (\LengthException) {
-            return $response->withStatus(413);
-        } catch (\UnexpectedValueException) {
-            return $response->withStatus(422);
-        } catch (\RuntimeException) {
-            return $response->withStatus(502);
-        }
-        $this->ragService->createFromText($user, $file->getClientFilename() ?? 'document', $processed);
+        $this->ragService->createFromText($user, $file->filename ?? 'document', $file->processed);
 
         return $this->list($request, $response);
     }
@@ -242,20 +227,5 @@ final readonly class RagController
 
         return $this->entityManager->getRepository(RagDocument::class)
             ->findOneByDocumentIdAndUser($id, $userId);
-    }
-
-    private function getUploadedFile(Request $request): ?UploadedFileInterface
-    {
-        $uploadedFiles = $request->getUploadedFiles();
-
-        return $uploadedFiles['file'] ?? null;
-    }
-
-    private function readUploadedFile(UploadedFileInterface $uploadedFile): string
-    {
-        $stream = $uploadedFile->getStream();
-        $stream->rewind();
-
-        return $stream->getContents();
     }
 }

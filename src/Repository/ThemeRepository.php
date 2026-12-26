@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Repository;
 
-use JsonException;
-use Doctrine\DBAL\Connection;
-use Doctrine\ORM\EntityRepository;
 use App\Brain\BrainAvatar;
 use App\Entity\Theme;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityRepository;
+use JsonException;
 
 /** @extends EntityRepository<Theme> */
 class ThemeRepository extends EntityRepository
@@ -23,25 +23,10 @@ class ThemeRepository extends EntityRepository
         $sql = 'SELECT slug, definition FROM theme WHERE active = TRUE ORDER BY slug';
         foreach ($db->iterateKeyValue($sql) as $slug => $json) {
             $definition = $this->decode($json);
-            $themes[$slug] = $definition === null ? null : array_map('get_object_vars', $definition);
+            $themes[$slug] = $definition === null ? null : array_map(get_object_vars(...), $definition);
         }
 
         return $themes;
-    }
-
-    private function decode(string $json): ?array
-    {
-        try {
-            $definition = json_decode($json, flags: JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return null;
-        }
-        if (! is_object($definition->tokens ?? null) || ! is_object($definition->variants ?? null)
-            || count((array) $definition) !== 2) {
-            return null;
-        }
-
-        return (array) $definition;
     }
 
     public function catalog(): array
@@ -58,23 +43,6 @@ class ThemeRepository extends EntityRepository
         }
 
         return $themes;
-    }
-
-    private function usages(Connection $db): array
-    {
-        $usages = [];
-        $sql = <<<'SQL'
-            SELECT a.slug, a.active, t.slug AS theme FROM addon a
-            LEFT JOIN theme t ON t.id = a.theme_id WHERE a.family = 'brain' ORDER BY a.slug
-            SQL;
-        foreach ($db->iterateAssociative($sql) as $row) {
-            $slug = $row['theme'] ?? BrainAvatar::THEME;
-            $usages[$slug][] = [
-                'slug' => $row['slug'], 'active' => (bool) $row['active'], 'default' => $row['theme'] === null,
-            ];
-        }
-
-        return $usages;
     }
 
     public function byId(string $id): ?array
@@ -118,19 +86,51 @@ class ThemeRepository extends EntityRepository
                 }
                 if ($usages !== []) {
                     $agents = implode(', ', array_column($usages, 'slug'));
-                    return ['message' => "Réaffectez ces assistants : $agents.", 'usages' => $usages];
+                    return ['message' => "Réaffectez ces assistants : {$agents}.", 'usages' => $usages];
                 }
             }
 
             if ($definition === null) {
-                $db->delete('theme', compact('id', 'version'));
+                $db->delete('theme', ['id' => $id, 'version' => $version]);
             } else {
                 $db->update('theme', [
                     'active' => $active, 'definition' => Theme::sections($definition), 'version' => $version + 1,
-                ], compact('id', 'version'), ['active' => 'boolean', 'definition' => 'json']);
+                ], ['id' => $id, 'version' => $version], ['active' => 'boolean', 'definition' => 'json']);
             }
 
             return null;
         });
+    }
+
+    private function decode(string $json): ?array
+    {
+        try {
+            $definition = json_decode($json, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return null;
+        }
+        if (! is_object($definition->tokens ?? null) || ! is_object($definition->variants ?? null)
+            || count((array) $definition) !== 2) {
+            return null;
+        }
+
+        return (array) $definition;
+    }
+
+    private function usages(Connection $db): array
+    {
+        $usages = [];
+        $sql = <<<'SQL'
+            SELECT a.slug, a.active, t.slug AS theme FROM addon a
+            LEFT JOIN theme t ON t.id = a.theme_id WHERE a.family = 'brain' ORDER BY a.slug
+            SQL;
+        foreach ($db->iterateAssociative($sql) as $row) {
+            $slug = $row['theme'] ?? BrainAvatar::THEME;
+            $usages[$slug][] = [
+                'slug' => $row['slug'], 'active' => (bool) $row['active'], 'default' => $row['theme'] === null,
+            ];
+        }
+
+        return $usages;
     }
 }

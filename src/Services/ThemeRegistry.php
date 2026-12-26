@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use Psr\Log\LoggerInterface;
 use App\Brain\BrainAvatar;
 use App\Repository\ThemeRepository;
+use Psr\Log\LoggerInterface;
 
 final readonly class ThemeRegistry
 {

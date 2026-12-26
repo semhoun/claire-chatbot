@@ -125,7 +125,7 @@ final readonly class HistoryController
         $response->getBody()->write(json_encode([
             'histories' => array_values(array_map(static fn (ChatHistoryEntity $chatHistoryEntity): array => [
                 'threadId' => $chatHistoryEntity->getThreadId(),
-                'title' => $chatHistoryEntity->getTitle() ?: 'Conversation',
+                'title' => ! $chatHistoryEntity->getTitle() ? 'Conversation' : $chatHistoryEntity->getTitle(),
                 'summary' => trim($chatHistoryEntity->getSummary() ?? ''),
                 'updatedAt' => $chatHistoryEntity->getUpdatedAt()->format(DATE_ATOM),
             ], $histories)),

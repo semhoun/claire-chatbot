@@ -107,7 +107,8 @@ final readonly class TelegramAudioService
             $index = 0;
             foreach ($this->splitByWords($text) as $group) {
                 foreach ($this->splitByCharacters($group, $plan['maxChars']) as $chunk) {
-                    $checkpoint('voice:' . $index++, static fn () => $send($chunk));
+                    $checkpoint('voice:' . $index, static fn () => $send($chunk));
+                    ++$index;
                 }
             }
         } catch (Throwable $throwable) {

@@ -9,6 +9,12 @@ use Doctrine\ORM\Mapping as ORM;
 /** Null means inherit. Doctrine only writes changed columns, never a stale selection snapshot. */
 trait PreferenceFields
 {
+    private const array FIELDS = [
+        'brain_avatar' => 'brainAvatar', 'comfyui_workflow' => 'workflow', 'layout_mode' => 'layoutMode',
+        'long_term_memory_enabled' => 'longTermMemory', 'semantic_memory_enabled' => 'semanticMemory',
+        'audio_enabled' => 'audioEnabled', 'audio_auto_generate' => 'audioAutoGenerate',
+        'audio_dictation_mode' => 'dictationMode', 'audio_voice' => 'voice',
+    ];
     #[ORM\Column(name: 'brain_avatar', type: 'string', nullable: true)]
     private ?string $brainAvatar = null;
 
@@ -36,15 +42,9 @@ trait PreferenceFields
     #[ORM\Column(name: 'audio_voice', type: 'string', nullable: true)]
     private ?string $voice = null;
 
+    /** @var array<string, mixed>|null */
     #[ORM\Column(name: 'extra_data', type: 'json', nullable: true)]
     private ?array $extraData = null;
-
-    private const array FIELDS = [
-        'brain_avatar' => 'brainAvatar', 'comfyui_workflow' => 'workflow', 'layout_mode' => 'layoutMode',
-        'long_term_memory_enabled' => 'longTermMemory', 'semantic_memory_enabled' => 'semanticMemory',
-        'audio_enabled' => 'audioEnabled', 'audio_auto_generate' => 'audioAutoGenerate',
-        'audio_dictation_mode' => 'dictationMode', 'audio_voice' => 'voice',
-    ];
 
     /** @return array<string, mixed> */
     private function values(): array
@@ -65,6 +65,6 @@ trait PreferenceFields
             $this->$field = $values[$key] ?? null;
             unset($values[$key]);
         }
-        $this->extraData = $values ?: null;
+        $this->extraData = $values === [] ? null : $values;
     }
 }

@@ -24,7 +24,8 @@ final readonly class LegacyAvatarImporter
 
     public function run(callable $report): void
     {
-        $imported = $failed = 0;
+        $imported = 0;
+        $failed = 0;
         $downloads = [];
         // Snapshot only IDs: buffered database drivers would otherwise hold all images in memory.
         $ids = $this->db->fetchFirstColumn('SELECT addon_id FROM avatar_import_pending ORDER BY addon_id');
@@ -58,16 +59,16 @@ final readonly class LegacyAvatarImporter
             }
             if ($error !== null) {
                 ++$failed;
-                $report("$slug: $error", true);
+                $report("{$slug}: {$error}", true);
                 continue;
             }
             ++$imported;
             if ($result['gif']) {
-                $report("$slug: GIF converted to static PNG (first frame only; animation lost)", true);
+                $report("{$slug}: GIF converted to static PNG (first frame only; animation lost)", true);
             }
         }
         $remaining = $this->db->fetchOne('SELECT COUNT(*) FROM avatar_import_pending');
-        $report("Imported: $imported; failed: $failed; pending: $remaining", $failed > 0);
+        $report("Imported: {$imported}; failed: {$failed}; pending: {$remaining}", $failed > 0);
     }
 
     /** @return array{id:string,gif:bool}|array{error:string} */

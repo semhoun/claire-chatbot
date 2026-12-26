@@ -18,6 +18,7 @@ final readonly class AddonValidator
     /**
      * @param 'brain'|'workflow' $family
      * @param array<string, mixed> $definition
+     *
      * @return array<string, string>
      */
     public function errors(string $family, array $definition): array

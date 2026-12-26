@@ -65,6 +65,7 @@ return [
 
     'exclude' => [
         'var',
+        'migrations',
         'config/dependencies.php',
     ],
 

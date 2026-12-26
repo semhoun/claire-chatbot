@@ -5,13 +5,12 @@ declare(strict_types=1);
 namespace App\Job\Web;
 
 use App\Brain\Agent;
-use App\Brain\RagBrain;
-use App\Services\AddonUnavailable;
-use App\Services\QueuedAddons;
 use App\Brain\ChatHistory\MessageFormatter;
 use App\Brain\ChatHistory\UserChatHistory;
+use App\Brain\RagBrain;
 use App\Brain\Summary;
 use App\Renderer\ChatDataRenderer;
+use App\Services\AddonUnavailable;
 use App\Services\Audio\AudioServiceInterface;
 use App\Services\Auth;
 use App\Services\ChatAudioPublisher;
@@ -24,6 +23,7 @@ use App\Services\ChatTurnRecovery;
 use App\Services\GenerationExecution;
 use App\Services\GenerationStopToken;
 use App\Services\Queue\QueueDoer;
+use App\Services\QueuedAddons;
 use App\Services\SemanticMemoryRegistry;
 use App\Services\Session\InMemorySession;
 use App\Services\Settings;
@@ -572,7 +572,7 @@ final class NewMessageJob implements QueueDoer
                 return;
             }
             try {
-                if (!$this->queueDispatcher instanceof \App\Services\Queue\QueueDispatcherInterface) {
+                if (! $this->queueDispatcher instanceof \App\Services\Queue\QueueDispatcherInterface) {
                     throw new \RuntimeException('Audio queue dispatcher is unavailable');
                 }
                 $this->queueDispatcher->dispatch(QueueAudioJob::class, [

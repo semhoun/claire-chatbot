@@ -49,8 +49,7 @@ final readonly class ActiveDocumentRetrieval implements RetrievalInterface
             }
 
             $service = $this->container->get(RagServiceInterface::class);
-            if (! array_any($service->listForUser($user), static fn (RagDocument $doc): bool =>
-                $doc->isActive() && $doc->getUser()->getId() === $userId)) {
+            if (! array_any($service->listForUser($user), static fn (RagDocument $doc): bool => $doc->isActive() && $doc->getUser()->getId() === $userId)) {
                 return [];
             }
 

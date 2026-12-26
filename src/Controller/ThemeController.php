@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
-use JsonException;
-use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
-use Psr\Http\Message\ResponseInterface as Response;
-use Psr\Http\Message\ServerRequestInterface as Request;
 use App\Repository\ThemeRepository;
 use App\Services\ThemeValidator;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use JsonException;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
 
 final readonly class ThemeController
 {

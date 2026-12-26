@@ -8,7 +8,6 @@ use App\Services\Session\SessionInterface;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
 use JsonException;
-use OpenTelemetry\API\Trace\Span;
 use Lcobucci\Clock\SystemClock;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer;
@@ -28,6 +27,7 @@ use League\OAuth2\Client\OptionProvider\HttpBasicAuthOptionProvider;
 use League\OAuth2\Client\OptionProvider\PostAuthOptionProvider;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Provider\GenericProvider;
+use OpenTelemetry\API\Trace\Span;
 use Psr\Log\LoggerInterface as Logger;
 use Throwable;
 

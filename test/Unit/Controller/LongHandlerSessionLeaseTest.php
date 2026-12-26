@@ -29,6 +29,8 @@ use App\Services\RagServiceInterface;
 use App\Services\RedisClient;
 use App\Services\Session\HttpSession;
 use App\Services\Settings;
+use App\Services\UploadConverter;
+use App\Services\UploadHandler;
 use App\Test\Support\FixtureThemes;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -130,7 +132,9 @@ final class LongHandlerSessionLeaseTest extends TestCase
         if ($failure !== null) {
             $this->expectException($failure);
         }
-        $response = new RagController($em, $service, new Settings(['files' => ['upload' => ['acceptedExt' => '.txt']]]))
+        $settings = new Settings(['files' => ['upload' => ['acceptedExt' => '.txt',
+            'forbidden_extensions' => [], 'allowed_mime_types' => ['text/plain']]]]);
+        $response = new RagController($em, $service, $settings, new UploadHandler($settings, new UploadConverter($settings)))
             ->$action($request, new Response());
         self::assertSame(200, $response->getStatusCode());
         self::assertSame([], json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR)['documents']);
@@ -185,7 +189,7 @@ final class LongHandlerSessionLeaseTest extends TestCase
         $upload->method('getClientFilename')->willReturn('note.txt');
         $upload->method('getClientMediaType')->willReturn('text/plain');
         $upload->method('getSize')->willReturn(7);
-        $upload->expects($failure === null && $action !== 'serve' ? self::exactly(2) : self::never())
+        $upload->expects($failure === null && $action !== 'serve' ? self::once() : self::never())
             ->method('getStream')->willReturnCallback(static function () use ($session) {
                 self::assertSame(SessionState::Closed, $session->context()->state());
                 return new StreamFactory()->createStream('content');
@@ -198,7 +202,8 @@ final class LongHandlerSessionLeaseTest extends TestCase
         if ($failure !== null) {
             $this->expectException($failure);
         }
-        $response = new FileController($em, $fs, $settings, $rag)->$action($request, new Response());
+        $uploads = new UploadHandler($settings, new UploadConverter($settings));
+        $response = new FileController($em, $fs, $settings, $rag, $uploads)->$action($request, new Response());
         self::assertSame($action === 'uploadRag' ? 201 : 200, $response->getStatusCode());
     }
 

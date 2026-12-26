@@ -22,8 +22,7 @@ final class SqlConnection extends AbstractConnectionMiddleware
 
     public function prepare(string $sql): Statement
     {
-        return new class (parent::prepare($sql), $this->sqlInstrumentation, $this->dbSystem, $sql)
-            extends AbstractStatementMiddleware {
+        return new class(parent::prepare($sql), $this->sqlInstrumentation, $this->dbSystem, $sql) extends AbstractStatementMiddleware {
             public function __construct(
                 Statement $statement,
                 private readonly SqlInstrumentation $sqlInstrumentation,

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use Doctrine\ORM\Mapping as ORM;
 use App\Repository\ThemeRepository;
+use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity(repositoryClass: ThemeRepository::class)]
 #[ORM\Table(name: 'theme')]
@@ -20,6 +20,7 @@ class Theme
     #[ORM\Column(type: 'integer')]
     public private(set) int $version = 1;
 
+    /** @var array<string, array<string, string>> */
     #[ORM\Column(type: 'json')]
     public array $definition;
 

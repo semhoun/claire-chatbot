@@ -10,6 +10,7 @@ use RuntimeException;
 
 /**
  * One occurrence per projection. Never use message ID as a cross-projection payload key.
+ *
  * @phpstan-type Rows array<string,list<array{string,string,int,string}>>
  */
 final readonly class ChatMessageRows
@@ -33,7 +34,7 @@ final readonly class ChatMessageRows
         $rows = self::BLANK;
         while ($row = $statement->fetch(PDO::FETCH_NUM)) {
             [$projection, $ordinal, $id, $role, $archived, $payload] = $row;
-            if (!isset($rows[$projection]) || count($rows[$projection]) !== (int) $ordinal) {
+            if (! isset($rows[$projection]) || count($rows[$projection]) !== (int) $ordinal) {
                 throw new RuntimeException('Invalid chat message order; refusing stale snapshot');
             }
             $rows[$projection][] = [$id, $role, (int) $archived, $payload];
@@ -76,7 +77,7 @@ final readonly class ChatMessageRows
     public static function row(array $message, bool $archived = false): array
     {
         foreach (['__id' => 255, 'role' => 32] as $field => $limit) {
-            if (!is_string($message[$field] ?? null) || $message[$field] === '' || strlen($message[$field]) > $limit) {
+            if (! is_string($message[$field] ?? null) || $message[$field] === '' || strlen($message[$field]) > $limit) {
                 throw new RuntimeException('Invalid chat message ' . $field);
             }
         }
@@ -104,15 +105,15 @@ final readonly class ChatMessageRows
             $json = $view === 'stored' ? ($history[$key] ?? '[]') : $history[$key];
             // Keep nested tool objects (including {}) distinct from arrays.
             $items = json_decode($json, false, flags: JSON_THROW_ON_ERROR);
-            if (!is_array($items)) {
+            if (! is_array($items)) {
                 throw new RuntimeException('Invalid chat history projection');
             }
             foreach ($items as $index => $item) {
-                if ($view === 'stored' && !is_bool($item->archived ?? null)) {
+                if ($view === 'stored' && ! is_bool($item->archived ?? null)) {
                     throw new RuntimeException('Invalid chat archive flag');
                 }
                 $message = (array) ($view === 'stored' ? $item->message : $item);
-                if (!isset($message['__id'])) {
+                if (! isset($message['__id'])) {
                     $missing[$view][$index] = true;
                     $message['__id'] = 'legacy-' . hash('sha256', json_encode([
                         $history['user_id'], $history['thread_id'], $view, $index, $message,
@@ -148,7 +149,7 @@ final readonly class ChatMessageRows
             $activeIds = array_flip(array_column($rows['active'], 0));
             $archive = [];
             foreach ($rows['display'] as $row) {
-                $row[2] = (int) !isset($activeIds[$row[0]]);
+                $row[2] = (int) ! isset($activeIds[$row[0]]);
                 $archive[$row[0]] = $row;
             }
             // Place internal context immediately before its next known active neighbour.

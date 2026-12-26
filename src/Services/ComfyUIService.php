@@ -198,10 +198,12 @@ final readonly class ComfyUIService
         if (isset($promptData['status']['status_str'])
             && $promptData['status']['status_str'] === 'error') {
             $errorMessages = $promptData['status']['messages'] ?? [];
-            return implode('; ', array_map(
+            $message = implode('; ', array_map(
                 static fn ($m): string => is_array($m) ? implode(': ', $m) : (string) $m,
                 $errorMessages
-            )) ?: 'ComfyUI workflow execution failed';
+            ));
+
+            return ! $message ? 'ComfyUI workflow execution failed' : $message;
         }
 
         return null;

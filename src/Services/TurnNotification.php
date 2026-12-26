@@ -49,7 +49,8 @@ final class TurnNotification
         $notification = [];
         $index = 0;
         foreach (self::COLUMNS as $key => $column) {
-            $type = $row['notification_types'][$index++];
+            $type = $row['notification_types'][$index];
+            ++$index;
             if ($type !== '-') {
                 $notification[$key] = match ($type) {
                     'n' => null,

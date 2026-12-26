@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
-use OpenTelemetry\API\Trace\Span;
-
 use App\Entity\ChatHistory;
 use App\Entity\File;
 use App\Middleware\HttpSessionMiddleware;
@@ -16,12 +14,13 @@ use App\Services\JwtTokenService;
 use App\Services\OidcClient;
 use App\Services\OidcTransaction;
 use App\Services\RememberSession;
-use App\Services\Session\SessionInterface;
-use App\Services\Session\SessionManagerInterface;
 use App\Services\Session\HttpSession;
 use App\Services\Session\InMemorySession;
+use App\Services\Session\SessionInterface;
+use App\Services\Session\SessionManagerInterface;
 use App\Services\Session\Trait\SessionFromRequest;
 use JsonException;
+use OpenTelemetry\API\Trace\Span;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -355,17 +354,6 @@ final readonly class AuthController
         return $response->withHeader(\Semhoun\SlimSession\Http\SessionMiddleware::METADATA_RESPONSE, '1');
     }
 
-    private function withAdminCheck(HttpSession $session, Response $response): Response
-    {
-        if ($session->has(RememberSession::ID) && $this->oidcClient->adminConfigured()
-            && $session->adminExpiresAt() <= time()
-            && ($session->context()->get('oidc_check') !== null || $session->context()->get('oidc_check_after') <= time())) {
-            return $response->withHeader('X-Claire-Admin-Check', '1');
-        }
-
-        return $response;
-    }
-
     public function refresh(Request $request, Response $response): Response
     {
         $session = $request->getAttribute('session');
@@ -469,6 +457,17 @@ final readonly class AuthController
             ? $this->jwtTokenService->parseFileToken($token)
             : $this->jwtTokenService->parseStreamToken($token);
         return $this->jsonResponse($response, ['token' => $token, 'expiresAt' => $claims['expiresAt']]);
+    }
+
+    private function withAdminCheck(HttpSession $session, Response $response): Response
+    {
+        if ($session->has(RememberSession::ID) && $this->oidcClient->adminConfigured()
+            && $session->adminExpiresAt() <= time()
+            && ($session->context()->get('oidc_check') !== null || $session->context()->get('oidc_check_after') <= time())) {
+            return $response->withHeader('X-Claire-Admin-Check', '1');
+        }
+
+        return $response;
     }
 
     /**

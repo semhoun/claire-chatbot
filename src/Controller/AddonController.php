@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Repository\AddonFieldConflict;
-use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
-use Psr\Http\Message\ResponseInterface as Response;
-use Psr\Http\Message\ServerRequestInterface as Request;
 use App\Repository\AddonRepository;
 use App\Services\AddonValidator;
 use App\Services\Settings;
 use App\Services\ThemeRegistry;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
 
 final readonly class AddonController
 {
@@ -114,12 +114,12 @@ final readonly class AddonController
             : ['session.defaultParams.comfyui_workflow', 'tools.comfyui.default_workflow'];
         foreach ($defaults as $key) {
             if (trim((string) $this->settings->get($key)) === $confirm) {
-                return $this->json($response, ['message' => "Valeur par défaut : $key."], 409);
+                return $this->json($response, ['message' => "Valeur par défaut : {$key}."], 409);
             }
         }
         $reason = $this->addons->removeUnused($row['id'], $row['version']);
         if ($reason !== null) {
-            return $this->json($response, ['message' => "Suppression impossible : $reason."], 409);
+            return $this->json($response, ['message' => "Suppression impossible : {$reason}."], 409);
         }
 
         return $response->withStatus(204);

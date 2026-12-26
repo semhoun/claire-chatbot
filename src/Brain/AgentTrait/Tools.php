@@ -18,9 +18,9 @@ use Doctrine\ORM\EntityManagerInterface;
 use NeuronAI\Exceptions\InvalidToolInput;
 use NeuronAI\Exceptions\ToolException;
 use NeuronAI\Tools\ToolCall;
-use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\Toolkits\Calculator\CalculatorToolkit;
 use NeuronAI\Tools\Toolkits\Calendar\CalendarToolkit;
+use NeuronAI\Tools\ToolOutput;
 use Psr\Container\ContainerExceptionInterface;
 
 trait Tools

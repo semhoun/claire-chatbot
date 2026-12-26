@@ -10,12 +10,12 @@ use App\Brain\LongTermMemory;
 use App\Brain\LongTermMemoryRebuilder;
 use App\Entity\File;
 use App\Entity\User;
-use App\Repository\AddonRepository;
 use App\Enums\TelegramAction;
+use App\Repository\AddonRepository;
 use App\Services\Audio\AudioServiceInterface;
 use App\Services\Queue\QueueDoer;
-use App\Services\Session\TelegramSession;
 use App\Services\Session\InMemorySession;
+use App\Services\Session\TelegramSession;
 use Doctrine\ORM\EntityManager;
 use League\Flysystem\Filesystem;
 use League\Flysystem\FilesystemException;
@@ -109,7 +109,7 @@ class TelegramService implements QueueDoer
     public function captureUpdate(Update $update): array
     {
         $message = $update->message;
-        if ($message?->from === null || (str_starts_with($message->text ?? '', '/')
+        if (! $message?->from instanceof \Phptg\BotApi\Type\User || (str_starts_with($message->text ?? '', '/')
             && explode(' ', $message->text)[0] !== '/start') || ! $this->manageSession((string) $message->from->id)) {
             return [];
         }
@@ -126,28 +126,6 @@ class TelegramService implements QueueDoer
     public function captureAddons(): array
     {
         return $this->addons()->capture($this->telegramSession->all());
-    }
-
-    private function addons(): QueuedAddons
-    {
-        return new QueuedAddons($this->brainRegistry, $this->comfyUIWorkflowRegistry, $this->settings);
-    }
-
-    private function loadAgent(string $threadId): \App\Brain\Agent|\App\Brain\RagBrain
-    {
-        $session = new InMemorySession($this->telegramSession->all());
-        $session->set('threadId', $threadId);
-        return $this->addons()->load($this->selection ?? $this->captureAddons(), $session, $threadId);
-    }
-
-    private function notifyGenerationFailure(int $chatId, ?\Throwable $error): void
-    {
-        if ($error instanceof AddonUnavailable) {
-            $this->sendMessage($chatId, AddonUnavailable::MESSAGE . ' /brain ou /comfyui');
-            return;
-        }
-
-        $this->sendFailureNotice($chatId);
     }
 
     /**
@@ -198,9 +176,10 @@ class TelegramService implements QueueDoer
                 return;
             }
 
+            $threadId = (string) $this->telegramSession->get('threadId');
             $this->telegramGeneration->fail(
                 (string) $this->telegramSession->get(Auth::USERID),
-                (string) ($this->telegramSession->get('threadId') ?: uniqid(UserChatHistory::CHAT_TELEGRAM, true)),
+                ! $threadId ? uniqid(UserChatHistory::CHAT_TELEGRAM, true) : $threadId,
                 $generationId,
                 ['sessionId' => $sessionId, 'chatId' => $chatId],
                 fn () => $this->sendFailureNotice($chatId),
@@ -273,31 +252,6 @@ class TelegramService implements QueueDoer
         }
 
         return false;
-    }
-
-    private function selectAddon(string $key, string $slug, ?string $instanceId): bool
-    {
-        return $instanceId !== null && AddonRepository::selectActive(
-            $this->entityManager->getConnection(), $instanceId,
-            function () use ($key, $slug): void {
-                $this->telegramSession->set($key, $slug);
-                $this->telegramSession->save();
-            },
-        );
-    }
-
-    private function saveSharedPreference(string $key, bool|string $value): bool
-    {
-        $user = $this->entityManager->find(User::class, $this->telegramSession->get(Auth::USERID));
-        if ($user instanceof User) {
-            $user->setParams([$key => $value] + ($user->getParams() ?? []));
-            $this->telegramSession->delete($key);
-            $this->telegramSession->inherit([$key => $value]);
-        } else {
-            $this->telegramSession->set($key, $value);
-        }
-        $this->telegramSession->save();
-        return true;
     }
 
     public function rebuildLongTermMemory(): void
@@ -429,24 +383,6 @@ class TelegramService implements QueueDoer
         return true;
     }
 
-    private function initializePreferences(User $user): void
-    {
-        $this->entityManager->refresh($user);
-        $this->telegramSession->inherit(($user->getParams() ?? []) + $this->settings->get('session.defaultParams', []));
-    }
-
-    private function currentBrain(): string
-    {
-        $brain = (string) $this->telegramSession->get('brain_avatar');
-        return $brain !== '' ? $brain : (string) $this->settings->get('session.defaultParams.brain_avatar', '');
-    }
-
-    private function currentWorkflow(): string
-    {
-        $workflow = (string) $this->telegramSession->get(ComfyUIWorkflowRegistry::SESSION_KEY);
-        return $workflow !== '' ? $workflow : ($this->comfyUIWorkflowRegistry->getDefaultSlug() ?? '');
-    }
-
     public function selectionError(): ?string
     {
         if (! $this->brainRegistry->has($this->currentBrain())) {
@@ -489,13 +425,6 @@ class TelegramService implements QueueDoer
         $settings[AudioServiceInterface::VOICE_SESSION_KEY] = $this->audioService->resolveVoice($this->storedAudioVoice());
 
         return $settings;
-    }
-
-    private function storedAudioVoice(): ?string
-    {
-        $voice = $this->telegramSession->get(AudioServiceInterface::VOICE_SESSION_KEY);
-
-        return is_string($voice) ? $voice : null;
     }
 
     /**
@@ -549,6 +478,78 @@ class TelegramService implements QueueDoer
             $this->logger->error($msg);
             throw $throwable;
         }
+    }
+
+    private function addons(): QueuedAddons
+    {
+        return new QueuedAddons($this->brainRegistry, $this->comfyUIWorkflowRegistry, $this->settings);
+    }
+
+    private function loadAgent(string $threadId): \App\Brain\Agent|\App\Brain\RagBrain
+    {
+        $session = new InMemorySession($this->telegramSession->all());
+        $session->set('threadId', $threadId);
+        return $this->addons()->load($this->selection ?? $this->captureAddons(), $session, $threadId);
+    }
+
+    private function notifyGenerationFailure(int $chatId, ?\Throwable $error): void
+    {
+        if ($error instanceof AddonUnavailable) {
+            $this->sendMessage($chatId, AddonUnavailable::MESSAGE . ' /brain ou /comfyui');
+            return;
+        }
+
+        $this->sendFailureNotice($chatId);
+    }
+
+    private function selectAddon(string $key, string $slug, ?string $instanceId): bool
+    {
+        return $instanceId !== null && AddonRepository::selectActive(
+            $this->entityManager->getConnection(), $instanceId,
+            function () use ($key, $slug): void {
+                $this->telegramSession->set($key, $slug);
+                $this->telegramSession->save();
+            },
+        );
+    }
+
+    private function saveSharedPreference(string $key, bool|string $value): bool
+    {
+        $user = $this->entityManager->find(User::class, $this->telegramSession->get(Auth::USERID));
+        if ($user instanceof User) {
+            $user->setParams([$key => $value] + ($user->getParams() ?? []));
+            $this->telegramSession->delete($key);
+            $this->telegramSession->inherit([$key => $value]);
+        } else {
+            $this->telegramSession->set($key, $value);
+        }
+        $this->telegramSession->save();
+        return true;
+    }
+
+    private function initializePreferences(User $user): void
+    {
+        $this->entityManager->refresh($user);
+        $this->telegramSession->inherit(($user->getParams() ?? []) + $this->settings->get('session.defaultParams', []));
+    }
+
+    private function currentBrain(): string
+    {
+        $brain = (string) $this->telegramSession->get('brain_avatar');
+        return $brain !== '' ? $brain : (string) $this->settings->get('session.defaultParams.brain_avatar', '');
+    }
+
+    private function currentWorkflow(): string
+    {
+        $workflow = (string) $this->telegramSession->get(ComfyUIWorkflowRegistry::SESSION_KEY);
+        return $workflow !== '' ? $workflow : ($this->comfyUIWorkflowRegistry->getDefaultSlug() ?? '');
+    }
+
+    private function storedAudioVoice(): ?string
+    {
+        $voice = $this->telegramSession->get(AudioServiceInterface::VOICE_SESSION_KEY);
+
+        return is_string($voice) ? $voice : null;
     }
 
     private function handleMessage(int $telegramChatId, Message $message): void
@@ -1209,13 +1210,7 @@ class TelegramService implements QueueDoer
                     throw new \RuntimeException('Generated Telegram file is missing');
                 }
 
-                if ($file->fileType() === File::FILE_TYPE_IMAGE) {
-                    $this->sendPhoto($telegramChatId, $file, $fileCaption);
-                } elseif ($file->fileType() === File::FILE_TYPE_AUDIO) {
-                    $this->sendAudio($telegramChatId, $file, $fileCaption);
-                } else {
-                    $this->sendDocument($telegramChatId, $file, $fileCaption);
-                }
+                $this->sendGeneratedFile($telegramChatId, $file, $fileCaption);
             };
             if ($this->deliveryCheckpoint instanceof \Closure) {
                 // Use the original response and occurrence, never the remaining files.
@@ -1233,107 +1228,35 @@ class TelegramService implements QueueDoer
         }
     }
 
-    private function sendAudio(int $telegramChatId, File $file, ?string $caption = null): void
+    private function sendGeneratedFile(int $telegramChatId, File $file, ?string $caption): void
     {
-        try {
-            $this->sendChatAction($telegramChatId, TelegramAction::VOICE);
-            $tempFile = $this->prepareTempFile(
-                $file->getFilePath(),
-                'fichier audio',
-            );
-            if ($tempFile === null) {
-                return;
-            }
+        [$action, $type, $upload] = match ($file->fileType()) {
+            File::FILE_TYPE_IMAGE => [TelegramAction::PHOTO, 'image', $this->telegramBotApi->sendPhoto(...)],
+            File::FILE_TYPE_AUDIO => [TelegramAction::VOICE, 'fichier audio', $this->telegramBotApi->sendAudio(...)],
+            default => [TelegramAction::DOCUMENT, 'document', $this->telegramBotApi->sendDocument(...)],
+        };
 
+        try {
+            $this->sendChatAction($telegramChatId, $action);
+            $tempFile = $this->prepareTempFile($file->getFilePath(), $type);
             $formattedCaption = $this->formatCaption($caption);
-            $inputFile = new InputFile($tempFile, $file->getFilename());
+            $filename = $action === TelegramAction::PHOTO ? basename($file->getFilePath()) : $file->getFilename();
+            $inputFile = new InputFile($tempFile, $filename);
             if ($this->shouldSendWithCaption($formattedCaption)) {
-                $result = $this->telegramBotApi->sendAudio(
-                    audio: $inputFile,
+                $result = $upload(
+                    $inputFile,
                     chatId: $telegramChatId,
                     caption: $formattedCaption,
                     parseMode: ParseMode::MARKDOWN_V2,
                 );
                 $formattedCaption = null;
             } else {
-                $result = $this->telegramBotApi->sendAudio(
-                    audio: $inputFile,
-                    chatId: $telegramChatId,
-                );
+                $result = $upload($inputFile, chatId: $telegramChatId);
             }
 
-            $this->handleFileSendResult(
-                $result,
-                $telegramChatId,
-                $file->getFilePath(),
-                $formattedCaption,
-                'fichier audio',
-            );
+            $this->handleFileSendResult($result, $telegramChatId, $file->getFilePath(), $formattedCaption, $type);
         } catch (\Throwable $throwable) {
-            $this->handleFileSendError(
-                $throwable,
-                $file->getFilePath(),
-                'fichier audio',
-            );
-        } finally {
-            $this->cleanupTempFile($tempFile ?? null);
-        }
-    }
-
-    /**
-     * Send a document to Telegram chat.
-     */
-    private function sendDocument(int $telegramChatId, File $file, ?string $caption = null): void
-    {
-        try {
-            $this->sendChatAction($telegramChatId, TelegramAction::DOCUMENT);
-            $tempFile = $this->prepareTempFile($file->getFilePath(), 'document');
-            if ($tempFile === null) {
-                return;
-            }
-
-            $formattedCaption = $this->formatCaption($caption);
-            $inputFile = new InputFile($tempFile, $file->getFilename());
-
-            if ($this->shouldSendWithCaption($formattedCaption)) {
-                $result = $this->telegramBotApi->sendDocument(
-                    document: $inputFile,
-                    chatId: $telegramChatId,
-                    caption: $formattedCaption,
-                    parseMode: ParseMode::MARKDOWN_V2
-                );
-                $formattedCaption = null;
-            } else {
-                $result = $this->telegramBotApi->sendDocument(
-                    document: $inputFile,
-                    chatId: $telegramChatId
-                );
-            }
-
-            $this->handleFileSendResult($result, $telegramChatId, $file->getFilePath(), $formattedCaption, 'document');
-        } catch (\Throwable $throwable) {
-            $this->handleFileSendError($throwable, $file->getFilePath(), 'document');
-        } finally {
-            $this->cleanupTempFile($tempFile ?? null);
-        }
-    }
-
-    /**
-     * Send a photo to Telegram chat.
-     */
-    private function sendPhoto(int $telegramChatId, File $file, ?string $caption = null): void
-    {
-        try {
-            $this->sendChatAction($telegramChatId, TelegramAction::PHOTO);
-            $tempFile = $this->prepareTempFile($file->getFilePath(), 'image');
-            if ($tempFile === null) {
-                return;
-            }
-
-            $formattedCaption = $this->formatCaption($caption);
-            $this->sendPhotoWithInputFile($telegramChatId, $tempFile, $file->getFilePath(), $formattedCaption);
-        } catch (\Throwable $throwable) {
-            $this->handleFileSendError($throwable, $file->getFilePath(), 'image');
+            $this->handleFileSendError($throwable, $file->getFilePath(), $type);
         } finally {
             $this->cleanupTempFile($tempFile ?? null);
         }
@@ -1361,28 +1284,6 @@ class TelegramService implements QueueDoer
     {
         $caption = trim($caption ?? '');
         return $caption === '' ? null : $this->formatForTelegram($caption);
-    }
-
-    private function sendPhotoWithInputFile(int $telegramChatId, string $tempFile, string $imagePath, ?string $formattedCaption): void
-    {
-        $inputFile = new InputFile($tempFile, basename($imagePath));
-
-        if ($this->shouldSendWithCaption($formattedCaption)) {
-            $result = $this->telegramBotApi->sendPhoto(
-                photo: $inputFile,
-                chatId: $telegramChatId,
-                caption: $formattedCaption,
-                parseMode: ParseMode::MARKDOWN_V2
-            );
-            $formattedCaption = null;
-        } else {
-            $result = $this->telegramBotApi->sendPhoto(
-                photo: $inputFile,
-                chatId: $telegramChatId
-            );
-        }
-
-        $this->handleFileSendResult($result, $telegramChatId, $imagePath, $formattedCaption, 'image');
     }
 
     private function shouldSendWithCaption(?string $formattedCaption): bool
@@ -1462,7 +1363,7 @@ class TelegramService implements QueueDoer
         }
         foreach ($brains as $brain) {
             $mode = $brain['type'] === 'rag' ? 'Assistant documentaire' : 'Assistant polyvalent';
-            $description = $brain['description'] ?: $brain['name'];
+            $description = ! $brain['description'] ? $brain['name'] : $brain['description'];
             $message .= sprintf('- `%s` : %s (%s)', $brain['slug'], $description, $mode) . "\n";
         }
 

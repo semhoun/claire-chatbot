@@ -17,5 +17,4 @@ interface RedisGateway
 
     /** @return PromiseInterface<array<string, string>> */
     public function generation(string $userId, string $threadId): PromiseInterface;
-
 }

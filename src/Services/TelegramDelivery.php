@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use InvalidArgumentException;
-
 use Doctrine\DBAL\Connection;
+use InvalidArgumentException;
 
 final class TelegramDelivery
 {
@@ -31,11 +30,19 @@ final class TelegramDelivery
                 || array_diff(array_keys($step), ['status', 'attempts', 'lastError']) !== []) {
                 throw new InvalidArgumentException('Invalid Telegram delivery step');
             }
-            $steps[$key] = ['status' => $step['status'], 'attempts' => $step['attempts'] ?? null,
-                'last_error' => $step['lastError'] ?? null];
+            $steps[$key] = [
+                'status' => $step['status'],
+                'attempts' => $step['attempts'] ?? null,
+                'last_error' => $step['lastError'] ?? null,
+            ];
         }
-        return [['voice' => $plan['voice'] ?? null, 'voice_emotion' => $plan['emotion'] ?? null,
-            'voice_max_chars' => $plan['maxChars'] ?? null], $steps];
+        $voice = [
+            'voice' => $plan['voice'] ?? null,
+            'voice_emotion' => $plan['emotion'] ?? null,
+            'voice_max_chars' => $plan['maxChars'] ?? null,
+        ];
+
+        return [$voice, $steps];
     }
 
     /** @return array<string, array<string, mixed>> */
@@ -58,8 +65,11 @@ final class TelegramDelivery
     {
         $deliveries = [];
         if ($row['voice'] !== null) {
-            $deliveries['_voice_plan'] = ['voice' => $row['voice'], 'emotion' => $row['voice_emotion'],
-                'maxChars' => $row['voice_max_chars'] === null ? null : (int) $row['voice_max_chars']];
+            $deliveries['_voice_plan'] = [
+                'voice' => $row['voice'],
+                'emotion' => $row['voice_emotion'],
+                'maxChars' => $row['voice_max_chars'] === null ? null : (int) $row['voice_max_chars'],
+            ];
         }
         foreach (self::steps($connection, $row['id']) as $key => $step) {
             $value = [];

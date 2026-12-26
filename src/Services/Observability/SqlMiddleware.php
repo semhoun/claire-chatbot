@@ -17,7 +17,7 @@ final readonly class SqlMiddleware implements Middleware
 
     public function wrap(Driver $driver): Driver
     {
-        return new class ($driver, $this->sqlInstrumentation) extends AbstractDriverMiddleware {
+        return new class($driver, $this->sqlInstrumentation) extends AbstractDriverMiddleware {
             public function __construct(Driver $driver, private readonly SqlInstrumentation $sqlInstrumentation)
             {
                 parent::__construct($driver);

@@ -13,7 +13,7 @@ class AddonWelcome
     public function __construct(
         #[ORM\Id]
         #[ORM\ManyToOne(targetEntity: Addon::class)]
-        #[ORM\JoinColumn(name: 'addon_id', nullable: false, onDelete: 'CASCADE')]
+        #[ORM\JoinColumn(name: 'addon_id', onDelete: 'CASCADE')]
         public readonly Addon $addon,
         #[ORM\Id]
         #[ORM\Column(type: 'integer')]

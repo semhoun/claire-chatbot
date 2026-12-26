@@ -42,7 +42,8 @@ final readonly class Settings
 
     public static function load(): self
     {
-        $config = require self::getAppRoot() . '/config/settings/_base_.php';
+        $load = static fn (string $path): array => require $path;
+        $config = $load(self::getAppRoot() . '/config/settings/_base_.php');
         $configFiles = glob(self::getAppRoot() . '/config/settings/*.php');
 
         foreach ($configFiles as $configFile) {
@@ -51,7 +52,7 @@ final readonly class Settings
                 continue;
             }
 
-            $config[$key] = require $configFile;
+            $config[$key] = $load($configFile);
         }
 
         return new self($config);

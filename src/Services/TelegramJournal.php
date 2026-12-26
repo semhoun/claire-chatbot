@@ -48,8 +48,10 @@ final readonly class TelegramJournal
             return null;
         }
 
-        $record = ['stopped' => (bool) $row['stopped'],
-            'deliveries' => TelegramDelivery::load($this->connection, $row)];
+        $record = [
+            'stopped' => (bool) $row['stopped'],
+            'deliveries' => TelegramDelivery::load($this->connection, $row),
+        ];
         foreach (self::FIELDS as $field => $column) {
             if ($field === 'response' && $row[$column] === null) {
                 continue;

@@ -9,10 +9,9 @@ use React\Dns\Model\Message;
 use React\Dns\RecordNotFoundException;
 use React\Dns\Resolver\Factory;
 use React\EventLoop\StreamSelectLoop;
+use function React\Promise\all;
 use RuntimeException;
 use Throwable;
-
-use function React\Promise\all;
 
 class RagUrlTransport
 {

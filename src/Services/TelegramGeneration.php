@@ -234,7 +234,10 @@ final readonly class TelegramGeneration
                         if (! in_array($chatTurnJournal->get($id)['status'] ?? '', ['succeeded', 'stopped'], true)) {
                             $chatTurnJournal->rollback($id, $userId);
                             $this->project($userId, $threadId, $id, 'error');
-                            $this->notifyFailure($id, $notifyFailure === null ? null : fn () => $notifyFailure($error));
+                            $this->notifyFailure(
+                                $id,
+                                $notifyFailure === null ? null : static fn () => $notifyFailure($error),
+                            );
                             throw new NonRetryableJobException('Telegram attempt failed after agent entry', 0, $error);
                         }
 

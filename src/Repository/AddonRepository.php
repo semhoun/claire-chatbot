@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Repository;
 
+use App\Entity\Addon;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityRepository;
-use App\Entity\Addon;
 
 /** @extends EntityRepository<Addon> */
 class AddonRepository extends EntityRepository
@@ -27,6 +27,90 @@ class AddonRepository extends EntityRepository
         return $this->rows('a.id = ?', [$id])[$id] ?? null;
     }
 
+    public function create(string $family, string $slug, bool $active, array $definition): array
+    {
+        $id = bin2hex(random_bytes(16));
+        if ($family === 'brain') {
+            $definition += ['avatarId' => null];
+        }
+        $row = [
+            'id' => $id, 'family' => $family, 'slug' => $slug,
+            'active' => $active, 'definition' => $definition, 'version' => 1,
+        ];
+        $db = $this->getEntityManager()->getConnection();
+        $db->transactional(function () use ($db, $id, $family, $slug, $active, $definition): void {
+            $data = ['id' => $id, 'family' => $family, 'slug' => $slug, 'active' => $active, 'version' => 1];
+            $db->insert('addon', $data + $this->fields($db, $family, $definition), ['active' => 'boolean']);
+            $this->insertWelcomes($db, $id, $definition['welcomes'] ?? []);
+        });
+
+        return $row;
+    }
+
+    public function revise(string $id, int $version, bool $active, array $definition): bool
+    {
+        $db = $this->getEntityManager()->getConnection();
+        $family = $db->fetchOne('SELECT family FROM addon WHERE id = ?', [$id]);
+        if ($family === false) {
+            return false;
+        }
+
+        return $db->transactional(function () use ($db, $family, $definition, $active, $id, $version): bool {
+            $data = ['active' => $active, 'version' => $version + 1] + $this->fields($db, $family, $definition);
+            if ($db->update('addon', $data, ['id' => $id, 'version' => $version], ['active' => 'boolean']) !== 1) {
+                return false;
+            }
+            if ($family === 'brain') {
+                if (array_key_exists('avatarId', $definition)) {
+                    $db->delete('avatar_import_pending', ['addon_id' => $id]);
+                }
+                $db->delete('addon_welcome', ['addon_id' => $id]);
+                $this->insertWelcomes($db, $id, $definition['welcomes'] ?? []);
+            }
+            return true;
+        });
+    }
+
+    /** Lock before the first consistent read, including on SQLite (deferred transactions). */
+    public static function selectActive(Connection $db, string $instanceId, callable $save): bool
+    {
+        return $db->transactional(static function () use ($db, $instanceId, $save): bool {
+            $db->executeStatement('UPDATE addon SET version = version WHERE id = ?', [$instanceId]);
+            if (! $db->fetchOne('SELECT active FROM addon WHERE id = ?', [$instanceId])) {
+                return false;
+            }
+
+            $save();
+            return true;
+        });
+    }
+
+    /** Returns the category blocking removal, or null on success. */
+    public function removeUnused(string $id, int $version): ?string
+    {
+        $db = $this->getEntityManager()->getConnection();
+        return $db->transactional(function () use ($db, $id, $version): ?string {
+            $db->executeStatement('UPDATE addon SET version = version WHERE id = ?', [$id]);
+            $row = $this->byId($id);
+            if ($row === null || $row['version'] !== $version) {
+                return 'version modifiée';
+            }
+
+            $key = $row['family'] === 'brain' ? 'brain_avatar' : 'comfyui_workflow';
+            foreach (['account_preference', 'telegram_session'] as $table) {
+                if ($db->fetchOne("SELECT 1 FROM {$table} WHERE {$key} = ? LIMIT 1", [$row['slug']])) {
+                    return "{$table}.{$key}";
+                }
+            }
+
+            // SQLite connections may have foreign key enforcement disabled.
+            $db->delete('avatar_import_pending', ['addon_id' => $id]);
+            $db->delete('addon_welcome', ['addon_id' => $id]);
+            $db->delete('addon', ['id' => $id, 'version' => $version]);
+            return null;
+        });
+    }
+
     private function rows(string $where, array $params = [], bool $catalog = false): array
     {
         $db = $this->getEntityManager()->getConnection();
@@ -34,11 +118,11 @@ class AddonRepository extends EntityRepository
         $join = $catalog ? 'LEFT JOIN avatar_import_pending p ON p.addon_id = a.id' : '';
         $sql = <<<SQL
             SELECT a.id, a.family, a.slug, a.active, a.version, a.label, a.workflow, a.brain_type,
-                   a.name, a.description, a.avatar_id, a.instruction, t.slug AS theme, w.message $pending
+                   a.name, a.description, a.avatar_id, a.instruction, t.slug AS theme, w.message {$pending}
             FROM addon a LEFT JOIN theme t ON t.id = a.theme_id
             LEFT JOIN addon_welcome w ON w.addon_id = a.id
-            $join
-            WHERE $where ORDER BY a.family, a.slug, w.ordinal
+            {$join}
+            WHERE {$where} ORDER BY a.family, a.slug, w.ordinal
             SQL;
         $rows = [];
         foreach ($db->iterateAssociative($sql, $params) as $row) {
@@ -65,47 +149,6 @@ class AddonRepository extends EntityRepository
         }
 
         return $rows;
-    }
-
-    public function create(string $family, string $slug, bool $active, array $definition): array
-    {
-        $id = bin2hex(random_bytes(16));
-        if ($family === 'brain') {
-            $definition += ['avatarId' => null];
-        }
-        $row = compact('id', 'family', 'slug', 'active', 'definition') + ['version' => 1];
-        $db = $this->getEntityManager()->getConnection();
-        $db->transactional(function () use ($db, $id, $family, $slug, $active, $definition): void {
-            $data = compact('id', 'family', 'slug', 'active') + ['version' => 1];
-            $db->insert('addon', $data + $this->fields($db, $family, $definition), ['active' => 'boolean']);
-            $this->insertWelcomes($db, $id, $definition['welcomes'] ?? []);
-        });
-
-        return $row;
-    }
-
-    public function revise(string $id, int $version, bool $active, array $definition): bool
-    {
-        $db = $this->getEntityManager()->getConnection();
-        $family = $db->fetchOne('SELECT family FROM addon WHERE id = ?', [$id]);
-        if ($family === false) {
-            return false;
-        }
-
-        return $db->transactional(function () use ($db, $family, $definition, $active, $id, $version): bool {
-            $data = ['active' => $active, 'version' => $version + 1] + $this->fields($db, $family, $definition);
-            if ($db->update('addon', $data, compact('id', 'version'), ['active' => 'boolean']) !== 1) {
-                return false;
-            }
-            if ($family === 'brain') {
-                if (array_key_exists('avatarId', $definition)) {
-                    $db->delete('avatar_import_pending', ['addon_id' => $id]);
-                }
-                $db->delete('addon_welcome', ['addon_id' => $id]);
-                $this->insertWelcomes($db, $id, $definition['welcomes'] ?? []);
-            }
-            return true;
-        });
     }
 
     private function fields(Connection $db, string $family, array $definition): array
@@ -159,45 +202,5 @@ class AddonRepository extends EntityRepository
         foreach ($welcomes as $ordinal => $message) {
             $db->insert('addon_welcome', ['addon_id' => $id, 'ordinal' => $ordinal, 'message' => $message]);
         }
-    }
-
-    /** Lock before the first consistent read, including on SQLite (deferred transactions). */
-    public static function selectActive(Connection $db, string $instanceId, callable $save): bool
-    {
-        return $db->transactional(static function () use ($db, $instanceId, $save): bool {
-            $db->executeStatement('UPDATE addon SET version = version WHERE id = ?', [$instanceId]);
-            if (! $db->fetchOne('SELECT active FROM addon WHERE id = ?', [$instanceId])) {
-                return false;
-            }
-
-            $save();
-            return true;
-        });
-    }
-
-    /** Returns the category blocking removal, or null on success. */
-    public function removeUnused(string $id, int $version): ?string
-    {
-        $db = $this->getEntityManager()->getConnection();
-        return $db->transactional(function () use ($db, $id, $version): ?string {
-            $db->executeStatement('UPDATE addon SET version = version WHERE id = ?', [$id]);
-            $row = $this->byId($id);
-            if ($row === null || $row['version'] !== $version) {
-                return 'version modifiée';
-            }
-
-            $key = $row['family'] === 'brain' ? 'brain_avatar' : 'comfyui_workflow';
-            foreach (['account_preference', 'telegram_session'] as $table) {
-                if ($db->fetchOne("SELECT 1 FROM $table WHERE $key = ? LIMIT 1", [$row['slug']])) {
-                    return "$table.$key";
-                }
-            }
-
-            // SQLite connections may have foreign key enforcement disabled.
-            $db->delete('avatar_import_pending', ['addon_id' => $id]);
-            $db->delete('addon_welcome', ['addon_id' => $id]);
-            $db->delete('addon', ['id' => $id, 'version' => $version]);
-            return null;
-        });
     }
 }

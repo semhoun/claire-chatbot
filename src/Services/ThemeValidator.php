@@ -12,7 +12,10 @@ final readonly class ThemeValidator
         'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient',
     ];
 
+    /** @var array<string, true> */
     private array $tokens;
+
+    /** @var array<string, list<string>> */
     private array $variants;
 
     public function __construct()
@@ -38,12 +41,12 @@ final readonly class ThemeValidator
             foreach ($definition[$section] as $key => $value) {
                 if ($section === 'variants') {
                     if (! in_array($value, $this->variants[$key] ?? [], true)) {
-                        $errors["variants.$key"] = 'Variante inconnue.';
+                        $errors["variants.{$key}"] = 'Variante inconnue.';
                     }
                 } elseif (! isset($this->tokens[$key])) {
-                    $errors["tokens.$key"] = 'Variable inconnue.';
+                    $errors["tokens.{$key}"] = 'Variable inconnue.';
                 } elseif (! is_string($value) || ! $this->safeValue($value)) {
-                    $errors["tokens.$key"] = 'Valeur CSS non autorisée ou trop longue (1 024 caractères maximum).';
+                    $errors["tokens.{$key}"] = 'Valeur CSS non autorisée ou trop longue (1 024 caractères maximum).';
                 }
             }
         }
@@ -62,7 +65,8 @@ final readonly class ThemeValidator
         $depth = 0;
         foreach ($matches as $match) {
             if ($match[0][0] === ')') {
-                if (--$depth < 0) {
+                --$depth;
+                if ($depth < 0) {
                     return false;
                 }
                 continue;

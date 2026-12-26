@@ -12,7 +12,7 @@ class AvatarImportPending
 {
     #[ORM\Id]
     #[ORM\OneToOne(targetEntity: Addon::class)]
-    #[ORM\JoinColumn(name: 'addon_id', nullable: false, onDelete: 'CASCADE')]
+    #[ORM\JoinColumn(name: 'addon_id', onDelete: 'CASCADE')]
     public readonly Addon $addon;
 
     #[ORM\Column(type: 'text')]

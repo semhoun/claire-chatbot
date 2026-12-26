@@ -6,9 +6,8 @@ namespace App\Job\Web;
 
 use App\Brain\Agent;
 use App\Brain\RagBrain;
-use App\Services\AddonUnavailable;
-use App\Services\QueuedAddons;
 use App\Renderer\ChatDataRenderer;
+use App\Services\AddonUnavailable;
 use App\Services\Auth;
 use App\Services\ChatStreamPublisher;
 use App\Services\ChatStreamSubscriber;
@@ -16,6 +15,7 @@ use App\Services\ChatThreadLock;
 use App\Services\ChatTurnJournal;
 use App\Services\Queue\NonRetryableJobException;
 use App\Services\Queue\QueueDoer;
+use App\Services\QueuedAddons;
 use App\Services\Session\InMemorySession;
 use Doctrine\DBAL\Connection;
 use NeuronAI\Chat\Messages\AssistantMessage;

@@ -235,12 +235,7 @@ class WebUrlReader extends Tool
             // Let the HTTP client handle DNS failures and IPv6-only hosts.
             return true;
         }
-        foreach ($ips as $ip) {
-            if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE)) {
-                return false;
-            }
-        }
 
-        return true;
+        return array_all($ips, static fn ($ip): bool => filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) !== false);
     }
 }

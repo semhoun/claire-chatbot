@@ -20,6 +20,7 @@ final readonly class QueuedAddons
 
     /**
      * @param array<string, mixed> $session
+     *
      * @return array{brain:string, brainId:string, workflow:?string, workflowId:?string}
      */
     public function capture(array $session): array
@@ -33,8 +34,8 @@ final readonly class QueuedAddons
         if ($brainId === null) {
             throw new AddonUnavailable(AddonUnavailable::MESSAGE);
         }
-
-        $workflow = $workflowId = null;
+        $workflow = null;
+        $workflowId = null;
         if ($this->workflows->isEnabled()) {
             $workflow = $session[ComfyUIWorkflowRegistry::SESSION_KEY] ?? '';
             if ($workflow === '') {
@@ -47,7 +48,7 @@ final readonly class QueuedAddons
             }
         }
 
-        return compact('brain', 'brainId', 'workflow', 'workflowId');
+        return ['brain' => $brain, 'brainId' => $brainId, 'workflow' => $workflow, 'workflowId' => $workflowId];
     }
 
     /** @param array<string, mixed> $selection */

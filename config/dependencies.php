@@ -140,9 +140,9 @@ return [
         return new EntityManager($connection, $configuration);
     },
     EntityManagerInterface::class => DI\get(EntityManager::class),
-    App\Repository\AddonRepository::class => static fn (EntityManagerInterface $em) =>
+    App\Repository\AddonRepository::class => static fn (EntityManagerInterface $em): \Doctrine\ORM\EntityRepository =>
         $em->getRepository(App\Entity\Addon::class),
-    App\Repository\ThemeRepository::class => static fn (EntityManagerInterface $em) =>
+    App\Repository\ThemeRepository::class => static fn (EntityManagerInterface $em): \Doctrine\ORM\EntityRepository =>
         $em->getRepository(App\Entity\Theme::class),
     // Settings.
     Settings::class => DI\factory([Settings::class, 'load']),

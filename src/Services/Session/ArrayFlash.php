@@ -17,14 +17,14 @@ final class ArrayFlash implements FlashInterface
     /** @var array<string, bool> */
     private array $consumed = [];
 
-    /** @param null|\Closure(): void $assertWritable */
+    /** @param (\Closure(): void)|null $assertWritable */
     public function __construct(private readonly ?\Closure $assertWritable = null)
     {
     }
 
     public function add(string $key, string $message): void
     {
-        ($this->assertWritable)?->__invoke();
+        $this->assertWritable?->__invoke();
         $this->messages[$key] ??= [];
 
         $this->messages[$key][] = $message;
@@ -34,7 +34,7 @@ final class ArrayFlash implements FlashInterface
     /** @return array<int, string> */
     public function get(string $key): array
     {
-        ($this->assertWritable)?->__invoke();
+        $this->assertWritable?->__invoke();
         if (! isset($this->messages[$key])) {
             return [];
         }
@@ -52,7 +52,7 @@ final class ArrayFlash implements FlashInterface
 
     public function clear(): void
     {
-        ($this->assertWritable)?->__invoke();
+        $this->assertWritable?->__invoke();
         $this->messages = [];
         $this->consumed = [];
     }
@@ -60,7 +60,7 @@ final class ArrayFlash implements FlashInterface
     /** @param array<int, string> $messages */
     public function set(string $key, array $messages): void
     {
-        ($this->assertWritable)?->__invoke();
+        $this->assertWritable?->__invoke();
         $this->messages[$key] = $messages;
         $this->consumed[$key] = false;
     }
@@ -68,7 +68,7 @@ final class ArrayFlash implements FlashInterface
     /** @return array<string, array<int, string>> */
     public function all(): array
     {
-        ($this->assertWritable)?->__invoke();
+        $this->assertWritable?->__invoke();
         $all = [];
 
         foreach ($this->messages as $key => $messages) {
@@ -98,7 +98,7 @@ final class ArrayFlash implements FlashInterface
      */
     public function fromArray(array $data): void
     {
-        ($this->assertWritable)?->__invoke();
+        $this->assertWritable?->__invoke();
         $this->messages = $data;
         $this->consumed = [];
 

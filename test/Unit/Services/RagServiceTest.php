@@ -16,6 +16,7 @@ use App\Services\RagUrlFetcher;
 use App\Services\RagUrlTransport;
 use App\Services\Settings;
 use Doctrine\ORM\EntityManagerInterface;
+use NeuronAI\Exceptions\VectorStoreException;
 use NeuronAI\RAG\Document;
 use NeuronAI\RAG\Embeddings\EmbeddingsProviderInterface;
 use NeuronAI\RAG\VectorStore\FileVectorStore;
@@ -185,6 +186,62 @@ final class RagServiceTest extends TestCase
         self::assertSame($bytes, file_get_contents($this->path($legacy)));
     }
 
+    public function testFailedVectorWriteCancelsPendingInsertAndRemovesPartialStore(): void
+    {
+        $user = $this->user('101');
+        $legacy = $this->fixture($user, 'legacy');
+        $this->service([$legacy])->rebuildActiveVectorStore($user);
+        $directory = $this->directory . '/101';
+        // FileVectorStore touches the store before opening its writer lock.
+        mkdir($directory . '/new.store.lock');
+        $manager = $this->createMock(EntityManagerInterface::class);
+        $manager->expects(self::never())->method('flush');
+        $manager->expects(self::once())->method('detach')->with(self::callback(
+            static fn (RagDocument $document): bool => $document->getDocumentId() === 'new',
+        ));
+
+        try {
+            $this->indexingService($manager)->createFromText($user, 'New', 'New content.');
+            self::fail('Expected vector writer failure.');
+        } catch (VectorStoreException $failure) {
+            self::assertStringContainsString('new.store.lock', $failure->getMessage());
+        }
+        self::assertFileDoesNotExist($directory . '/new.store');
+        self::assertFileEquals($this->path($legacy), $directory . '/active.store');
+        $lock = fopen($directory . '/.documents.lock', 'r');
+        self::assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+        fclose($lock);
+    }
+
+    public function testFailedRebuildRemovesInsertedDocumentAndKeepsPreviousSnapshot(): void
+    {
+        $user = $this->user('101');
+        $legacy = $this->fixture($user, 'legacy');
+        $this->service([$legacy])->rebuildActiveVectorStore($user);
+        $directory = $this->directory . '/101';
+        $previous = file_get_contents($directory . '/active.store');
+        unlink($this->path($legacy));
+        $repository = $this->createStub(RagDocumentRepository::class);
+        $repository->method('findActiveByUser')->willReturn([$legacy]);
+        $manager = $this->createMock(EntityManagerInterface::class);
+        $manager->method('getRepository')->willReturn($repository);
+        $manager->expects(self::exactly(2))->method('flush');
+        $manager->expects(self::once())->method('remove')->with(self::callback(
+            static fn (RagDocument $document): bool => $document->getDocumentId() === 'new',
+        ));
+
+        try {
+            $this->indexingService($manager)->createFromText($user, 'New', 'New content.');
+            self::fail('Expected active rebuild failure.');
+        } catch (\RuntimeException $failure) {
+            self::assertStringContainsString('legacy.store', $failure->getMessage());
+        }
+        self::assertSame($previous, file_get_contents($directory . '/active.store'));
+        self::assertFileDoesNotExist($directory . '/new.store');
+        self::assertFileDoesNotExist($directory . '/new.store.lock');
+        self::assertSame([], glob($directory . '/.active-*'));
+    }
+
     public function testSearchToolUsesV4SchemaAndSearchRequest(): void
     {
         $user = $this->user('101');
@@ -273,6 +330,24 @@ final class RagServiceTest extends TestCase
         self::assertSame(
             ['What does the report say?', 'Deterministic answer'],
             array_map(static fn ($message) => $message->getContent(), $agent->getChatHistory()->getMessages()),
+        );
+    }
+
+    private function indexingService(EntityManagerInterface&\PHPUnit\Framework\MockObject\MockObject $manager): RagService
+    {
+        $manager->expects(self::once())->method('persist')->willReturnCallback(
+            static fn (RagDocument $document) => $document->setDocumentId('new'),
+        );
+        $embeddings = $this->createStub(EmbeddingsProviderInterface::class);
+        $embeddings->method('embedDocuments')->willReturnCallback(
+            static fn (array $documents): array => [$documents[0]->setEmbedding([1, 0, 0])],
+        );
+        return new RagService(
+            $manager,
+            $embeddings,
+            new Settings(['llm' => ['rag' => ['path' => $this->directory, 'chunkSize' => 1000]]]),
+            new NullLogger(),
+            new RagUrlFetcher($this->createStub(RagUrlTransport::class)),
         );
     }
 

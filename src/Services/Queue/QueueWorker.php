@@ -142,8 +142,7 @@ final class QueueWorker
         string &$failedCursor,
         ?string &$recoveryCursor,
         SpanInterface $span,
-    ): void
-    {
+    ): void {
         try {
             if ($this->container->has(\App\Services\ChatTurnRecovery::class)) {
                 $recovery = $this->container->get(\App\Services\ChatTurnRecovery::class);

@@ -8,15 +8,19 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ## [Unreleased]
 
 ### Added
+- **Suivi de l’OCR** : les métriques OpenTelemetry indiquent le nombre de requêtes distantes, leur durée, les pages envoyées et les catégories d’erreur, sans enregistrer le contenu des documents.
 - **PDF scannés dans le RAG** : Mistral OCR peut convertir les PDF en Markdown. Désactivée par défaut, cette option (`MISTRAL_OCR_ENABLED=true`) transmet le document complet au fournisseur configuré, avec facturation par page.
 - **Bibliothèque d’avatars** : les administrateurs peuvent importer des fichiers PNG, JPEG ou WebP (1 Mio maximum), agrandir les aperçus et partager un portrait entre plusieurs assistants. La galerie affiche le nombre d’utilisations et permet de supprimer les images inutilisées.
 
 ### Changed
+- **Configuration OCR** : au démarrage, Claire vérifie les limites de taille et de pages des PDF. Si l’OCR distant est activé, elle exige aussi une clé, un modèle et une URL HTTPS.
 - **Import de PDF** : Poppler extrait désormais le texte localement par défaut. Claire vérifie la taille et le nombre de pages avant tout envoi à l’OCR (limites configurables de 20 Mio et 200 pages par défaut). Utilisez la nouvelle image Docker ou installez `poppler-utils` hors Docker, même si l’OCR est activé.
 - **Migration des avatars** : `./console migrations:migrate` reprend automatiquement les portraits intégrés et tente de télécharger les anciennes images distantes. Sauvegardez la base et le volume ensemble et vérifiez les droits d’écriture sur `DATA_PATH/avatars`. L’éditeur signale les portraits à remplacer en cas d’échec.
 - **Choix de l’assistant** : dans le chat, le widget et la mini-application Telegram, la liste affiche uniquement le nom de chaque assistant, sans son type.
 
 ### Fixed
+- **Détection des fichiers** : les deux parcours d’import RAG utilisent le type détecté dans le contenu du fichier pour choisir la conversion, même si le navigateur indique un type générique.
+- **Indexation RAG** : si la reconstruction de l’index échoue pendant un import, Claire conserve l’index précédent et tente de supprimer les données de l’import incomplet.
 - **Appels d’outils** : lorsqu’un outil optionnel est indisponible ou qu’un appel échoue de façon récupérable, Claire peut utiliser les autres outils et poursuivre sa réponse. Le chat et le widget distinguent les échecs des interruptions volontaires, en direct comme dans l’historique ([#5](https://github.com/semhoun/claire-chatbot/issues/5)).
 
 ### Security

@@ -20,7 +20,7 @@ final readonly class CorsHeaders
         $allowedOrigins = $this->settings->get('security.cors.allowed_origins');
         $vary = $response->getHeader('Vary');
         $varyValues = array_map(trim(...), explode(',', implode(',', $vary)));
-        if (!in_array('*', $varyValues, true) && !in_array('Origin', $varyValues, true)) {
+        if (! in_array('*', $varyValues, true) && ! in_array('Origin', $varyValues, true)) {
             $response = $response->withAddedHeader('Vary', 'Origin');
         }
 

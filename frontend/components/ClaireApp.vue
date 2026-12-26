@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
-import { SessionClient, SessionHttpError } from '../services/session-client'
-import { connectionMessage, ping, TransportError } from '../services/connection'
+import { useChatConnection } from '../composables/useChatConnection'
+import { SessionClient } from '../services/session-client'
+import { TransportError } from '../services/connection'
 import { protectAudio } from '../services/protected-audio'
 import { BrowserAudio } from '../services/browser-audio'
 import type { AudioDictationMode, ChatMessage, ClaireBootstrap, SseUpdate, Theme } from '../types'
@@ -29,7 +30,6 @@ client.initialize(props.config.sessionToken, props.config.sessionMetadata)
 const browserAudio = new BrowserAudio(client, props.config.audioMaxRecordingSeconds)
 
 const rootElement = ref<HTMLElement | null>(null)
-const messagesElement = ref<HTMLElement | null>(null)
 const chatBodyElement = ref<HTMLElement | null>(null)
 const optionsPanel = ref<HTMLElement | null>(null)
 const followingConversation = ref(true)
@@ -213,17 +213,12 @@ watch(collapsed, (closed) => {
   if (!closed && followingConversation.value) scrollToBottom()
 })
 
-let eventSource: EventSource | null = null
-const streamState = ref<'loading' | 'ready' | 'unavailable'>('loading')
-let reconnectTimer: number | null = null
 let notificationTimer: number | null = null
 let destroyed = false
 let contextGeneration = 0
-let connectionGeneration = 0
 let playbackGeneration = 0
 let pauseGeneration = 0
 let audioGeneration = 0
-let reconnectDelay = 1500
 const protectedLinks = new Map<HTMLAnchorElement, { timer: number | null }>()
 const protectedAudio = new Map<HTMLAudioElement, ReturnType<typeof protectAudio>>()
 
@@ -244,38 +239,20 @@ function captureContext(): () => boolean {
     && thread === threadId.value && session === sessionId.value
 }
 
-const connectionNotice = ref('')
-const uncertain = 'La réception du message n’est pas confirmée.'
-let recovery = 0
-let admissionTimer: number | undefined
-let awaitingAdmission: string | null = null
-
-function recovered(): void {
-  recovery++
-  connectionNotice.value = ''
-}
-
-function endAdmission(id: string | null): void {
-  if (awaitingAdmission !== id) return
-  window.clearTimeout(admissionTimer)
-  awaitingAdmission = null
-  recovered()
-}
-
-async function diagnose(reason: 'stream' | 'slow' | 'lost', id?: string): Promise<void> {
-  if (props.config.mode !== 'normal') return
-  const before = recovery
-  const result = await ping(props.config.baseUrl)
-  if (destroyed || before !== recovery || (id && awaitingAdmission !== id)) return
-  if (reason === 'stream') {
-    if (!awaitingAdmission) connectionNotice.value = connectionMessage(result) || 'Connexion interrompue. Reconnexion en cours…'
-  } else if (reason === 'slow') {
-    if (result === 'unreachable') connectionNotice.value = `Impossible de joindre Claire pour le moment. ${uncertain}`
-    if (result === 'unexpected') connectionNotice.value = `${connectionMessage(result)} ${uncertain}`
-  } else {
-    connectionNotice.value = `${connectionMessage(result)} ${uncertain}`.trim()
-  }
-}
+const {
+  streamState, connectionNotice, connectStream, resetStream,
+  beginAdmission, admissionSent, endAdmission, reportLostAdmission,
+} = useChatConnection({
+  client, config: () => props.config, threadId, sessionId,
+  onUpdate: handleStreamUpdate,
+  onRetry: prepareAudioResync,
+  onUnavailable() {
+    playbackGeneration++
+    browserAudio.stopPlayback()
+    playingMessageId.value = null
+    notify('La connexion est interrompue. Rechargez la page pour vous reconnecter.')
+  },
+})
 
 function resetAudio(): void {
   for (const entry of chatMessages.value) {
@@ -298,19 +275,14 @@ function resetAudio(): void {
 }
 
 function beginNavigation(): void {
-  endAdmission(awaitingAdmission)
+  endAdmission()
   pendingMessages.clear()
   terminalSubmissions.clear()
   rolledBackSubmissions.clear()
   terminalMessages.clear()
   obsoleteMessages.clear()
-  streamState.value = 'loading'
   contextGeneration++
-  connectionGeneration++
-  eventSource?.close()
-  eventSource = null
-  if (reconnectTimer !== null) window.clearTimeout(reconnectTimer)
-  reconnectTimer = null
+  resetStream()
   clearProtectedResources()
   client.invalidateResources()
   resetAudio()
@@ -336,6 +308,20 @@ const composerDisabled = computed(() => busy.value || responding.value || select
 const canStop = computed(() => props.config.stopAvailable === true && responding.value
   && activeMessageId.value !== null && activeSubmissionId.value !== null)
 const assistantLoading = computed(() => responding.value && !textTransmitting.value)
+const chatMessageProps = computed(() => ({
+  threadId: threadId.value,
+  sessionId: sessionId.value,
+  messages: chatMessages.value,
+  activeMessageId: activeMessageId.value,
+  loading: assistantLoading.value,
+  syncing: streamState.value === 'loading' && !responding.value && !generationError.value,
+  audioEnabled: audioEnabled.value,
+  playing: playingMessageId.value,
+  paused: playbackPaused.value,
+  pending: pendingAudio,
+  ready: readyAudio,
+  failed: failedAudio,
+}))
 
 function setTextTransmitting(active: boolean): void {
   if (textActivityTimer !== null) window.clearTimeout(textActivityTimer)
@@ -455,94 +441,15 @@ async function loadRag(): Promise<void> {
   })
 }
 
-async function connectStream(): Promise<void> {
-  if (destroyed) return
-  streamState.value = 'loading'
-  const connection = ++connectionGeneration
-  const context = captureContext()
-  const current = () => context() && connection === connectionGeneration
-  eventSource?.close()
-  eventSource = null
-  if (reconnectTimer !== null) window.clearTimeout(reconnectTimer)
-  reconnectTimer = null
-  const retry = () => {
-    if (!current()) return
-    streamState.value = 'loading'
-    eventSource?.close()
-    eventSource = null
-    resyncAudio = true
-    // Complete cached sequences no longer depend on the stream connection.
-    partialAudio.clear()
-    for (const [messageId, requestId] of expectedAudio) {
-      abandonedAudio.add(requestId)
-      if (readyAudio.has(messageId)) continue
-      expectedAudio.delete(messageId)
-      pendingAudio.delete(messageId)
-    }
-    if (reconnectTimer !== null) window.clearTimeout(reconnectTimer)
-    reconnectTimer = window.setTimeout(() => {
-      if (current()) void connectStream()
-    }, reconnectDelay * (1 + Math.random() * 0.2))
-    reconnectDelay = Math.min(30000, reconnectDelay * 2)
-  }
-  try {
-    const capability = await client.resourceToken({ type: 'stream', threadId: threadId.value, sessionId: sessionId.value })
-    if (!current()) return
-    if (!Number.isFinite(capability.expiresAt) || capability.expiresAt <= Date.now()) {
-      throw new Error('Stream capability expired before connection')
-    }
-    const url = new URL(endpoint('/brain/stream'), window.location.href)
-    url.searchParams.set('sessionId', sessionId.value)
-    url.searchParams.set('threadId', threadId.value)
-    url.searchParams.set('token', capability.token)
-    eventSource = new EventSource(url)
-    const source = eventSource
-    const events = [
-      'chat.error',
-      'chat.snapshot',
-      'chat.assistant.start',
-      'chat.assistant.placeholder',
-      'chat.assistant.update',
-      'chat.assistant.done',
-      'chat.assistant.stopped',
-      'chat.audio.ready',
-      'chat.audio.error',
-      'chat.tool.update',
-    ]
-    for (const type of events) {
-      source.addEventListener(type, (event) => {
-        if (!current() || eventSource !== source) return
-        try {
-          handleStreamUpdate(type, JSON.parse((event as MessageEvent<string>).data) as SseUpdate)
-        } catch (error) {
-          console.error(error)
-        }
-      })
-    }
-    source.onerror = () => {
-      if (!current() || eventSource !== source) return
-      void diagnose('stream')
-      retry()
-    }
-    source.onopen = () => {
-      if (!current() || eventSource !== source) return
-      reconnectDelay = 1500
-      recovered()
-    }
-  } catch (error) {
-    if (current() && error instanceof TransportError) void diagnose('stream')
-    if (current() && error instanceof SessionHttpError) recovered()
-    if (error instanceof SessionHttpError && [401, 403, 409, 503].includes(error.status)) {
-      if (current()) {
-        streamState.value = 'unavailable'
-        playbackGeneration++
-        browserAudio.stopPlayback()
-        playingMessageId.value = null
-        notify('La connexion est interrompue. Rechargez la page pour vous reconnecter.')
-      }
-      return
-    }
-    retry()
+function prepareAudioResync(): void {
+  resyncAudio = true
+  // Complete cached sequences no longer depend on the stream connection.
+  partialAudio.clear()
+  for (const [messageId, requestId] of expectedAudio) {
+    abandonedAudio.add(requestId)
+    if (readyAudio.has(messageId)) continue
+    expectedAudio.delete(messageId)
+    pendingAudio.delete(messageId)
   }
 }
 
@@ -1026,15 +933,10 @@ async function submitMessage(): Promise<void> {
   data.set('sessionId', sessionId.value)
   for (const file of localFiles.value) data.append('upload_files[]', file)
   for (const file of storedFiles.value) data.append('file_ids[]', file.id)
-  if (props.config.mode === 'normal') {
-    endAdmission(awaitingAdmission)
-    awaitingAdmission = optimisticId
-  }
+  beginAdmission(optimisticId)
   try {
     const response = await client.request('/brain/messages', { method: 'POST', body: data }, () => {
-      if (current() && awaitingAdmission === optimisticId) {
-        admissionTimer = window.setTimeout(() => void diagnose('slow', optimisticId), 10000)
-      }
+      if (current()) admissionSent(optimisticId)
     })
     if (!current()) return
     endAdmission(optimisticId)
@@ -1073,10 +975,7 @@ async function submitMessage(): Promise<void> {
     if (terminalSubmissions.has(optimisticId)) return
     const lost = error instanceof TransportError
     if (lost) {
-      if (awaitingAdmission !== optimisticId) return
-      window.clearTimeout(admissionTimer)
-      connectionNotice.value = uncertain
-      void diagnose('lost', optimisticId)
+      if (!reportLostAdmission(optimisticId)) return
     } else endAdmission(optimisticId)
     if (activeMessageId.value === null) finishResponse()
     if (!lost) notify('Le message n’a pas pu être envoyé.', 'error')
@@ -1399,7 +1298,7 @@ async function undoLastExchange(): Promise<void> {
     const payload = await response.json() as { messages?: ChatMessage[]; removedMessage?: string }
     if (!current()) return
     resetAudio()
-    endAdmission(awaitingAdmission)
+    endAdmission()
     pendingMessages.clear()
     chatMessages.value = payload.messages ?? []
     if (typeof payload.removedMessage === 'string') {
@@ -1815,18 +1714,13 @@ function handleEscape(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  connectStream()
   void refreshCounters()
 })
 
 onBeforeUnmount(() => {
   destroyed = true
-  window.clearTimeout(admissionTimer)
   setTextTransmitting(false)
   clearProtectedResources()
-  eventSource?.close()
-  eventSource = null
-  if (reconnectTimer !== null) window.clearTimeout(reconnectTimer)
   if (notificationTimer !== null) window.clearTimeout(notificationTimer)
   browserAudio.destroy()
   readyAudio.clear()
@@ -1920,7 +1814,7 @@ onBeforeUnmount(() => {
         </nav>
         <section class="claire-chat-panel"><div class="claire-chat-shell">
           <main ref="chatBodyElement" class="claire-chat-body" tabindex="-1" aria-label="Conversation" @scroll.passive="updateScrollPosition">
-            <div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :syncing="streamState === 'loading' && !responding && !generationError" :audio-enabled="audioEnabled" :playing="playingMessageId" :paused="playbackPaused" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div>
+            <ChatMessages v-bind="chatMessageProps" />
           </main>
           <button v-if="!followingConversation && chatMessages.length" id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" @click="scrollToBottom"><ClaireIcon name="arrow-down" /> Revenir au dernier message</button>
           <footer class="claire-chat-input">
@@ -1965,7 +1859,7 @@ onBeforeUnmount(() => {
             </button>
           </header>
           <main ref="chatBodyElement" class="claire-chat-body" tabindex="-1" aria-label="Conversation" @scroll.passive="updateScrollPosition">
-            <div id="claire-chat-stream" :data-thread-id="threadId" :data-stream-session-id="sessionId" style="display: contents"><div id="claire-messages" ref="messagesElement" class="claire-messages"><ChatMessages :messages="chatMessages" :active-message-id="activeMessageId" :loading="assistantLoading" :syncing="streamState === 'loading' && !responding && !generationError" :audio-enabled="audioEnabled" :playing="playingMessageId" :paused="playbackPaused" :pending="pendingAudio" :ready="readyAudio" :failed="failedAudio" /></div></div>
+            <ChatMessages v-bind="chatMessageProps" />
           </main>
           <button v-if="!followingConversation && chatMessages.length" id="claire-scroll-down-btn" class="claire-scroll-down-button" type="button" @click="scrollToBottom"><ClaireIcon name="arrow-down" /> Revenir au dernier message</button>
           <footer class="claire-chat-input">

@@ -52,7 +52,9 @@ class UserChatHistory
 
     private ?int $historyId = null;
 
+    /** @var array<string, list<array{string, string, int, string}>> */
     private array $loadedRows = ChatMessageRows::BLANK;
+
     private readonly mixed $ownerId;
 
     private bool $loaded = false;
@@ -127,7 +129,7 @@ class UserChatHistory
         if ($this->threadId === null) {
             return $this;
         }
-        if (!$append) {
+        if (! $append) {
             // Legacy opening repair or filtered internal messages also need persisting.
             $this->persistHistories();
             return $this;
@@ -239,49 +241,8 @@ class UserChatHistory
             throw new \RuntimeException('Stopped history requires accepted user input');
         }
 
-        $messages = array_map(static fn (Message $message): Message => clone $message, $messages);
-        $ids = array_map(static fn (Message $message): string => $message->getId(), $messages);
-        if (count(array_unique($ids)) !== count($ids)) {
-            throw new \InvalidArgumentException('Duplicate stopped message identity');
-        }
-
+        [$messages, $prefix] = StoppedTurnMessages::prepare($messages, $this->stored);
         $last = array_last($messages);
-        if ($last instanceof ToolCallMessage) {
-            throw new \InvalidArgumentException('Stopped history contains unanswered tool calls');
-        }
-
-        new \App\Services\GenerationStopHistoryTrimmer()->trim($messages, PHP_INT_MAX);
-        foreach ($messages as $index => $message) {
-            if ($message instanceof ToolResultMessage) {
-                $calls = $messages[$index - 1]->getToolCalls();
-                $results = $message->getToolCalls();
-                if (array_map(static fn ($call) => $call->getCallId(), $calls)
-                    !== array_map(static fn (\NeuronAI\Tools\ToolCall $toolCall): ?string => $toolCall->getCallId(), $results)
-                    || array_any($results, static fn (\NeuronAI\Tools\ToolCall $toolCall): bool => ! $toolCall->hasResult())) {
-                    throw new \InvalidArgumentException('Stopped history contains incomplete tool results');
-                }
-            }
-
-            $meta = $message->jsonSerialize()['__meta'];
-            if (! array_key_exists('timestamp', $meta)) {
-                $meta['timestamp'] = ($this->stored[$message->getId()]['message'] ?? null)
-                    ?->getMetadata('timestamp') ?? gmdate(DATE_ATOM);
-            }
-
-            unset($meta[self::AUDIO_REQUEST_ID_METADATA], $meta[self::MESSAGE_ID_METADATA]);
-            $message->setMetadata($meta);
-        }
-
-        $last->addMetadata('generation_stopped', true);
-        $firstId = $ids[0];
-        $cutoff = array_search($firstId, array_keys($this->stored), true);
-        $prefix = $cutoff === false ? $this->stored : array_slice($this->stored, 0, $cutoff, true);
-        foreach ($ids as $id) {
-            if (isset($prefix[$id])) {
-                throw new \RuntimeException('Stopped message belongs to an earlier turn');
-            }
-        }
-
         $keep = static fn (Message $message): bool => isset($prefix[$message->getId()]);
         $this->history = [...array_filter($this->history, $keep), ...$messages];
         $this->displayHistory = array_values(array_filter($this->displayHistory, $keep));
@@ -716,6 +677,7 @@ CONTEXT
 
     /**
      * @param array<Message> $messages
+     *
      * @return list<Message>
      */
     private static function visibleMessages(array $messages): array
@@ -742,45 +704,6 @@ CONTEXT
 
     private function synchronizeStored(): void
     {
-        // Insert newly recovered internal messages immediately before their next known active neighbour.
-        if ($this->stored === []) {
-            foreach ($this->displayHistory as $message) {
-                $this->stored[$message->getId()] = ['message' => clone $message, 'archived' => true];
-            }
-
-            foreach ($this->history as $index => $message) {
-                if (isset($this->stored[$message->getId()])) {
-                    continue;
-                }
-
-                $position = count($this->stored);
-                foreach (array_slice($this->history, $index + 1) as $next) {
-                    $found = array_search($next->getId(), array_keys($this->stored), true);
-                    if ($found !== false) {
-                        $position = $found;
-                        break;
-                    }
-                }
-
-                $this->stored = array_slice($this->stored, 0, $position, true)
-                    + [$message->getId() => ['message' => clone $message, 'archived' => false]]
-                    + array_slice($this->stored, $position, null, true);
-            }
-        }
-
-        foreach ($this->stored as &$record) {
-            $record['archived'] = true;
-        }
-
-        unset($record);
-        foreach ($this->displayHistory as $message) {
-            $this->stored[$message->getId()] ??= ['message' => clone $message, 'archived' => true];
-        }
-
-        foreach ($this->history as $message) {
-            $id = $message->getId();
-            $this->stored[$id] ??= ['message' => clone $message, 'archived' => false];
-            $this->stored[$id]['archived'] = false;
-        }
+        $this->stored = StoredMessageProjection::synchronize($this->stored, $this->history, $this->displayHistory);
     }
 }

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Services\Session\SessionInterface;
 use App\Services\Session\HttpSession;
+use App\Services\Session\SessionInterface;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Lcobucci\JWT\Encoding\ChainedFormatter;

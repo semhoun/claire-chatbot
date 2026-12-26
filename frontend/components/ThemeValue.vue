@@ -20,7 +20,7 @@ watch(paint, value => {
 let solid: string | undefined
 let gradientCssDraft: string | undefined
 // A paste in the CSS field or a JSON edit can also switch modes.
-watch(() => props.modelValue, (css, previous) => {
+watch(() => props.modelValue, (_, previous) => {
   if (!props.gradient) return
   if (/gradient\(/i.test(previous)) gradientCssDraft = previous
   else solid = previous

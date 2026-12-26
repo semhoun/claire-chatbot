@@ -75,7 +75,7 @@ final class BoundedMpdf extends Mpdf
 
     // Preserve mPDF's public method spelling and permissive parameter contract.
     #[\Override]
-    public function SetAutoPageBreak(mixed $auto, mixed $margin = 0): void
+    public function setAutoPageBreak(mixed $auto, mixed $margin = 0): void
     {
         parent::SetAutoPageBreak($auto, $margin);
         // Called after resolved @page margins, before headers or body layout,

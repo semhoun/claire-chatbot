@@ -9,6 +9,9 @@ use App\Entity\File;
 use App\Entity\User;
 use App\Middleware\HttpSessionMiddleware;
 use App\Services\Auth;
+use App\Services\Settings;
+use App\Services\UploadConverter;
+use App\Services\UploadHandler;
 use App\Services\Session\SessionInterface;
 use App\Services\RagServiceInterface;
 use Doctrine\ORM\EntityManagerInterface;
@@ -68,20 +71,16 @@ final class FileControllerTest extends TestCase
         $this->entityManager->method('getReference')
             ->willReturnMap([[User::class, 'user-123', $this->user]]);
 
+        $settings = new Settings(['files' => ['upload' => [
+            'path' => 'uploads', 'acceptedExt' => '.txt',
+            'forbidden_extensions' => [], 'allowed_mime_types' => ['text/plain', 'application/pdf'],
+        ]]]);
         $this->controller = new FileController(
             $this->entityManager,
             $this->filesystem,
-            new \App\Services\Settings([
-                'files' => [
-                    'upload' => [
-                        'path' => 'uploads',
-                        'acceptedExt' => '.txt',
-                        'forbidden_extensions' => [],
-                        'allowed_mime_types' => ['text/plain'],
-                    ],
-                ],
-            ]),
+            $settings,
             $this->ragService,
+            new UploadHandler($settings, new UploadConverter($settings)),
         );
     }
 
@@ -180,8 +179,9 @@ final class FileControllerTest extends TestCase
         $uploadedFile->method('getSize')->willReturn(123);
         $uploadedFile->method('getStream')->willReturn($stream);
 
-        $stream->expects($this->exactly(2))->method('rewind');
-        $stream->method('getContents')->willReturn('file content');
+        $stream->method('isSeekable')->willReturn(true);
+        $stream->expects(self::once())->method('rewind');
+        $stream->expects(self::once())->method('getContents')->willReturn('file content');
 
         $request = $this->createRequestWithSession(['file' => $uploadedFile]);
 
@@ -194,6 +194,21 @@ final class FileControllerTest extends TestCase
 
         $this->fileRepository->expects(self::once())->method('listByUser')->with($userId)->willReturn([]);
         $this->controller->upload($request, $this->responseFactory->createResponse());
+    }
+
+    public function testNormalPdfUploadStoresOriginalWithoutOcrSettings(): void
+    {
+        $this->session->method('get')->willReturn('user-123');
+        $this->fileRepository = $this->createStub(\App\Repository\FileRepository::class);
+        $content = '%PDF-1.4 unprocessed';
+        $upload = new \Slim\Psr7\UploadedFile(\GuzzleHttp\Psr7\Utils::streamFor($content), 'note.pdf', 'text/plain');
+        $this->filesystem->expects(self::once())->method('write')->with(self::anything(), $content);
+        $this->ragService->expects(self::never())->method('createFromFile');
+        $this->entityManager->expects(self::once())->method('persist')
+            ->with(self::callback(static fn (File $file): bool => $file->getMimeType() === 'application/pdf'));
+        $response = $this->controller->upload($this->createRequestWithSession(['file' => $upload]),
+            $this->responseFactory->createResponse());
+        self::assertSame(200, $response->getStatusCode());
     }
 
     public function testDeleteRemovesFile(): void
@@ -402,11 +417,11 @@ final class FileControllerTest extends TestCase
         $uploadedFile->method('getSize')->willReturn(123);
         $uploadedFile->method('getStream')->willReturn($stream);
 
-        $stream->expects($this->exactly(2))->method('rewind');
-        $stream->method('getContents')
-            ->willReturn('file content. very long content to split.');
+        $stream->expects(self::once())->method('read')->with(5)->willReturn('file ');
+        $stream->expects(self::once())->method('getContents')->willReturn('content');
 
-        $this->ragService->expects($this->once())->method('createFromFile');
+        $this->ragService->expects(self::once())->method('createFromFile')
+            ->with(self::isInstanceOf(File::class), $this->user, 'file content');
 
         $this->filesystem->expects($this->once())->method('write');
         $this->entityManager->expects($this->once())->method('persist');
@@ -418,6 +433,31 @@ final class FileControllerTest extends TestCase
         );
 
         $this->assertSame(201, $result->getStatusCode());
+    }
+
+    public function testIndexFailureRemovesSourceAndRethrows(): void
+    {
+        $this->session->method('get')->willReturn('user-123');
+        $source = null;
+        $this->entityManager->expects(self::once())->method('persist')
+            ->willReturnCallback(static function (File $file) use (&$source): void {
+                $source = $file;
+            });
+        $this->entityManager->expects(self::exactly(2))->method('flush');
+        $this->entityManager->expects(self::once())->method('remove')
+            ->willReturnCallback(static function (File $file) use (&$source): void {
+                self::assertSame($source, $file);
+            });
+        $this->filesystem->expects(self::once())->method('delete')
+            ->willReturnCallback(static function (string $path) use (&$source): void {
+                self::assertSame($source->getFilePath(), $path);
+            });
+        $this->ragService->expects(self::once())->method('createFromFile')
+            ->willThrowException(new \RuntimeException('index failed'));
+        $upload = new \Slim\Psr7\UploadedFile(\GuzzleHttp\Psr7\Utils::streamFor('content'), 'note.txt');
+        $this->expectExceptionMessage('index failed');
+        $this->controller->uploadRag($this->createRequestWithSession(['file' => $upload]),
+            $this->responseFactory->createResponse());
     }
 
     public static function svgUploads(): iterable

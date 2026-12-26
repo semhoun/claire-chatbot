@@ -154,7 +154,7 @@ final readonly class RagService implements RagServiceInterface
         $this->withUserLock($user, fn () => $this->rebuildActiveStore($user));
     }
 
-    private function rebuildActiveStore(User $user): void
+    private function rebuildActiveStore(User $user, bool $requireAllStores = false): void
     {
         $activeDocuments = $this->entityManager->getRepository(RagDocument::class)
             ->findActiveByUser($user->getId());
@@ -179,6 +179,9 @@ final readonly class RagService implements RagServiceInterface
 
                 $sourcePath = $this->documentStorePath($activeDocument);
                 if (! is_file($sourcePath)) {
+                    if ($requireAllStores) {
+                        throw new \RuntimeException('Missing RAG store: ' . $sourcePath);
+                    }
                     continue;
                 }
 
@@ -189,7 +192,8 @@ final readonly class RagService implements RagServiceInterface
 
                 try {
                     // Copy legacy rows unchanged; no embedding call or format conversion.
-                    if (stream_copy_to_stream($sourceHandle, $handle) === false) {
+                    $stat = fstat($sourceHandle);
+                    if ($stat === false || stream_copy_to_stream($sourceHandle, $handle) !== $stat['size']) {
                         throw new \RuntimeException('Unable to copy RAG store: ' . $sourcePath);
                     }
                 } finally {
@@ -208,10 +212,14 @@ final readonly class RagService implements RagServiceInterface
             }
         }
 
-        $this->logger->info('RAG active store rebuilt', [
-            'user_id' => $user->getId(),
-            'documents' => count($activeDocuments),
-        ]);
+        try {
+            $this->logger->info('RAG active store rebuilt', [
+                'user_id' => $user->getId(),
+                'documents' => count($activeDocuments),
+            ]);
+        } catch (\Throwable) {
+            // Publication is final; a logging failure must not trigger compensation.
+        }
     }
 
     private function indexDocument(RagDocument $ragDocument, string $content): RagDocument
@@ -229,12 +237,40 @@ final readonly class RagService implements RagServiceInterface
 
         $embedded = $this->embeddingsProvider->embedDocuments($documents);
         $this->withUserLock($ragDocument->getUser(), function () use ($ragDocument, $embedded): void {
+            // PrePersist assigns the store name without inserting the SQL row.
             $this->entityManager->persist($ragDocument);
-            $this->entityManager->flush();
-            $this->documentVectorStore($ragDocument)->addDocuments($embedded);
+            $path = $this->documentStorePath($ragDocument);
+            if (file_exists($path) || is_link($path)) {
+                $this->entityManager->detach($ragDocument);
+                throw new \RuntimeException('RAG store already exists: ' . $path);
+            }
 
-            if ($ragDocument->isActive()) {
-                $this->rebuildActiveStore($ragDocument->getUser());
+            $inserted = false;
+            try {
+                $this->documentVectorStore($ragDocument)->addDocuments($embedded);
+                $this->entityManager->flush();
+                $inserted = true;
+
+                if ($ragDocument->isActive()) {
+                    $this->rebuildActiveStore($ragDocument->getUser(), requireAllStores: true);
+                }
+            } catch (\Throwable $failure) {
+                try {
+                    if ($inserted) {
+                        $this->entityManager->remove($ragDocument);
+                        $this->entityManager->flush();
+                    } else {
+                        $this->entityManager->detach($ragDocument);
+                    }
+                } catch (\Throwable $cleanup) {
+                    $this->logger->error('Failed to undo RAG insert', ['exception' => $cleanup]);
+                }
+                foreach ([$path, $path . '.lock'] as $file) {
+                    if (is_file($file) && ! @unlink($file)) {
+                        $this->logger->error('Failed to clean up RAG store', ['path' => $file]);
+                    }
+                }
+                throw $failure;
             }
         });
 

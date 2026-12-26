@@ -40,6 +40,36 @@ final class MessageFormatter
         return $data;
     }
 
+    /** @return array<string, mixed> */
+    public static function formatTool(ToolCall $toolCall, bool $isResult): array
+    {
+        $toolData = [
+            'id' => $toolCall->getCallId(),
+            'name' => $toolCall->getName(),
+            'inputs' => [],
+            'running' => ! $isResult,
+            'result' => null,
+        ];
+
+        foreach ($toolCall->getInputs() as $name => $val) {
+            $toolData['inputs'][] = [
+                'name' => $name,
+                'value' => $val,
+            ];
+        }
+
+        if ($isResult) {
+            $result = $toolCall->getResult();
+            $toolData['result'] = $result instanceof ToolOutput ? $result->getText() : $result;
+            if ($result instanceof ToolOutput && $result->isError()) {
+                $status = str_starts_with($toolData['result'], 'CANCELLED:') ? 'interrupted' : 'failed';
+                $toolData[$status] = true;
+            }
+        }
+
+        return $toolData;
+    }
+
     /**
      * Si c'est un message Tool, on va dépiler jusqy'a trouver une message non tool.
      *
@@ -142,35 +172,5 @@ final class MessageFormatter
         }
 
         return $tools;
-    }
-
-    /** @return array<string, mixed> */
-    public static function formatTool(ToolCall $toolCall, bool $isResult): array
-    {
-        $toolData = [
-            'id' => $toolCall->getCallId(),
-            'name' => $toolCall->getName(),
-            'inputs' => [],
-            'running' => ! $isResult,
-            'result' => null,
-        ];
-
-        foreach ($toolCall->getInputs() as $name => $val) {
-            $toolData['inputs'][] = [
-                'name' => $name,
-                'value' => $val,
-            ];
-        }
-
-        if ($isResult) {
-            $result = $toolCall->getResult();
-            $toolData['result'] = $result instanceof ToolOutput ? $result->getText() : $result;
-            if ($result instanceof ToolOutput && $result->isError()) {
-                $status = str_starts_with($toolData['result'], 'CANCELLED:') ? 'interrupted' : 'failed';
-                $toolData[$status] = true;
-            }
-        }
-
-        return $toolData;
     }
 }

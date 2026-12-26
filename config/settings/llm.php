@@ -11,6 +11,8 @@ Env::require([
     'OPENAPI_MODEL',
 ]);
 
+$mini = Env::get('OPENAPI_MODEL_MINI');
+
 return [
     'stop' => [
         'enabled' => filter_var(Env::get('CLAIRE_STOP_ENABLED', true), FILTER_VALIDATE_BOOL),
@@ -27,7 +29,7 @@ return [
         'key' => Env::get('OPENAPI_KEY'),
         'baseUri' => Env::get('OPENAPI_URL'),
         'model' => Env::get('OPENAPI_MODEL'),
-        'modelMini' => Env::get('OPENAPI_MODEL_MINI') ?: Env::get('OPENAPI_MODEL'),
+        'modelMini' => ! $mini ? Env::get('OPENAPI_MODEL') : $mini,
         'modelEmbed' => Env::get('OPENAPI_MODEL_EMBED'),
         'contextWindow' => (int) Env::get('OPENAPI_CONTEXT_WINDOW', 50000),
     ],

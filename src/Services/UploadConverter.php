@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Services\Observability\OcrOutcome;
 use LengthException;
 use RuntimeException;
 use Symfony\Component\HttpClient\HttpClient;
@@ -29,9 +30,14 @@ final readonly class UploadConverter
         };
     }
 
+    public function maxPdfBytes(): int
+    {
+        return $this->settings->get('ocr.maxSizeMb') * 1024 * 1024;
+    }
+
     private function pdf(string $data): string
     {
-        if (strlen($data) > $this->settings->get('ocr.maxSizeMb') * 1024 * 1024) {
+        if (strlen($data) > $this->maxPdfBytes()) {
             throw new LengthException('PDF exceeds size limit');
         }
         if (! str_starts_with($data, '%PDF-')) {
@@ -48,9 +54,13 @@ final readonly class UploadConverter
             throw new LengthException('PDF exceeds page limit');
         }
 
-        $text = $this->settings->get('ocr.enabled') === true
+        return $this->settings->get('ocr.enabled') === true
             ? $this->mistral($data, $count)
-            : $this->poppler(['pdftotext', '-enc', 'UTF-8', '-nopgbrk', '-', '-'], $data);
+            : $this->readableText($this->poppler(['pdftotext', '-enc', 'UTF-8', '-nopgbrk', '-', '-'], $data));
+    }
+
+    private function readableText(string $text): string
+    {
         if (trim($text) === '') {
             throw new UnexpectedValueException('No readable PDF text');
         }
@@ -83,6 +93,8 @@ final readonly class UploadConverter
         }
 
         $client = $this->client ?? HttpClient::create();
+        $outcome = OcrOutcome::RequestFailed;
+        $started = hrtime(true);
         try {
             $response = $client->request('POST', $baseUri . '/ocr', [
                 'auth_bearer' => $key,
@@ -99,10 +111,22 @@ final readonly class UploadConverter
                 ],
             ]);
             $pages = $response->toArray()['pages'] ?? null;
+            $outcome = OcrOutcome::InvalidResponse;
+            $text = $this->markdown($pages, $count);
+            $outcome = OcrOutcome::EmptyText;
+            $this->readableText($text);
+            $outcome = OcrOutcome::Success;
+
+            return $text;
         } catch (ExceptionInterface|\InvalidArgumentException) {
             throw new RuntimeException('Mistral OCR request failed');
+        } finally {
+            $outcome->record($count, (hrtime(true) - $started) / 1e9);
         }
+    }
 
+    private function markdown(mixed $pages, int $count): string
+    {
         if (! is_array($pages) || ! array_is_list($pages) || count($pages) !== $count) {
             throw new RuntimeException('Incomplete Mistral OCR response');
         }
