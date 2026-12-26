@@ -8,6 +8,7 @@ import { BrowserAudio } from '../services/browser-audio'
 import type { AudioDictationMode, ChatMessage, ClaireBootstrap, SseUpdate, Theme } from '../types'
 import ChatMessages from './ChatMessages.vue'
 import ClaireIcon from './ClaireIcon.vue'
+import SemanticMemoryOption from './SemanticMemoryOption.vue'
 import HistoryList from './HistoryList.vue'
 import FilesList from './FilesList.vue'
 import RagList from './RagList.vue'
@@ -112,7 +113,6 @@ const currentWorkflow = ref(props.config.currentWorkflow)
 const longTermMemory = ref(props.config.longTermMemoryEnabled)
 const semanticMemory = ref(props.config.semanticMemoryEnabled === true)
 const semanticMemoryBusy = ref(false)
-const semanticMemoryHelp = 'Seuls les nouveaux échanges terminés après activation sont mémorisés, sans reprise des anciens historiques. Des extraits sont envoyés au fournisseur d’embeddings configuré. Désactiver conserve les données ; utilisez l’effacement dédié pour les supprimer. Le profil textuel de mémoire longue durée reste indépendant et inchangé.'
 const layoutMode = ref(props.config.layoutMode)
 const audioEnabled = ref(props.config.audioEnabled)
 const audioAutoGenerate = ref(props.config.audioAutoGenerate)
@@ -1790,8 +1790,7 @@ onBeforeUnmount(() => {
                  <label class="claire-embed-toolbar__subpanel-section">Mémoire longue durée <input id="claire-long-term-memory" v-model="longTermMemory" type="checkbox" role="switch" @change="changeMemory"></label>
                 <button id="claire-rebuild-long-term-memory" class="claire-embed-toolbar__subpanel-section claire-memory-rebuild" type="button" @click="rebuildMemory">Reconstruire depuis l’historique</button>
                 <template v-if="config.semanticMemoryAvailable === true">
-                  <label class="claire-embed-toolbar__subpanel-section">Mémoire sémantique <input id="claire-semantic-memory" :checked="semanticMemory" type="checkbox" role="switch" aria-describedby="claire-semantic-memory-help" :disabled="semanticMemoryBusy || modalBusy" @change="changeSemanticMemory"></label>
-                  <p id="claire-semantic-memory-help" class="claire-semantic-memory-help">{{ semanticMemoryHelp }}</p>
+                  <SemanticMemoryOption class="claire-embed-toolbar__subpanel-section" :checked="semanticMemory" :disabled="semanticMemoryBusy || modalBusy" @change="changeSemanticMemory" />
                   <button class="claire-embed-toolbar__subpanel-section" type="button" :disabled="semanticMemoryBusy || modalBusy" @click="clearSemanticMemory">Effacer la mémoire sémantique</button>
                 </template>
                  <h2 v-if="config.audioAvailable" class="claire-options__heading">Audio</h2>
@@ -1914,19 +1913,22 @@ onBeforeUnmount(() => {
               <option v-for="workflow in choices.workflows" :key="workflow.slug" :value="workflow.slug">{{ workflow.label }}</option>
             </select>
           </label>
+          <button id="claire-toggle-layout-mode" class="claire-options-item" type="button" @click="toggleLayout"><span class="claire-options-item__label">Mode largeur</span><span class="claire-options-item__badge">{{ layoutLabel }}</span></button>
+         </section>
+         <section class="claire-options-panel__section"><h2 class="claire-options-panel__title">Mémoire</h2>
           <label class="claire-options-item"><span class="claire-options-item__label">Mémoire longue durée</span><input id="claire-long-term-memory" v-model="longTermMemory" type="checkbox" role="switch" @change="changeMemory"></label>
-          <button id="claire-rebuild-long-term-memory" class="claire-options-item" type="button" @click="rebuildMemory"><span class="claire-options-item__label">Reconstruire la mémoire depuis l’historique</span></button>
+          <button id="claire-rebuild-long-term-memory" class="claire-options-item claire-memory-action" type="button" @click="rebuildMemory"><ClaireIcon name="refresh" />Reconstruire depuis l’historique</button>
           <template v-if="config.semanticMemoryAvailable === true">
-            <label class="claire-options-item"><span class="claire-options-item__label">Mémoire sémantique</span><input id="claire-semantic-memory" :checked="semanticMemory" type="checkbox" role="switch" aria-describedby="claire-semantic-memory-help" :disabled="semanticMemoryBusy || modalBusy" @change="changeSemanticMemory"></label>
-            <p id="claire-semantic-memory-help" class="claire-semantic-memory-help">{{ semanticMemoryHelp }}</p>
-            <button class="claire-options-item" type="button" :disabled="semanticMemoryBusy || modalBusy" @click="clearSemanticMemory"><span class="claire-options-item__label">Effacer la mémoire sémantique</span></button>
+            <SemanticMemoryOption class="claire-options-item" :checked="semanticMemory" :disabled="semanticMemoryBusy || modalBusy" @change="changeSemanticMemory" />
+            <button class="claire-options-item claire-memory-action claire-memory-action--clear" type="button" :disabled="semanticMemoryBusy || modalBusy" @click="clearSemanticMemory"><ClaireIcon name="delete" />Effacer la mémoire sémantique</button>
           </template>
-          <label v-if="config.audioAvailable" class="claire-options-item"><span class="claire-options-item__label">Audio</span><input v-model="audioEnabled" type="checkbox" role="switch" @change="changeAudioEnabled"></label>
+         </section>
+         <section v-if="config.audioAvailable" class="claire-options-panel__section"><h2 class="claire-options-panel__title">Audio</h2>
+          <label class="claire-options-item"><span class="claire-options-item__label">Activer l’audio</span><input v-model="audioEnabled" type="checkbox" role="switch" @change="changeAudioEnabled"></label>
           <label v-if="config.audioAvailable && audioEnabled" class="claire-options-item"><span class="claire-options-item__label">Voix</span><select v-model="audioVoice" @change="changeAudioVoice"><option v-for="voice in config.audioVoices" :key="voice.id" :value="voice.id">{{ voice.label }}</option></select></label>
           <label v-if="config.audioAvailable && audioEnabled" class="claire-options-item"><span class="claire-options-item__label">Génération audio automatique</span><input v-model="audioAutoGenerate" type="checkbox" role="switch" @change="changeAudioAutoGenerate"></label>
           <label v-if="config.audioAvailable && audioEnabled" class="claire-options-item"><span class="claire-options-item__label">Après dictée</span><select v-model="audioDictationMode" @change="changeAudioDictationMode"><option value="review">Relire avant envoi</option><option value="auto_send">Envoyer automatiquement</option></select></label>
-          <button id="claire-toggle-layout-mode" class="claire-options-item" type="button" @click="toggleLayout"><span class="claire-options-item__label">Mode largeur</span><span class="claire-options-item__badge">{{ layoutLabel }}</span></button>
-        </section>
+         </section>
          <section v-if="config.user" class="claire-options-panel__section"><h2 class="claire-options-panel__title">Compte</h2>
           <div class="claire-options-item"><span class="claire-options-item__label">{{ config.user.displayName }}</span></div>
           <button class="claire-options-item" type="button" @click="openTelegram"><span class="claire-options-item__label">Configuration Telegram</span></button>

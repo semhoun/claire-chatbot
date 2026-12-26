@@ -1,8 +1,47 @@
+.claire-memory-row {
+    position: relative;
+}
+.claire-memory-row > span {
+    margin-inline-end: auto;
+    display: flex;
+}
+.claire-memory-info {
+    display: grid;
+    place-items: center;
+    width: var(--claire-control-size);
+    height: var(--claire-control-size);
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--claire-text-primary);
+    cursor: help;
+}
+.claire-memory-info:is(:hover, :focus-visible) {
+    color: var(--claire-accent);
+}
+.claire-memory-info svg,
+.claire-memory-action svg {
+    width: var(--claire-icon-size);
+    height: var(--claire-icon-size);
+    flex-shrink: 0;
+}
 .claire-semantic-memory-help {
+    position: absolute;
+    z-index: 2;
+    inset-inline: 0;
+    bottom: calc(50% + var(--claire-control-size) / 2);
+    background: var(--claire-panel-background);
+    border: var(--claire-border-width) solid var(--claire-border-strong);
+    border-radius: var(--claire-radius-md);
+    box-shadow: var(--claire-elevation-raised);
     padding: var(--claire-space-2) var(--claire-space-3);
-    color: var(--claire-text-secondary);
+    color: var(--claire-text-primary);
     font-size: var(--claire-text-sm);
     line-height: 1.5;
+}
+.claire-semantic-memory-help.is-below {
+    bottom: auto;
+    top: calc(50% + var(--claire-control-size) / 2);
 }
 
 /* Shared controls precede their contextual variants, including the Telegram field. */
@@ -143,8 +182,8 @@
     padding-block-end: var(--claire-space-2);
     border-block-end: var(--claire-border-width) solid var(--claire-border);
     font-family: var(--claire-font-heading);
-    font-size: var(--claire-text-md);
-    font-weight: var(--claire-weight-semibold);
+    font-size: var(--claire-text-lg);
+    font-weight: var(--claire-weight-bold);
     line-height: 1.3;
     color: var(--claire-text-primary);
 }
@@ -176,7 +215,29 @@ button.claire-embed-toolbar__subpanel-section {
 .claire-embed-toolbar__subpanel-section:hover {
     background: var(--claire-surface-hover);
 }
-.claire-options-item__label {
+.claire-options-panel__section {
+    gap: 0;
+    flex-shrink: 0;
+}
+.claire-options-item {
+    padding-block: var(--claire-space-2);
+    background: transparent;
+    border-color: transparent;
+}
+.claire-memory-row {
+    gap: var(--claire-space-1);
+    padding-block: 0;
+}
+.claire-memory-action {
+    justify-content: flex-start;
+    font-size: var(--claire-text-sm);
+    color: var(--claire-text-secondary);
+}
+.claire-memory-action--clear {
+    color: var(--claire-danger-text);
+}
+.claire-options-item__label,
+.claire-options-item.claire-memory-row label {
     font-size: var(--claire-text-md);
     font-weight: var(--claire-weight-medium);
 }

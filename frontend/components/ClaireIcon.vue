@@ -26,10 +26,12 @@ type IconName =
   | 'pause'
   | 'stop'
   | 'refresh'
+  | 'info'
 
 const props = defineProps<{ name: IconName }>()
 
 const paths: Record<IconName, string> = {
+  info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5M12 7.5v.1',
   copy: 'M9 9h12v12H9zM15 9V3H3v12h6',
   check: 'M5 12l4 4L19 6',
   'chevron-down': 'M8 10l4 4 4-4',
