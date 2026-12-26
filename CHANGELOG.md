@@ -8,9 +8,11 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ## [Unreleased]
 
 ### Added
+- **PDF scannés dans le RAG** : Mistral OCR peut convertir les PDF en Markdown. Désactivée par défaut, cette option (`MISTRAL_OCR_ENABLED=true`) transmet le document complet au fournisseur configuré, avec facturation par page.
 - **Bibliothèque d’avatars** : les administrateurs peuvent importer des fichiers PNG, JPEG ou WebP (1 Mio maximum), agrandir les aperçus et partager un portrait entre plusieurs assistants. La galerie affiche le nombre d’utilisations et permet de supprimer les images inutilisées.
 
 ### Changed
+- **Import de PDF** : Poppler extrait désormais le texte localement par défaut. Claire vérifie la taille et le nombre de pages avant tout envoi à l’OCR (limites configurables de 20 Mio et 200 pages par défaut). Utilisez la nouvelle image Docker ou installez `poppler-utils` hors Docker, même si l’OCR est activé.
 - **Migration des avatars** : `./console migrations:migrate` reprend automatiquement les portraits intégrés et tente de télécharger les anciennes images distantes. Sauvegardez la base et le volume ensemble et vérifiez les droits d’écriture sur `DATA_PATH/avatars`. L’éditeur signale les portraits à remplacer en cas d’échec.
 - **Choix de l’assistant** : dans le chat, le widget et la mini-application Telegram, la liste affiche uniquement le nom de chaque assistant, sans son type.
 

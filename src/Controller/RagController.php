@@ -7,7 +7,7 @@ namespace App\Controller;
 use App\Entity\RagDocument;
 use App\Entity\User;
 use App\Services\Auth;
-use App\Services\Markdown;
+use App\Services\UploadConverter;
 use App\Services\RagServiceInterface;
 use App\Services\Session\HttpSession;
 use App\Services\Session\Trait\SessionFromRequest;
@@ -94,7 +94,15 @@ final readonly class RagController
         }
 
         $content = $this->readUploadedFile($file);
-        $processed = $this->convertToMarkdown($file->getClientMediaType(), $content);
+        try {
+            $processed = new UploadConverter($this->settings)->convert($file->getClientMediaType(), $content);
+        } catch (\LengthException) {
+            return $response->withStatus(413);
+        } catch (\UnexpectedValueException) {
+            return $response->withStatus(422);
+        } catch (\RuntimeException) {
+            return $response->withStatus(502);
+        }
         $this->ragService->createFromText($user, $file->getClientFilename() ?? 'document', $processed);
 
         return $this->list($request, $response);
@@ -234,15 +242,6 @@ final readonly class RagController
 
         return $this->entityManager->getRepository(RagDocument::class)
             ->findOneByDocumentIdAndUser($id, $userId);
-    }
-
-    private function convertToMarkdown(?string $mimeType, string $data): string
-    {
-        return match ($mimeType) {
-            'application/xhtml+xml', 'text/html' => Markdown::fromHtml($data),
-            'application/pdf' => Markdown::fromPdf($data),
-            default => $data,
-        };
     }
 
     private function getUploadedFile(Request $request): ?UploadedFileInterface

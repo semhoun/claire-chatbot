@@ -185,6 +185,22 @@ Pour MySQL/MariaDB ou PostgreSQL, ajoutez `DATABASE_HOST`, `DATABASE_PORT`, `DAT
 | Telegram | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_USERNAME` pour `/stop@nomdubot`. |
 | Observabilité | `OTEL_SERVICE_NAME`, exporteurs `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` et endpoint `OTEL_EXPORTER_OTLP_ENDPOINT`. |
 
+### Conversion PDF pour le RAG
+
+Par défaut, Poppler extrait localement le texte des PDF, sans reconnaissance des scans. L’image Docker inclut `poppler-utils` ; hors Docker, installer ce paquet pour disposer de `pdfinfo` et `pdftotext`. Même avec Mistral, Claire vérifie le nombre de pages localement avant envoi.
+
+Activer l’OCR transmet **le PDF complet** au fournisseur pour obtenir du Markdown, avec facturation par page. Seuls les imports PDF destinés au RAG déclenchent cette conversion. En cas d’erreur, Claire refuse l’import sans changer de fournisseur.
+
+| Variable | Valeur par défaut ou rôle |
+|---|---|
+| `MISTRAL_OCR_ENABLED` | `false`. Mettre à `true` pour activer l’OCR distant. |
+| `MISTRAL_OCR_API_KEY` | Clé dédiée requise si activé. |
+| `MISTRAL_OCR_API_URL` | `https://api.mistral.ai/v1` (sans `/ocr`). |
+| `MISTRAL_OCR_MODEL` | `mistral-ocr-4-1`. |
+| `MISTRAL_OCR_TIMEOUT` | `120` secondes. |
+| `PDF_MAX_PAGES` | `200` pages par import RAG. |
+| `PDF_MAX_SIZE_MB` | `20` Mio par import RAG, sous réserve des limites HTTP et PHP. |
+
 ### Audio Mistral
 
 L'audio est indépendant du fournisseur utilisé pour le chat. Configurez une clé Mistral dédiée et des voix acceptées par le fournisseur.

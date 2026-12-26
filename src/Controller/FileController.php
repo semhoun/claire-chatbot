@@ -7,7 +7,7 @@ namespace App\Controller;
 use App\Entity\File;
 use App\Entity\User;
 use App\Services\Auth;
-use App\Services\Markdown;
+use App\Services\UploadConverter;
 use App\Services\RagServiceInterface;
 use App\Services\Session\HttpSession;
 use App\Services\Session\Trait\SessionFromRequest;
@@ -137,11 +137,20 @@ final readonly class FileController
         $entity = $this->createFileEntity($file, $user);
 
         $data = $this->readFileContent($file);
+        try {
+            $processedData = new UploadConverter($this->settings)->convert($file->getClientMediaType(), $data);
+        } catch (\LengthException) {
+            return $response->withStatus(413);
+        } catch (\UnexpectedValueException) {
+            return $response->withStatus(422);
+        } catch (\RuntimeException) {
+            return $response->withStatus(502);
+        }
+
         $this->filesystem->write($entity->getFilePath() ?? $entity->getFileId(), $data);
         $this->entityManager->persist($entity);
         $this->entityManager->flush();
 
-        $processedData = $this->convertToMarkdown($file->getClientMediaType(), $data);
         $this->ragService->createFromFile($entity, $user, $processedData);
 
         return $response->withStatus(201);
@@ -281,15 +290,6 @@ final readonly class FileController
         $file->setSizeBytes($uploadedFile->getSize());
 
         return $file;
-    }
-
-    private function convertToMarkdown(?string $mimeType, string $data): string
-    {
-        return match ($mimeType) {
-            'application/xhtml+xml', 'text/html' => Markdown::fromHtml($data),
-            'application/pdf' => Markdown::fromPdf($data),
-            default => $data,
-        };
     }
 
     private function validateUploadedFile(UploadedFileInterface $uploadedFile): bool

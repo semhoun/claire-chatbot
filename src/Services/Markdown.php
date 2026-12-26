@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use Iamgerwin\PdfToMarkdownParser\PdfToMarkdownParser;
 use League\CommonMark\Environment\Environment;
 use League\CommonMark\Extension\CommonMark\CommonMarkCoreExtension;
 use League\CommonMark\Extension\SmartPunct\SmartPunctExtension;
@@ -50,10 +49,5 @@ readonly class Markdown
         ]);
         $htmlConverter->getEnvironment()->addConverter(new TableConverter());
         return $htmlConverter->convert($html);
-    }
-
-    public static function fromPdf(string $pdfContent): string
-    {
-        return new PdfToMarkdownParser()->parseContent($pdfContent);
     }
 }

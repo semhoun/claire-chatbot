@@ -46,6 +46,7 @@ RUN apt-get update \
         curl \
         fonts-symbola \
         locales \
+        poppler-utils \
         supervisor \
         vim \
         wget \

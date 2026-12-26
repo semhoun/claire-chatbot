@@ -65,7 +65,6 @@
     "league/html-to-markdown": "^5.1",
     "league/oauth2-client": "^2.9",
     "league/flysystem": "^3.0",
-    "iamgerwin/php-pdf-to-markdown-parser": "^0.0.1",
     "phptg/bot-api": "^0.24.2",
     "lcobucci/jwt": "^5.5",
     "ramsey/uuid": "^4.9",
@@ -74,6 +73,7 @@
     "mpdf/mpdf": "^8.3",
     "tempest/highlight": "^2.24",
     "symfony/http-client": "^8.1",
+    "symfony/process": "^8.1",
     "react/http": "^1.11",
     "react/socket": "^1.17",
     "react/event-loop": "^1.5",
@@ -84,6 +84,7 @@
     "clue/redis-protocol": "^0.3.2"
   },
   "require-dev": {
+    "smalot/pdfparser": "^2.15",
     "roave/security-advisories": "dev-latest",
     "nunomaduro/phpinsights": "^2.14",
     "rector/rector": "^2.2",
