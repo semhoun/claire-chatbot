@@ -113,15 +113,15 @@ final class ChatTurnRecovery
     }
 
     /** Called only after the queue has confirmed its terminal transition. */
-    public function failed(QueueMessage $queueMessage): void
+    public function failed(QueueMessage $queueMessage): bool
     {
         if (in_array($queueMessage->jobClass, [TelegramService::class, \App\Job\Telegram\StartThreadJob::class], true)) {
             $this->telegramService->failed($queueMessage->payload);
-            return;
+            return true;
         }
 
         if ($queueMessage->jobClass !== NewMessageJob::class) {
-            return;
+            return true;
         }
 
         $payload = $queueMessage->payload;
@@ -129,7 +129,7 @@ final class ChatTurnRecovery
         $user = (string) ($payload['session'][Auth::USERID] ?? '');
         $thread = (string) ($payload['threadId'] ?? '');
         if ($id === '' || $user === '' || $thread === '') {
-            return;
+            return false;
         }
 
         $chatThreadLock = new ChatThreadLock($this->connection->getNativeConnection(), $user, $thread);
@@ -141,9 +141,12 @@ final class ChatTurnRecovery
             $turn = $chatTurnJournal->get($id);
             if ($turn === null) {
                 $state = $this->chatStreamPublisher->generationState()->get($user, $thread);
-                if (($state['messageId'] ?? '') !== $id || ($state['status'] ?? '') === 'deleted'
-                    || ($state['attempted'] ?? '0') === '1') {
-                    return;
+                if (($state['messageId'] ?? '') !== $id || ($state['status'] ?? '') === 'deleted') {
+                    return true;
+                }
+
+                if (($state['attempted'] ?? '0') === '1') {
+                    return in_array($state['status'] ?? '', ['done', 'stopped'], true);
                 }
 
                 $chatTurnJournal->begin(
@@ -174,11 +177,12 @@ final class ChatTurnRecovery
                             createIfMissing: false,
                         )->persistStoppedTurn([$message], $id, $id);
                     }));
-                    return;
+                    return true;
                 }
             }
 
             $this->project($chatTurnJournal->rollback($id, $user));
+            return true;
         } finally {
             $chatThreadLock->release();
         }
@@ -216,6 +220,12 @@ final class ChatTurnRecovery
     {
         $chatGenerationState = $this->chatStreamPublisher->generationState();
         $previous = $chatGenerationState->get($turn['userId'], $turn['threadId']);
+        // A periodic SQL replay must not recreate expired generations.
+        if ($previous === [] && isset($turn['completedAt'])
+            && $turn['completedAt'] <= time() - $chatGenerationState->terminalSeconds()) {
+            return;
+        }
+
         if (! self::canProjectTerminal($this->connection, $turn, $previous)) {
             return;
         }
@@ -227,7 +237,9 @@ final class ChatTurnRecovery
             match ($turn['status']) {
                 'succeeded' => 'done', 'stopped' => 'stopped', default => 'error'
             },
-            true
+            true,
+            resolved: true,
+            completedAt: $turn['completedAt'] ?? null,
         );
         if ($turn['channel'] === 'web' && $turn['status'] === 'stopped'
             && isset($turn['notification']['sessionId'])) {

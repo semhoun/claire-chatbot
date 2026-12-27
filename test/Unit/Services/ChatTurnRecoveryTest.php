@@ -114,6 +114,17 @@ final class ChatTurnRecoveryTest extends TestCase
         self::assertSame([], $this->events);
     }
 
+    public function testPeriodicRecoveryDoesNotRecreateExpiredTerminalStates(): void
+    {
+        $this->telegram->expects(self::never())->method('sendFailureNotice');
+        $this->journal->begin('expired', 'user', 'thread', 'web', 'expired');
+        $this->journal->rollback('expired', 'user');
+        $this->sql->executeStatement('UPDATE chat_turn SET completed_at = ?', [time() - 172801]);
+        self::assertSame(['rolled_back' => 1], $this->recovery->recover()['counts']);
+        self::assertSame([], $this->state->get('user', 'thread'));
+        self::assertSame([], $this->events);
+    }
+
     public function testTerminalPreEntryFailureDoesNotRemovePreviousExchange(): void
     {
         $this->telegram->expects(self::never())->method('sendFailureNotice');

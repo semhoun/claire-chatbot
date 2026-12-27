@@ -170,6 +170,12 @@ Pour MySQL/MariaDB ou PostgreSQL, ajoutez `DATABASE_HOST`, `DATABASE_PORT`, `DAT
 | `QUEUE_WORKER_TIMEOUT` | Attente d'un job en secondes ; `5`. |
 | `QUEUE_WORKER_MAX_JOBS` | Recyclage après `256` jobs ; `0` pour illimité. |
 | `QUEUE_WORKER_MAX_TIME` | Recyclage après `3600` secondes ; `0` pour illimité. |
+| `REDIS_GENERATION_SECONDS` | États `done`, `stopped` et erreurs résolues ; `172800` (2 jours). |
+| `REDIS_DELETED_SECONDS` | Marqueur `deleted` après confirmation de la suppression ; `604800` (7 jours minimum). |
+| `QUEUE_ACTIVE_RETENTION_SECONDS` | Délai depuis la mise en file avant passage en échec, hors bail valide ; `172800` (2 jours). |
+| `QUEUE_DEAD_RETENTION_SECONDS` | Conservation des jobs `dead` après résolution ; `604800` (7 jours). |
+| `QUEUE_CHAT_SUBMISSION_SECONDS` | Déduplication des soumissions du chat après succès ou échec définitif ; `172800` (2 jours). |
+| `QUEUE_DEDUPLICATION_SECONDS` | Déduplication des mises à jour Telegram après succès ou échec définitif ; `604800` (7 jours). |
 
 ### Services optionnels
 
@@ -664,6 +670,22 @@ Pour un worker ponctuel au premier plan :
 ```
 
 Les jobs sont réservés avec un bail renouvelable, retentés lorsque cela est sûr et conservés en dead-letter en cas d'échec non récupérable. Une génération ayant déjà tenté des outils n'est pas rejouée aveuglément.
+
+**Rétention Redis.** Les états `queued` et `running` restent sans expiration, même lorsqu’une nouvelle génération remplace un état terminé. Les erreurs non résolues et les suppressions non confirmées restent également sans expiration. Ces règles concernent les métadonnées Redis, pas l’historique SQL ni les sessions.
+
+Les workers suppriment immédiatement les jobs acquittés. Par défaut, après 48 heures depuis la mise en file, un job passe en `dead` sauf si son bail est encore valide. La maintenance supprime le job et sa référence dans la file d’échec 7 jours après la première résolution confirmée. Redémarrer les workers après la mise à jour ; aucune tâche cron supplémentaire n’est nécessaire.
+
+**Anciennes générations sans expiration.** Exécuter d’abord la simulation, puis vérifier les compteurs avant d’appliquer les changements :
+
+```bash
+docker compose -f docker/compose.yml exec --user www-data claire \
+  ./console redis:cleanup --dry-run
+
+docker compose -f docker/compose.yml exec --user www-data claire \
+  ./console redis:cleanup --apply
+```
+
+`redis:cleanup` fonctionne en simulation par défaut. Avec `--apply`, la commande ajoute un délai d’expiration aux états `done` et `stopped`, ainsi qu’aux erreurs et suppressions confirmées par le journal SQL. Elle ne supprime aucune clé immédiatement, ne prolonge pas les délais existants et ne traite pas les jobs. Le compteur `skipped` inclut les états actifs ou non vérifiables.
 
 La commande `chat:maintenance` permet de diagnostiquer une conversation sans relancer le LLM ni les outils. Elle fonctionne **en simulation par défaut** :
 

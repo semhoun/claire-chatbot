@@ -154,7 +154,10 @@ final class StartThreadJob implements QueueDoer
                 $previous = $chatGenerationState->get($this->userId, $this->threadId);
                 if (($previous['messageId'] ?? $messageId) === $messageId
                     && ($previous['status'] ?? '') !== 'deleted') {
-                    $chatGenerationState->set($this->userId, $this->threadId, $messageId, 'error', $attempted);
+                    $chatGenerationState->set(
+                        $this->userId, $this->threadId, $messageId, 'error', $attempted,
+                        resolved: ($turn['status'] ?? '') === 'rolled_back',
+                    );
                     $this->handleChatError($throwable, ($turn['status'] ?? '') === 'rolled_back');
                 }
             } finally {

@@ -125,7 +125,7 @@ final readonly class ChatMaintenance
                 if ARGV[6] == '1' then
                     -- Never reopen the old message.
                     redis.call('HSET', KEYS[1], 'status', 'error', 'attempted', '1')
-                    redis.call('PERSIST', KEYS[1])
+                    redis.call('EXPIRE', KEYS[1], ARGV[8])
                     return cjson.encode({result='reconciled', status='error', attempted='1'})
                 end
                 return cjson.encode({result='orphan'})
@@ -133,7 +133,7 @@ final readonly class ChatMaintenance
             $result = $this->queueRedisConnection->evaluate($script, [
                 $this->chatGenerationState->key($user, $thread), addcslashes($this->settings->get('redis.prefix'), '\\*?[]'), $limit,
                 $user, $thread, Auth::USERID, $reconcile && $apply ? '1' : '0',
-                $this->settings->get('redis.prefix'),
+                $this->settings->get('redis.prefix'), $this->chatGenerationState->terminalSeconds(),
             ], 1);
             return [
                 ...$state,

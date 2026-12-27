@@ -342,6 +342,149 @@ final class RedisQueueBackendTest extends TestCase
         self::assertSame($job, $backend->reserveNextAvailable('web', 0)?->id);
     }
 
+    /** @return list<string> */
+    private function sweep(): array
+    {
+        $cursor = '0';
+        $ids = [];
+        do {
+            foreach ($this->backend->failedMessages($cursor) as $message) {
+                $ids[] = $message->id;
+            }
+        } while ($cursor !== '0');
+        return $ids;
+    }
+
+    public function testConfiguredRetentionAppliesWhenAnOldLeaseIsReleased(): void
+    {
+        $this->settings = new Settings([
+            'redis' => $this->settings->get('redis'),
+            'queue' => ['activeRetentionSeconds' => 60, 'deadRetentionSeconds' => 90, 'chatSubmissionSeconds' => 120],
+        ]);
+        $this->backend = $this->newBackend();
+        $id = $this->backend->dispatch(\App\Job\Web\NewMessageJob::class, $this->webPayload(), 'telegram');
+        $message = $this->backend->reserveNextAvailable('telegram', 0);
+        $this->redis->hIncrByFloat($this->jobKey($id), 'dispatched_at', -61);
+        $this->backend->release($message);
+        self::assertTrue($this->backend->isFailed($message));
+        self::assertEqualsWithDelta(120, $this->redis->ttl($message->metadata['deduplication_key']), 1);
+        $this->backend->markResolved($message);
+        $this->redis->hIncrByFloat($this->jobKey($id), 'resolved_at', -91);
+        $this->sweep();
+        self::assertSame(0, $this->redis->exists($this->jobKey($id)));
+        self::assertSame(0, $this->redis->zCard($this->key('dead')));
+    }
+
+    public function testReservationSkipsExpiredJobsWithoutSpendingAnAttempt(): void
+    {
+        $old = $this->backend->dispatch('ExampleJob', [], 'telegram');
+        $fresh = $this->backend->dispatch('ExampleJob', [], 'telegram');
+        $key = $this->jobKey($old);
+        $this->redis->hIncrByFloat($key, 'dispatched_at', -172801);
+        self::assertSame($fresh, $this->backend->reserveNextAvailable('telegram', 0)?->id);
+        self::assertSame('0', $this->redis->hGet($key, 'attempts'));
+        self::assertNotFalse($this->redis->zScore($this->key('dead'), $old));
+        self::assertSame([$old], $this->sweep());
+    }
+
+    public function testMaintenanceExpiresReadyDelayedAndLostLeasesButAllowsRenewal(): void
+    {
+        $leased = $this->backend->dispatch('ExampleJob', [], 'telegram');
+        $message = $this->backend->reserveNextAvailable('telegram', 0);
+        $delayed = $this->backend->dispatch('ExampleJob', [], 'telegram');
+        $this->backend->defer($this->backend->reserveNextAvailable('telegram', 0));
+        $ready = $this->backend->dispatch('ExampleJob', [], 'telegram');
+        foreach ([$leased, $delayed, $ready] as $id) {
+            $this->redis->hIncrByFloat($this->jobKey($id), 'dispatched_at', -172801);
+        }
+        self::assertEqualsCanonicalizing([$ready, $delayed], $this->sweep());
+        self::assertSame(0, $this->redis->lLen($this->key()));
+        self::assertSame(0, $this->redis->zCard($this->key('delayed')));
+        self::assertTrue($this->backend->renew($message));
+        $this->redis->zAdd($this->key('leased'), 0, $leased);
+        self::assertEqualsCanonicalizing([$ready, $delayed, $leased], $this->sweep());
+        self::assertFalse($this->backend->renew($message));
+        self::assertSame(0, $this->redis->zCard($this->key('leased')));
+        self::assertSame(3, $this->redis->zCard($this->key('dead')));
+    }
+
+    public function testDeadPurgeUsesFirstSuccessfulResolutionNotFailureTime(): void
+    {
+        $id = $this->backend->dispatch(\App\Job\Web\NewMessageJob::class, $this->webPayload(), 'telegram');
+        $message = $this->backend->reserveNextAvailable('telegram', 0);
+        $dedup = $message->metadata['deduplication_key'];
+        $key = $this->jobKey($id);
+        $this->backend->markResolved($message);
+        self::assertFalse($this->redis->hExists($key, 'resolved_at'));
+        $this->backend->fail($message);
+        self::assertEqualsWithDelta(172800, $this->redis->ttl($dedup), 1);
+        $this->redis->expire($dedup, 60);
+        $this->redis->zAdd($this->key('dead'), 0, $id);
+        self::assertSame([$id], $this->sweep());
+        $this->backend->markResolved($message);
+        self::assertTrue($this->redis->hExists($key, 'resolved_at'));
+        self::assertSame([], $this->sweep());
+        self::assertSame(1, $this->redis->exists($key));
+        self::assertLessThanOrEqual(60, $this->redis->ttl($dedup));
+        $this->redis->hIncrByFloat($key, 'resolved_at', -604801);
+        $this->backend->markResolved($message);
+        self::assertSame([], $this->sweep());
+        self::assertSame(0, $this->redis->exists($key));
+        self::assertSame(0, $this->redis->zCard($this->key('dead')));
+        self::assertSame($id, $this->redis->get($dedup));
+    }
+
+    public function testDispatchPersistsGenerationAndAckExpiresOnlyOwnedSubmission(): void
+    {
+        $this->redis->hSet($this->generationKey(), 'status', 'done');
+        $this->redis->expire($this->generationKey(), 60);
+        $this->backend->dispatch(\App\Job\Web\NewMessageJob::class, $this->webPayload(), 'telegram');
+        self::assertSame(-1, $this->redis->ttl($this->generationKey()));
+        $message = $this->backend->reserveNextAvailable('telegram', 0);
+        $this->backend->delete($message);
+        self::assertEqualsWithDelta(172800, $this->redis->ttl($message->metadata['deduplication_key']), 1);
+        foreach (['delete', 'fail'] as $action) {
+            $this->backend->dispatch(TelegramService::class, ['update_json' => '{"update_id":17}'], 'telegram');
+            $message = $this->backend->reserveNextAvailable('telegram', 0);
+            $dedup = $message->metadata['deduplication_key'];
+            $this->redis->set($dedup, 'new-owner');
+            $this->backend->$action($message);
+            $this->sweep();
+            self::assertSame(-1, $this->redis->ttl($dedup));
+            $this->redis->del($dedup);
+        }
+    }
+
+    public function testWorkerRequiresPositiveRecoveryForDirectAndPeriodicResolution(): void
+    {
+        $this->settings = new Settings(['redis' => $this->settings->get('redis'), 'queue' => ['maxAttempts' => 1]]);
+        $this->backend = $this->newBackend();
+        $recovery = new class {
+            public bool $resolved = false;
+            public function recover(?string $cursor): array { return ['cursor' => $cursor]; }
+            public function failed(\App\Services\Queue\QueueMessage $job): bool { return $this->resolved; }
+        };
+        $container = $this->createStub(\Psr\Container\ContainerInterface::class);
+        $container->method('has')->willReturnCallback(static fn ($id) => $id === \App\Services\ChatTurnRecovery::class);
+        $container->method('get')->willReturn($recovery);
+        $run = function () use ($container): string {
+            $this->redis->del($this->prefix . 'queue:maintenance:cooldown');
+            $id = $this->backend->dispatch('MissingJob', [], 'telegram');
+            $worker = new \App\Services\Queue\QueueWorker($this->backend, $container, new \Psr\Log\NullLogger());
+            $worker->run(new \App\Services\Queue\QueueWorkerOptions('telegram', 0, 1, 2), 'test');
+            return $id;
+        };
+        $first = $run();
+        self::assertSame([$first], $this->sweep());
+        $second = $run();
+        self::assertEqualsCanonicalizing([$first, $second], $this->sweep());
+        $recovery->resolved = true;
+        $third = $run();
+        foreach ([$first, $second, $third] as $id) {
+            self::assertTrue($this->redis->hExists($this->jobKey($id), 'resolved_at'));
+        }
+    }
+
     public function testFailedMessageScanRetainsPayloadAndSkipsLiveJobs(): void
     {
         $id = $this->backend->dispatch('ExampleJob', ['submissionId' => 'submission'], 'telegram');
@@ -495,7 +638,7 @@ final class RedisQueueBackendTest extends TestCase
         self::assertSame(-1, $this->redis->ttl($message->metadata['deduplication_key']));
         self::assertSame($id, $this->backend->dispatch(TelegramService::class, $payload, 'telegram'));
         $this->backend->delete($message);
-        self::assertGreaterThan(0, $this->redis->ttl($message->metadata['deduplication_key']));
+        self::assertEqualsWithDelta(604800, $this->redis->ttl($message->metadata['deduplication_key']), 1);
         self::assertSame($id, $this->newBackend()->dispatch(TelegramService::class, $payload, 'telegram'));
         self::assertNull($this->backend->reserveNextAvailable('telegram', 0));
         self::assertNotSame($id, $this->backend->dispatch(

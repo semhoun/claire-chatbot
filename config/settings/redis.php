@@ -16,4 +16,6 @@ return [
     'timeout' => (float) Env::get('REDIS_TIMEOUT', 2.0),
     'readTimeout' => (float) Env::get('REDIS_READ_TIMEOUT', 20.0),
     'prefix' => (string) Env::get('REDIS_PREFIX', 'claire:'),
+    'generationSeconds' => (int) Env::get('REDIS_GENERATION_SECONDS', 172800),
+    'deletedSeconds' => (int) Env::get('REDIS_DELETED_SECONDS', 604800),
 ];

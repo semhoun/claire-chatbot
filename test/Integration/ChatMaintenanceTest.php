@@ -193,7 +193,7 @@ final class ChatMaintenanceTest extends TestCase
         self::assertSame('reconciled', $this->maintenance->diagnose($this->user, 'thread', true, true, 10000)['result']);
         self::assertSame('1', $this->states->get($this->user, 'thread')['attempted']);
         self::assertSame('old-message', $this->states->get($this->user, 'thread')['messageId']);
-        self::assertSame(-1, $this->redis->ttl($this->states->key($this->user, 'thread')));
+        self::assertEqualsWithDelta(172800, $this->redis->ttl($this->states->key($this->user, 'thread')), 2);
         $this->states->set($this->user, 'thread', 'old-message', 'running', true);
         self::assertSame('reconciled', $this->maintenance->diagnose($this->user, 'thread', true, true, 10000)['result']);
         self::assertSame('1', $this->states->get($this->user, 'thread')['attempted']);

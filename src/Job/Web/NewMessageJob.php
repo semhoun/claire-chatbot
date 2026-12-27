@@ -173,6 +173,8 @@ final class NewMessageJob implements QueueDoer
                         'succeeded' => 'done', 'stopped' => 'stopped', default => 'error',
                     },
                     true,
+                    resolved: true,
+                    completedAt: $turn['completedAt'] ?? null,
                 );
             } catch (\Throwable $projectionError) {
                 if ($this->turnStatus !== 'stopped') {
@@ -366,7 +368,10 @@ final class NewMessageJob implements QueueDoer
                 $turn = $chatTurnJournal->rollback($this->messageId, $this->userId);
                 $this->turnStatus = $turn['status'];
                 try {
-                    $chatGenerationState->set($this->userId, $this->threadId, $this->messageId, 'error', true);
+                    $chatGenerationState->set(
+                        $this->userId, $this->threadId, $this->messageId, 'error', true,
+                        resolved: $this->turnStatus === 'rolled_back',
+                    );
                     $this->handleChatError($throwable);
                 } catch (\Throwable $reportError) {
                     $this->logger->error('Cannot report chat failure', ['exception' => $reportError]);

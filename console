@@ -6,6 +6,7 @@ use App\Console\CacheInitConsoleCommand;
 use App\Console\FilesPurgeOrphansCommand;
 use App\Console\GenerateProxies;
 use App\Console\QueueWorkCommand;
+use App\Console\RedisCleanupCommand;
 use App\Console\SseServeCommand;
 use App\Console\ChatMaintenanceCommand;
 use App\Console\TelegramSetCommandsCommand;
@@ -101,6 +102,7 @@ $cli = new Application('Claire Chat-Bot', $settings->get('version'));
     $container->get(CacheInitConsoleCommand::class),
     $container->get(GenerateProxies::class),
     $container->get(QueueWorkCommand::class),
+    $container->get(RedisCleanupCommand::class),
     $container->get(ChatMaintenanceCommand::class),
     $container->get(FilesPurgeOrphansCommand::class),
     $container->get(TelegramSetCommandsCommand::class),

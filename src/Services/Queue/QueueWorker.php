@@ -144,13 +144,17 @@ final class QueueWorker
         SpanInterface $span,
     ): void {
         try {
+            $failed = $this->queueBackend instanceof RedisQueueBackend
+                ? $this->queueBackend->failedMessages($failedCursor) : [];
             if ($this->container->has(\App\Services\ChatTurnRecovery::class)) {
                 $recovery = $this->container->get(\App\Services\ChatTurnRecovery::class);
                 $recoveryCursor = $recovery->recover(cursor: $recoveryCursor)['cursor'];
                 if ($this->queueBackend instanceof RedisQueueBackend) {
-                    foreach ($this->queueBackend->failedMessages($failedCursor) as $queueMessage) {
+                    foreach ($failed as $queueMessage) {
                         try {
-                            $recovery->failed($queueMessage);
+                            if ($recovery->failed($queueMessage) === true) {
+                                $this->queueBackend->markResolved($queueMessage);
+                            }
                         } catch (\App\Services\ChatGenerationBusyException) {
                             // Active holders, not elapsed time, determine abandonment.
                             continue;
@@ -250,8 +254,9 @@ final class QueueWorker
                 }
 
                 if ($this->queueBackend instanceof RedisQueueBackend && $this->queueBackend->isFailed($job)
-                    && $this->container->has(\App\Services\ChatTurnRecovery::class)) {
-                    $this->container->get(\App\Services\ChatTurnRecovery::class)->failed($job);
+                    && $this->container->has(\App\Services\ChatTurnRecovery::class)
+                    && $this->container->get(\App\Services\ChatTurnRecovery::class)->failed($job) === true) {
+                    $this->queueBackend->markResolved($job);
                 }
             } catch (Throwable $releaseError) {
                 $this->logger->error('Failed to release job; lease recovery required', [

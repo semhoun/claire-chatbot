@@ -1013,7 +1013,7 @@ final class NewMessageJobTest extends TestCase
                 if (str_starts_with($script, 'return redis.call')) {
                     return $dead ? 'dead' : 'delayed';
                 }
-                if (($args[4] ?? '') === 'reserve') {
+                if (in_array('reserve', $args, true)) {
                     return ['id', 'job', 'job_class', NewMessageJob::class,
                         'payload', json_encode($payload, JSON_THROW_ON_ERROR), 'token', 'reservation', 'queue_name', 'test'];
                 }

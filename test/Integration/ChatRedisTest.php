@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace App\Test\Integration;
 
+use App\Console\RedisCleanupCommand;
 use App\Services\ChatGenerationState;
 use App\Services\ChatStreamPublisher;
 use App\Services\ChatStreamSubscriber;
 use App\Services\RedisClient;
 use App\Services\Settings;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\DriverManager;
 use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /** Opt-in integration test: never uses the application's Redis configuration. */
 final class ChatRedisTest extends TestCase
@@ -48,6 +53,56 @@ final class ChatRedisTest extends TestCase
         $this->writer->del(ChatGenerationState::stateKey($this->prefix, 'alice', 'thread'));
         $this->writer->close();
         $this->reader->close();
+    }
+
+    public function testOnlyVerifiedTerminalStatesExpireAndNewAttemptsPersist(): void
+    {
+        $states = new ChatGenerationState($this->writer, $this->settings);
+        $key = $states->key('alice', 'thread');
+        foreach (['done', 'stopped', 'error'] as $status) {
+            $states->set('alice', 'thread', 'old', $status, true, resolved: true);
+            self::assertEqualsWithDelta(172800, $this->reader->ttl($key), 2);
+            $states->set('alice', 'thread', 'next', 'queued', false);
+            self::assertSame(-1, $this->reader->ttl($key));
+            self::assertFalse($this->writer->expireMatchingState($key, $status, 'old', 1));
+        }
+
+        $states->set('alice', 'thread', 'next', 'done', true, completedAt: time() - 86400);
+        self::assertEqualsWithDelta(86400, $this->reader->ttl($key), 2);
+        $states->set('alice', 'thread', 'active', 'running', true);
+        self::assertSame(-1, $this->reader->ttl($key));
+        $states->set('alice', 'thread', 'active', 'error', true);
+        self::assertSame(-1, $this->reader->ttl($key));
+        $states->set('alice', 'thread', '', 'deleted', false);
+        self::assertSame(-1, $this->reader->ttl($key));
+        $states->confirmDeletion('alice', 'thread');
+        self::assertEqualsWithDelta(604800, $this->reader->ttl($key), 2);
+        self::assertFalse($this->writer->expireMatchingState($key, 'deleted', '', 1));
+    }
+
+    public function testCleanupRequiresProofAndAnExplicitApply(): void
+    {
+        $db = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $db->executeStatement('CREATE TABLE chat_turn (user_id TEXT, thread_id TEXT, deleted_at INTEGER)');
+        $db->executeStatement('CREATE TABLE chat_history (user_id TEXT, thread_id TEXT)');
+        $container = $this->createStub(ContainerInterface::class);
+        $container->method('get')->willReturnMap([
+            [Connection::class, $db], [RedisClient::class, $this->writer], [Settings::class, $this->settings],
+        ]);
+        $tester = new CommandTester(new RedisCleanupCommand($container));
+        $states = new ChatGenerationState($this->writer, $this->settings);
+        $key = $states->key('alice', 'thread');
+        $states->set('alice', 'thread', '', 'deleted', false);
+        $tester->execute(['--apply' => true]);
+        self::assertSame(-1, $this->reader->ttl($key));
+        $db->insert('chat_turn', ['user_id' => 'alice', 'thread_id' => 'thread', 'deleted_at' => time()]);
+        $tester->execute([]);
+        self::assertSame(-1, $this->reader->ttl($key));
+        $tester->execute(['--apply' => true]);
+        self::assertEqualsWithDelta(604800, $this->reader->ttl($key), 2);
+        $this->writer->expire($key, 3600);
+        $tester->execute(['--apply' => true]);
+        self::assertEqualsWithDelta(3600, $this->reader->ttl($key), 2);
     }
 
     public function testPublicationIsEphemeralIsolatedAndFansOutAfterSubscriptionAck(): void

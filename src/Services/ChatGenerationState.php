@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-/** Mutations must hold ChatThreadLock. No expiry: a crashed attempt must not silently become replayable. */
+/** Mutations must hold ChatThreadLock. Unresolved attempts must not silently become replayable. */
 final readonly class ChatGenerationState
 {
     public function __construct(private RedisClient $redisClient, private Settings $settings)
@@ -108,6 +108,8 @@ final readonly class ChatGenerationState
         string $status,
         bool $attempted,
         ?string $submissionId = null,
+        bool $resolved = false,
+        ?int $completedAt = null,
     ): void {
         $values = [
             'messageId' => $messageId,
@@ -119,9 +121,33 @@ final readonly class ChatGenerationState
             $values['submissionMessageId'] = $messageId;
         }
 
-        if ($this->redisClient->hset($this->key($userId, $threadId), $values) === false) {
+        $ttl = match ($status) {
+            'done', 'stopped' => $this->terminalSeconds(),
+            'error' => $resolved ? $this->terminalSeconds() : 0,
+            default => 0,
+        };
+        if ($ttl > 0 && $completedAt !== null) {
+            $ttl = max(1, $ttl - max(0, time() - $completedAt));
+        }
+
+        if ($this->redisClient->hset($this->key($userId, $threadId), $values, $ttl) === false) {
             throw new \RuntimeException('Cannot persist chat generation state');
         }
+    }
+
+    public function terminalSeconds(): int
+    {
+        return max(1, (int) $this->settings->get('redis.generationSeconds', 172800));
+    }
+
+    public function deletedSeconds(): int
+    {
+        return max(604800, (int) $this->settings->get('redis.deletedSeconds', 604800));
+    }
+
+    public function confirmDeletion(string $userId, string $threadId): void
+    {
+        $this->redisClient->expireMatchingState($this->key($userId, $threadId), 'deleted', '', $this->deletedSeconds());
     }
 
     public function acceptsEvent(string $userId, string $threadId, string $event, string $messageId): bool

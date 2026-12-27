@@ -107,7 +107,7 @@ final readonly class TelegramGeneration
 
                 if ($turn !== null && ! in_array($turn['status'], ['succeeded', 'stopped'], true)) {
                     $chatTurnJournal->rollback($id, $userId);
-                    $this->project($userId, $threadId, $id, 'error');
+                    $this->project($userId, $threadId, $id, 'error', true);
                     $this->notifyFailure($id, $notifyFailure);
                     return;
                 }
@@ -233,7 +233,7 @@ final readonly class TelegramGeneration
                     } catch (\Throwable $error) {
                         if (! in_array($chatTurnJournal->get($id)['status'] ?? '', ['succeeded', 'stopped'], true)) {
                             $chatTurnJournal->rollback($id, $userId);
-                            $this->project($userId, $threadId, $id, 'error');
+                            $this->project($userId, $threadId, $id, 'error', true);
                             $this->notifyFailure(
                                 $id,
                                 $notifyFailure === null ? null : static fn () => $notifyFailure($error),
@@ -393,7 +393,7 @@ final readonly class TelegramGeneration
 
                 $turn = $chatTurnJournal->rollback($id, $userId);
                 if ($turn['status'] === 'rolled_back' && ($turn['deletedAt'] ?? null) === null) {
-                    $this->project($userId, $record['threadId'], $id, 'error');
+                    $this->project($userId, $record['threadId'], $id, 'error', true);
                     $this->notifyFailure($id, $notify);
                 }
             } finally {
@@ -439,12 +439,17 @@ final readonly class TelegramGeneration
         $telegramJournal->save($id, $record);
     }
 
-    private function project(string $userId, string $threadId, string $id, string $status): void
-    {
+    private function project(
+        string $userId,
+        string $threadId,
+        string $id,
+        string $status,
+        bool $resolved = false,
+    ): void {
         try {
             $previous = $this->chatGenerationState->get($userId, $threadId);
             if (($previous['messageId'] ?? '') === $id) {
-                $this->chatGenerationState->set($userId, $threadId, $id, $status, true);
+                $this->chatGenerationState->set($userId, $threadId, $id, $status, true, resolved: $resolved);
             }
         } catch (\Throwable) {
             // A disposable UI projection cannot invalidate an already committed SQL result.

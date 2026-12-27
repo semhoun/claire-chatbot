@@ -37,13 +37,50 @@ class RedisClient
         array $hash,
         ?int $expireSeconds = null,
     ): int|false {
-        $result = $this->redis->hMSet($key, $hash);
-
-        if ($result && $expireSeconds !== null) {
-            $this->redis->expire($key, $expireSeconds);
+        if ($expireSeconds === null) {
+            return $this->redis->hMSet($key, $hash) ? 1 : false;
         }
 
-        return $result ? 1 : false;
+        $args = [$key, $expireSeconds];
+        foreach ($hash as $field => $value) {
+            $args[] = $field;
+            $args[] = (string) $value;
+        }
+
+        return $this->redis->eval(<<<'LUA'
+            redis.call('HSET', KEYS[1], unpack(ARGV, 2))
+            if ARGV[1] == '0' then redis.call('PERSIST', KEYS[1])
+            else redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+            return 1
+            LUA, $args, 1);
+    }
+
+    public function expireMatchingState(string $key, string $status, string $message, int $seconds): bool
+    {
+        return $this->redis->eval(<<<'LUA'
+            if redis.call('TTL', KEYS[1]) ~= -1 or redis.call('HGET', KEYS[1], 'status') ~= ARGV[1]
+                or redis.call('HGET', KEYS[1], 'messageId') ~= ARGV[2] then return 0 end
+            return redis.call('EXPIRE', KEYS[1], ARGV[3])
+            LUA, [$key, $status, $message, $seconds], 1) === 1;
+    }
+
+    public function ttl(string $key): int
+    {
+        return $this->redis->ttl($key);
+    }
+
+    /** @return \Generator<int, string> */
+    public function persistentKeys(string $prefix): \Generator
+    {
+        $cursor = null;
+        do {
+            $keys = $this->redis->scan($cursor, addcslashes($prefix, '\\*?[]') . '*', 100);
+            foreach ($keys ?: [] as $key) {
+                if ($this->ttl($key) === -1) {
+                    yield $key;
+                }
+            }
+        } while ($cursor !== 0);
     }
 
     /** @return array<string, string>|false */

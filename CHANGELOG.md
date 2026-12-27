@@ -7,6 +7,18 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-27
+
+### Added
+- **Maintenance Redis** : `redis:cleanup` recense les anciens états de génération sans expiration. La commande simule les changements par défaut et n’ajoute les expirations vérifiées qu’avec `--apply`.
+
+### Changed
+- **Rétention Redis** : par défaut, les états de génération terminés et les erreurs résolues expirent après 2 jours. Les marqueurs de suppression sont conservés au moins 7 jours après confirmation.
+- **File de traitement** : après 48 heures, les jobs sans bail valide passent en file d’échec. Les workers les purgent 7 jours après résolution, avec leurs références dans la file.
+
+### Fixed
+- **Déduplication du chat** : les clés de soumission expirent après 2 jours, même si le job se termine en échec définitif. La récupération périodique ne recrée plus les états de génération expirés.
+
 ## [2.4.1] - 2026-12-26
 
 ### Added
@@ -895,7 +907,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ---
 
-[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.4.1...HEAD
+[Unreleased]: https://github.com/semhoun/claire-chatbot/compare/2.4.2...HEAD
+[2.4.2]: https://github.com/semhoun/claire-chatbot/compare/2.4.1...2.4.2
 [2.4.1]: https://github.com/semhoun/claire-chatbot/compare/2.4.0...2.4.1
 [2.4.0]: https://github.com/semhoun/claire-chatbot/compare/2.3.1...2.4.0
 [2.3.1]: https://github.com/semhoun/claire-chatbot/compare/2.3.0...2.3.1

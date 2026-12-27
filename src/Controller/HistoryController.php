@@ -210,6 +210,8 @@ final readonly class HistoryController
             return $response->withStatus(400);
         }
 
+        $chatGenerationState->confirmDeletion($userId, $threadId);
+
         // Important for HTMX swap: return 200 with an empty body so that
         // hx-swap="outerHTML" on the <li> effectively removes the element.
         $response->getBody()->write('');

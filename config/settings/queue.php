@@ -6,7 +6,10 @@ use App\Services\Env;
 
 return [
     'defaultQueue' => 'shared',
-    'expireAfter' => 3600,
+    'activeRetentionSeconds' => Env::get('QUEUE_ACTIVE_RETENTION_SECONDS', 172800),
+    'deadRetentionSeconds' => Env::get('QUEUE_DEAD_RETENTION_SECONDS', 604800),
+    'chatSubmissionSeconds' => Env::get('QUEUE_CHAT_SUBMISSION_SECONDS', 172800),
+    'deduplicationSeconds' => Env::get('QUEUE_DEDUPLICATION_SECONDS', 604800),
     'worker' => [
         'timeout' => Env::get('QUEUE_WORKER_TIMEOUT', 5),
         'maxJobs' => Env::get('QUEUE_WORKER_MAX_JOBS', 256),

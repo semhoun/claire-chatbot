@@ -191,23 +191,28 @@ final readonly class RedisQueueBackend implements LeasedQueueBackendInterface
         ) === 'dead';
     }
 
+    public function markResolved(QueueMessage $message): void
+    {
+        $this->queueRedisConnection->evaluate(<<<'LUA'
+            if redis.call('HGET', KEYS[1], 'state') ~= 'dead'
+                or redis.call('HGET', KEYS[1], 'id') ~= ARGV[1]
+                or redis.call('HGET', KEYS[1], 'queue_name') ~= ARGV[2] then return 0 end
+            local clock = redis.call('TIME')
+            return redis.call('HSETNX', KEYS[1], 'resolved_at', clock[1] .. '.' .. string.format('%06d', clock[2]))
+            LUA, [$this->jobKey($message->id), $message->id, $message->queueName], 1);
+    }
+
     /**
-     * Revisits dead jobs, including reservations exhausted by lease recovery without a worker catch.
+     * Apply retention to one scan page and return only unresolved dead jobs.
      *
      * @return list<QueueMessage>
      */
     public function failedMessages(string &$cursor): array
     {
-        $page = $this->queueRedisConnection->evaluate(<<<'LUA'
-            local page = redis.call('SCAN', ARGV[1], 'MATCH', ARGV[2], 'COUNT', 100)
-            local jobs = {}
-            for _, key in ipairs(page[2]) do
-                if redis.call('TYPE', key).ok == 'hash' and redis.call('HGET', key, 'state') == 'dead' then
-                    table.insert(jobs, redis.call('HGETALL', key))
-                end
-            end
-            return {page[1], jobs}
-            LUA, [$cursor, addcslashes($this->prefix(), '\\*?[]') . 'queue:job:*'], 0);
+        $page = $this->queueRedisConnection->evaluate(QueueScripts::MAINTAIN, [
+            ...$this->retentionArguments(), $cursor, addcslashes($this->prefix(), '\\*?[]') . 'queue:job:*',
+            $this->option('deadRetentionSeconds', 604800),
+        ], 0);
         $cursor = (string) $page[0];
         $messages = [];
         foreach ($page[1] as $values) {
@@ -374,12 +379,20 @@ final readonly class RedisQueueBackend implements LeasedQueueBackendInterface
     {
         $key = $this->queueKey($queue);
         return $this->queueRedisConnection->evaluate(QueueScripts::TRANSITION, [
-            $key, $key . ':leased', $key . ':delayed', $key . ':dead',
-            $action, $this->prefix() . 'queue:job:', $id, $token,
+            $key, $key . ':leased', $key . ':delayed',
+            ...$this->retentionArguments(), $action, $id, $token,
             $this->option('leaseSeconds', 300), $this->option('maxAttempts', 5),
             $this->option('retryDelaySeconds', 5), $this->option('maxRetryDelaySeconds', 300),
-            $this->option('deduplicationSeconds', 604800),
-        ], 4);
+        ], 3);
+    }
+
+    /** @return array{string, int, int, int} */
+    private function retentionArguments(): array
+    {
+        return [
+            $this->prefix(), $this->option('activeRetentionSeconds', 172800),
+            $this->option('chatSubmissionSeconds', 172800), $this->option('deduplicationSeconds', 604800),
+        ];
     }
 
     private function option(string $name, int $default): int
